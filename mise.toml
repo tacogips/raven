@@ -36,7 +36,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["build:cli"]
+depends = ["verify:packages", "build:cli"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -158,6 +158,8 @@ depends = ["build:cli"]
 run = [
   "odin test cli -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false",
   "odin run tests/cli -out:.raven/cli_tests",
+  "python tests/runner_isolation.py",
+  "python tests/runner_isolation_matrix.py",
 ]
 
 [tasks."test:native"]
@@ -236,3 +238,13 @@ run = "python tests/template_checkout.py"
 description = "Compare generated drivers and evaluator outcomes with Odin, Quint and Lean"
 depends = ["build:cli"]
 run = ["python tests/parity_corpus/cli.py", "python -I -u tests/parity_corpus/run_parity.py"]
+
+[tasks."verify:packages"]
+run = '''
+set -eu
+deps=.agents/skills/odin-package-design/scripts/deps.py
+python "$deps" ir/kernel --forbid cli --forbid quint-odin
+python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
+python "$deps" replay --require counter --require quint-odin --forbid cli
+python "$deps" quint-odin --forbid ir --forbid cli
+'''

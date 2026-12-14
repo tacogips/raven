@@ -21,12 +21,14 @@ package quint_odin
 
 import "core:fmt"
 import "core:mem"
-import "core:os"
+
+@(private = "file")
+Decode_Allocator :: mem.Allocator
 
 Contract :: struct($State, $Expected, $Action: typeid) {
     name:            string,
-    decode_action:   proc(row: Record, a: mem.Allocator) -> (Action, Decode_Error),
-    decode_expected: proc(row: Record, a: mem.Allocator) -> (Expected, Decode_Error),
+    decode_action:   proc(row: Record, a: Decode_Allocator) -> (Action, Decode_Error),
+    decode_expected: proc(row: Record, a: Decode_Allocator) -> (Expected, Decode_Error),
     odin_init:       proc(state: ^State, action: Action) -> bool,
     odin_step:       proc(state: ^State, action: Action) -> bool,
     lean_init:       proc(state: ^State, action: Action) -> bool,
@@ -163,8 +165,9 @@ contract_replay_file :: proc(c: Contract($S, $E, $A), path: string, f: ^Failure)
 // Command-line entry point: `runner TRACE...`, same exit codes and failure
 // format as run_cli (0 ok, 1 divergence/failure, 2 usage, 3 memory error).
 contract_cli :: proc(c: Contract($S, $E, $A)) -> int {
-    if len(os.args) < 2 {
-        fmt.eprintfln("usage: %s TRACE...", os.args[0])
+    args := cli_args()
+    if len(args) < 2 {
+        fmt.eprintfln("usage: %s TRACE...", args[0])
         return 2
     }
     track: mem.Tracking_Allocator
@@ -173,12 +176,12 @@ contract_cli :: proc(c: Contract($S, $E, $A)) -> int {
     context.allocator = mem.tracking_allocator(&track)
 
     passed := 0
-    for path in os.args[1:] {
+    for path in args[1:] {
         f: Failure
         if contract_replay_file(c, path, &f) {
             passed += 1
         } else {
-            print_failure(f, os.args[0])
+            print_failure(f, args[0])
             destroy_failure(&f)
             break
         }
@@ -188,7 +191,7 @@ contract_cli :: proc(c: Contract($S, $E, $A)) -> int {
         for _, entry in track.allocation_map { fmt.eprintfln("  leak %d bytes at %v", entry.size, entry.location) }
         return 3
     }
-    if passed != len(os.args)-1 { return 1 }
+    if passed != len(args)-1 { return 1 }
     fmt.printfln("Contract held on %d traces (%s): QUINT == LEAN == ODIN, leaks=0 bad_frees=0", passed, c.name)
     return 0
 }

@@ -15,19 +15,49 @@ raven-quint codegen MANIFEST...        generate typed Odin decoders from the typ
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
 RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)`
 
-// Builds the runner package and returns the binary path. The default package keeps its
-// Stage 1 output path .raven/replay.
-build_runner :: proc() -> (bin: string, code: int) {
+// Builds the runner package and runs the consumer synchronously. The default package keeps
+// its Stage 1 output path .raven/replay. Any other package builds into a directory made by
+// os.make_directory_temp, so concurrent invocations (even of the same package) never share
+// an output path. The directory is removed when the last consumer has exited, on every path.
+// `shrinking` runs quint-odin/shrink.py with RAVEN_RUNNER_BIN set; otherwise the binary is
+// run directly with `args`.
+run_with_runner :: proc(args: []string, shrinking: bool) -> int {
 	pkg := os.get_env_alloc("RAVEN_RUNNER", context.allocator)
 	if pkg == "" {
 		pkg = "replay"
 	}
 	if !mkdir_p(".raven") {
-		return "", fail(EXIT_FAILURE, "cannot create .raven")
+		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
-	bin = ".raven/replay" if pkg == "replay" else fmt.aprintf(".raven/runner_%s", basename(pkg))
-	code = run({"odin", "build", pkg, fmt.aprintf("-out:%s", bin)})
-	return
+	bin: string
+	if pkg == "replay" {
+		bin = ".raven/replay"
+	} else {
+		dir, dir_err := os.make_directory_temp(".raven", "runner.", context.allocator)
+		if dir_err != nil {
+			return fail(EXIT_FAILURE, "cannot create a runner directory under .raven: %v", dir_err)
+		}
+		// Scope covers both the build and the consumer; removes exactly this directory.
+		defer os.remove_all(dir)
+		bin = join_path(dir, strings.concatenate({"runner_", basename(pkg)}))
+		return build_and_consume(pkg, bin, args, shrinking)
+	}
+	return build_and_consume(pkg, bin, args, shrinking)
+}
+
+build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> int {
+	if code := run({"odin", "build", pkg, fmt.aprintf("-out:%s", bin)}); code != 0 {
+		return code
+	}
+	argv := make([dynamic]string)
+	if shrinking {
+		append(&argv, "python", "quint-odin/shrink.py")
+		append(&argv, ..args)
+		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin)})
+	}
+	append(&argv, bin)
+	append(&argv, ..args)
+	return run(argv[:])
 }
 
 cmd_quint :: proc(args: []string) -> int {
@@ -77,27 +107,13 @@ cmd_quint :: proc(args: []string) -> int {
 			fmt.eprintln(QUINT_USAGE)
 			return EXIT_USAGE
 		}
-		bin, code := build_runner()
-		if code != 0 {
-			return code
-		}
-		argv := make([dynamic]string)
-		append(&argv, "python", "quint-odin/shrink.py")
-		append(&argv, ..rest)
-		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin)})
+		return run_with_runner(rest, true)
 	case "replay":
 		if len(rest) == 0 {
 			fmt.eprintln(QUINT_USAGE)
 			return EXIT_USAGE
 		}
-		bin, code := build_runner()
-		if code != 0 {
-			return code
-		}
-		argv := make([dynamic]string)
-		append(&argv, bin)
-		append(&argv, ..rest)
-		return run(argv[:])
+		return run_with_runner(rest, false)
 	case "simulate", "test":
 	case:
 		fmt.eprintln(QUINT_USAGE)
@@ -164,14 +180,7 @@ cmd_quint :: proc(args: []string) -> int {
 		return 1
 	}
 	if cmd == "test" {
-		bin, build_code := build_runner()
-		if build_code != 0 {
-			return build_code
-		}
-		argv := make([dynamic]string)
-		append(&argv, bin)
-		append(&argv, ..sorted(files[:]))
-		return run(argv[:])
+		return run_with_runner(sorted(files[:]), false)
 	}
 	return 0
 }

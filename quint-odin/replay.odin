@@ -5,6 +5,9 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 
+@(private = "file")
+read_trace_bytes :: os.read_entire_file
+
 Row :: json.Object
 Model :: struct($State: typeid) {
     actions: map[string]proc(state: ^State, row: Row) -> bool,
@@ -24,7 +27,7 @@ integer :: proc(v: json.Value) -> (i64, bool) {
 }
 
 replay :: proc(model: Model($State), state: ^State, path: string) -> bool {
-    bytes, err := os.read_entire_file(path, context.allocator)
+    bytes, err := read_trace_bytes(path, context.allocator)
     if err != nil {
         fmt.eprintln(path, err)
         return false

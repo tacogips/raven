@@ -24,6 +24,12 @@ import "core:mem"
 import "core:os"
 import "base:intrinsics"
 
+// Keep CLI access outside generic runners so unused specializations vet cleanly.
+@(private)
+cli_args :: proc() -> []string {
+    return os.args
+}
+
 Failure_Kind :: enum {
     None,
     Read,
@@ -308,8 +314,9 @@ run_suite :: proc(s: Suite($S, $E, $A), runner: string) -> Suite_Result {
 // Runs under a tracking allocator: a leak or bad free is a failure.
 // Exit codes: 0 all passed, 1 a trace failed, 2 usage, 3 memory error.
 run_cli :: proc(d: Driver($S, $E, $A)) -> int {
-    if len(os.args) < 2 {
-        fmt.eprintfln("usage: %s TRACE...", os.args[0])
+    args := cli_args()
+    if len(args) < 2 {
+        fmt.eprintfln("usage: %s TRACE...", args[0])
         return 2
     }
     track: mem.Tracking_Allocator
@@ -317,8 +324,8 @@ run_cli :: proc(d: Driver($S, $E, $A)) -> int {
     defer mem.tracking_allocator_destroy(&track)
     context.allocator = mem.tracking_allocator(&track)
 
-    suite := Suite(S, E, A){driver = d, traces = os.args[1:]}
-    res := run_suite(suite, os.args[0])
+    suite := Suite(S, E, A){driver = d, traces = args[1:]}
+    res := run_suite(suite, args[0])
     if len(track.allocation_map) > 0 || len(track.bad_free_array) > 0 {
         fmt.eprintfln("memory error: %d leaked allocations, %d bad frees", len(track.allocation_map), len(track.bad_free_array))
         for _, entry in track.allocation_map { fmt.eprintfln("  leak %d bytes at %v", entry.size, entry.location) }

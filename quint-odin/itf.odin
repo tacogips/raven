@@ -335,8 +335,8 @@ parse_trace_inner :: proc(t: ^Trace, data: []byte, backing: mem.Allocator) -> (e
     t.states = alloc_n(Value, len(states_a), arena) or_return
     t.state_meta = alloc_n(Record, len(states_a), arena) or_return
     for s, i in states_a {
-        so, is_obj := s.(Json_Object)
-        if !is_obj { return type_err("state must be a record") }
+        so, is_state_object := s.(Json_Object)
+        if !is_state_object { return type_err("state must be a record") }
         // Quint tags each state with {"#meta": {"index": n}}; it is not a state variable.
         kept := alloc_n(Json_Member, len(so), arena) or_return
         n := 0

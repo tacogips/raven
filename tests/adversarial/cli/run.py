@@ -96,6 +96,8 @@ def normalize(text: str, tree: Path) -> str:
     text = re.sub(r'/verify\.[0-9]+(?=/|:|")', "", text)
     text = re.sub(r"\.raven/raven-ir\.new\.\d+", ".raven/raven-ir", text)
     text = re.sub(r"traces\.[A-Za-z0-9]+", "traces.X", text)
+    # A custom runner owns a random scratch directory; only its suffix is volatile.
+    text = re.sub(r"\.raven/runner\.[A-Za-z0-9]+/runner_", ".raven/runner.X/runner_", text)
     text = re.sub(r"\t\d{4}-\d\d-\d\d \d\d:\d\d:\d\d[^\n]*", "\t<time>", text)  # diff -u headers
     return text.replace("/./", "/")
 

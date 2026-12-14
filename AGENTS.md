@@ -31,3 +31,6 @@ replay and a named theorem each reject (see tests/stage9_examples.py). Keep
 gaps in impl-plans, not in claims. `mise run test` runs every gate; per-area
 tasks are `test:itf`, `test:quint`, `test:lean`, `test:contract`, `test:ir`,
 `test:extract`, `test:extract-lean` and `test:examples`.
+
+For Odin package boundaries and dependency checks, use the
+[odin-package-design skill](.agents/skills/odin-package-design/SKILL.md).
