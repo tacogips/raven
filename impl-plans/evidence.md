@@ -216,3 +216,23 @@ All six invocations succeeded. With Bun already installed,
 `mise exec -- bun run --bun quint typecheck specs/counter.qnt` also passed.
 Node remains the default. The Bun trial did not cover the full verification
 pipeline or establish a consistent resource saving.
+
+## Clean local integration run, 2026-12-14
+
+On macOS arm64, a fresh checkout containing 877 input files in a path
+with spaces passed `mise install` and `mise run test` (exit 0 in 5,557.4 s).
+The run left every input hash unchanged. The only new file outside the
+excluded build and cache directories was the ignored `cli/raven-boot`.
+Both output symlinks resolved under the same checkout-specific build
+directory. The local log and input hashes are in
+`.raven/integrated-test.log` and `.raven/integrated-manifest.json`.
+
+* Parity covered 2,574 vectors. Helper checks passed 427 of 427.
+* Self-verification completed 72 commands. The kernel audit covered
+  354 declarations including 313 theorems. All 23 adversarial self checks held.
+* The snapshot included 10 backend cases with 859 calls. The expanded
+  16-case suite passed separately with 1,115 calls, zero divergences
+  and 23 mutant detections. See [backend audit](backend-audit.md).
+* The production sources matched the snapshot after the run. Differences
+  were confined to documentation, the expanded backend tests and a
+  `/.ign/` ignore entry. These results describe local runs only.
