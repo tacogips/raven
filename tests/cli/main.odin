@@ -344,7 +344,18 @@ test_inputs :: proc() {
 	os.remove(log)
 	r = run({tool("raven-quint"), "replay", "t.json"}, {env[1], env[2], env[4], "RAVEN_RUNNER=pkgs/my runner/"}, dir)
 	lines = log_lines(log)
-	check(len(lines) > 0 && lines[0] == "fake-odin\tbuild\tpkgs/my runner/\t-out:.raven/runner_my runner", "RAVEN_RUNNER package and output name", fmt.tprintf("%v", lines))
+	build_ok := false
+	if len(lines) > 0 {
+		pre :: "fake-odin\tbuild\tpkgs/my runner/\t-out:.raven/runner."
+		suf :: "/runner_my runner"
+		l := lines[0]
+		if strings.has_prefix(l, pre) && strings.has_suffix(l, suf) {
+			token := l[len(pre):len(l) - len(suf)]
+			build_ok = len(token) > 0 && !strings.contains_any(token, "/ \t")
+		}
+	}
+	check(build_ok, "RAVEN_RUNNER package and unique output name", fmt.tprintf("%v", lines))
+	check(!os.exists(fmt.aprintf("%s/.raven/runner_my runner", dir)), "no shared runner path")
 
 	// raven verify: the sequence is check, tlc verify, trace run; a fake quint produces no
 	// traces so the run ends with "Incomplete trace set" (exit 1) and Apalache never starts.

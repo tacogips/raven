@@ -158,6 +158,8 @@ depends = ["build:cli"]
 run = [
   "odin test cli -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false",
   "odin run tests/cli -out:.raven/cli_tests",
+  "python tests/runner_isolation.py",
+  "python tests/runner_isolation_matrix.py",
 ]
 
 [tasks."test:native"]

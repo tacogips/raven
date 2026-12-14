@@ -1,0 +1,170 @@
+"""Boundary, allocation and failure checks for custom Quint runner isolation.
+
+Independent of tests/runner_isolation.py (the overlap barrier). Uses a fake `odin`
+that records its argv and whether the -out directory already existed, then writes a
+python "runner", plus a fake `python` that records the shrink invocation.
+Requires `mise run build:cli` first (bin/raven).
+"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "bin/raven"
+
+RUNNER_SRC = (
+    "#!/usr/bin/env python3\n"
+    "import json, os, sys\n"
+    "print(json.dumps({'bin': sys.argv[0], 'args': sys.argv[1:]}))\n"
+    "sys.exit(int(os.environ.get('RUNNER_EXIT', '0')))\n"
+)
+
+FAKE_ODIN = '''#!/usr/bin/env python3
+import json, os, pathlib, sys
+out = next(a[5:] for a in sys.argv if a.startswith("-out:"))
+rec = {"argv": sys.argv[1:], "dir_existed": pathlib.Path(out).parent.is_dir()}
+with open(os.environ["LOG"], "a") as f:
+    f.write(json.dumps(rec) + "\\n")
+if os.environ.get("ODIN_MODE") == "partial_fail":
+    pathlib.Path(out).write_text("partial")
+    sys.exit(3)
+pathlib.Path(out).write_text(%r)
+os.chmod(out, 0o755)
+''' % RUNNER_SRC
+
+FAKE_PYTHON = '''#!/usr/bin/env python3
+import json, os, sys
+with open(os.environ["LOG"], "a") as f:
+    f.write(json.dumps({"python": sys.argv[1:], "bin": os.environ.get("RAVEN_RUNNER_BIN")}) + "\\n")
+sys.exit(int(os.environ.get("PY_EXIT", "0")))
+'''
+
+
+def run(work, args, **env):
+    # RAVEN_RUNNER from the caller must not leak into "unset" cases.
+    base = {k: v for k, v in os.environ.items() if k not in ("RAVEN_RUNNER", "RAVEN_RUNNER_BIN")}
+    full = dict(base, LOG=str(work / "log"), PATH=f"{work}{os.pathsep}{os.environ['PATH']}", **env)
+    return subprocess.run([CLI, "quint", *args], cwd=work, env=full, text=True,
+                          capture_output=True, timeout=60)
+
+
+def records(work):
+    log = work / "log"
+    out = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+    log.unlink(missing_ok=True)
+    return out
+
+
+def scratch(work):
+    return sorted(p.name for p in (work / ".raven").iterdir() if p.name.startswith("runner."))
+
+
+def main():
+    base = ROOT / ".raven"
+    base.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base) as temp:
+        work = Path(temp).resolve()
+        for name, src in (("odin", FAKE_ODIN), ("python", FAKE_PYTHON)):
+            (work / name).write_text(src)
+            (work / name).chmod(0o755)
+        (work / "t.json").write_text("{}")
+        (work / ".raven").mkdir()
+        # Preseeded siblings that must survive every invocation.
+        (work / ".raven/runner.keep").mkdir()
+        (work / ".raven/runner.keep/runner_replay").write_text("old")
+        (work / ".raven/replay").write_text("stage1")
+        (work / ".raven/runner_replay").write_text("legacy")
+        seeded = {".raven/runner.keep/runner_replay": "old", ".raven/replay": "stage1",
+                  ".raven/runner_replay": "legacy"}
+
+        def survivors(default_built=False):
+            for rel, text in seeded.items():
+                if default_built and rel == ".raven/replay":
+                    continue  # the default route legitimately rebuilds it
+                assert (work / rel).read_text() == text, f"sibling {rel} touched"
+
+        # Boundary packages: exact argv, one direct child of .raven, unchanged leaf, cleanup.
+        for pkg, leaf in [("odin/jobs/replay", "runner_replay"), ("pk gs/my run/", "runner_my run"),
+                          ("/abs/x", "runner_x"), ("../up/y", "runner_y"), ("./replay", "runner_replay"),
+                          ("a/b/", "runner_b"), ("..", "runner_..")]:
+            r = run(work, ["replay", "t.json", "", "-x", "a b"], RAVEN_RUNNER=pkg)
+            (rec,) = records(work)
+            out = rec["argv"][-1]
+            assert rec["argv"][:2] == ["build", pkg] and out.startswith("-out:.raven/runner."), (pkg, rec)
+            parent, _, name = out[5:].rpartition("/")
+            assert name == leaf and parent.count("/") == 1, (pkg, out)
+            assert rec["dir_existed"], f"{pkg}: dir not reserved before compiler"
+            assert r.returncode == 0, (pkg, r.stderr)
+            got = json.loads(r.stdout)
+            assert got["args"] == ["t.json", "", "-x", "a b"], (pkg, got)
+            assert got["bin"] == out[5:], (pkg, got, out)
+            assert scratch(work) == ["runner.keep"], (pkg, scratch(work))
+            survivors()
+
+        # Implicit shrink: RAVEN_RUNNER_BIN equals the raw -out path, argv verbatim, cleanup.
+        r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay")
+        assert r.returncode == 0, r.stderr
+        build, shrink = (json.loads(l) for l in (work / "log").read_text().splitlines())
+        assert shrink["python"] == ["quint-odin/shrink.py", "t.json", "o.json"], shrink
+        assert shrink["bin"] == build["argv"][-1][5:], (shrink, build)
+        assert scratch(work) == ["runner.keep"]
+        records(work)
+        r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay", PY_EXIT="7")
+        assert r.returncode == 7, r.returncode
+        assert scratch(work) == ["runner.keep"]
+        records(work)
+
+        # Sequential replay with the same package leaves nothing behind.
+        run(work, ["replay", "t.json"], RAVEN_RUNNER="a/replay")
+        assert scratch(work) == ["runner.keep"]
+        records(work)
+        survivors()
+
+        # Default routes keep the Stage 1 path and create no scratch directory.
+        for env in ({}, {"RAVEN_RUNNER": ""}, {"RAVEN_RUNNER": "replay"}):
+            run(work, ["replay", "t.json"], **env)
+            (rec,) = records(work)
+            assert rec["argv"] == ["build", "replay", "-out:.raven/replay"], rec
+            assert scratch(work) == ["runner.keep"]
+            survivors(default_built=True)
+
+        # Build failure: partial output, exit 3, no consumer, no leftover.
+        r = run(work, ["replay", "t.json"], RAVEN_RUNNER="a/replay", ODIN_MODE="partial_fail")
+        assert r.returncode == 3, (r.returncode, r.stderr)
+        assert r.stdout == ""
+        assert scratch(work) == ["runner.keep"]
+        records(work)
+
+        # Consumer failure keeps its status and still cleans up.
+        r = run(work, ["replay", "t.json"], RAVEN_RUNNER="a/replay", RUNNER_EXIT="4")
+        assert r.returncode == 4, r.returncode
+        assert scratch(work) == ["runner.keep"]
+        records(work)
+
+        # Read-only .raven: reservation fails, no build, no fallback.
+        (work / ".raven").chmod(0o555)
+        try:
+            if os.access(work / ".raven", os.W_OK):
+                print("skip read-only check: directory still writable (privileged user)")
+            else:
+                r = run(work, ["replay", "t.json"], RAVEN_RUNNER="a/replay")
+                assert r.returncode == 1 and "cannot create a runner directory under .raven:" in r.stderr, (
+                    r.returncode, r.stderr)
+                assert records(work) == []
+        finally:
+            (work / ".raven").chmod(0o755)
+
+        # Allocation failure: .raven unusable as a directory => existing diagnostic, no build.
+        shutil.rmtree(work / ".raven")
+        (work / ".raven").write_text("file")
+        r = run(work, ["replay", "t.json"], RAVEN_RUNNER="a/replay")
+        assert r.returncode == 1 and "cannot create .raven" in r.stderr, (r.returncode, r.stderr)
+        assert records(work) == []
+    print("Runner isolation matrix checks passed")
+
+
+if __name__ == "__main__":
+    main()
