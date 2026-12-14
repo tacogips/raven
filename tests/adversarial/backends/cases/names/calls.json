@@ -1,0 +1,13 @@
+{
+  "quint_fields": {"st": "u_st", "done": "u_done", "fault": "u_fault", "ret": "u_ret"},
+  "calls": [
+    {"proc": "dup2", "args": [{"$": "any", "of": [0, 7]}]},
+    {"proc": "dup4", "args": [{"$": "any", "of": [0, 7]}]},
+    {"proc": "hyp", "args": [{"$": "any", "of": [0, 1, 5]}]},
+    {"proc": "frame", "args": [1, 20, 300, 4000, 50000]},
+    {"proc": "upd", "args": [{"$": "ptr", "t": "p.Rec", "v": {"st": {"$": "any", "of": [0, 9]}, "done": false, "fault": 3, "ret": [11, 12]}}, 2, 40]}
+  ],
+  "mutants": [
+    {"name": "hyp_rem", "find": "rem += h", "replace": "rem += i"}
+  ]
+}

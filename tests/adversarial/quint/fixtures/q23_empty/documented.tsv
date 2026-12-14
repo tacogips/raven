@@ -1,0 +1,3 @@
+# native Odin traps on the zero divisor inside chk; documented semantics: fault
+use_chk(6, 0).fault	true
+chk(6, 0).fault	true

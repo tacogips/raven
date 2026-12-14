@@ -1,0 +1,134 @@
+{
+  "workflowId": "raven-neon-sonnet",
+  "description": "Neon plans and reviews Raven. Sonnet implements and tests each stage.",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "plan",
+  "nodes": [
+    {
+      "id": "plan",
+      "nodeFile": "nodes/node-plan.json"
+    },
+    {
+      "id": "itf",
+      "nodeFile": "nodes/node-itf.json"
+    },
+    {
+      "id": "bridge",
+      "nodeFile": "nodes/node-bridge.json"
+    },
+    {
+      "id": "frontend",
+      "nodeFile": "nodes/node-frontend.json"
+    },
+    {
+      "id": "quint",
+      "nodeFile": "nodes/node-quint.json"
+    },
+    {
+      "id": "lean",
+      "nodeFile": "nodes/node-lean.json"
+    },
+    {
+      "id": "integration",
+      "nodeFile": "nodes/node-integration.json"
+    },
+    {
+      "id": "review",
+      "nodeFile": "nodes/node-review.json"
+    },
+    {
+      "id": "repair",
+      "nodeFile": "nodes/node-repair.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "plan",
+      "nodeId": "plan",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "itf"
+        }
+      ]
+    },
+    {
+      "id": "itf",
+      "nodeId": "itf",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "bridge"
+        }
+      ]
+    },
+    {
+      "id": "bridge",
+      "nodeId": "bridge",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "frontend"
+        }
+      ]
+    },
+    {
+      "id": "frontend",
+      "nodeId": "frontend",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "quint"
+        }
+      ]
+    },
+    {
+      "id": "quint",
+      "nodeId": "quint",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "lean"
+        }
+      ]
+    },
+    {
+      "id": "lean",
+      "nodeId": "lean",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "integration"
+        }
+      ]
+    },
+    {
+      "id": "integration",
+      "nodeId": "integration",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "review"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "nodeId": "review",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "repair"
+        }
+      ]
+    },
+    {
+      "id": "repair",
+      "nodeId": "repair",
+      "role": "worker"
+    }
+  ]
+}

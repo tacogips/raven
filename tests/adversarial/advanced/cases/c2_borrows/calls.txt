@@ -1,0 +1,18 @@
+early_ok early s={[{1,false},{5,true},{0,false}],0} 0 5
+early_abort early s={[{1,false},{5,true},{0,false}],0} 1 5
+loop_break loopb s={[{1,false},{5,true},{0,false}],0} 10
+loop_all loopb s={[{1,false},{5,true},{0,false}],0} 100
+nested nested s={[{[{1,false},{5,true},{0,false}],0},{[{1,false},{5,true},{0,false}],0}],7} 1 2
+frozen frozen [1,2,3,4] 1
+shadow shadow 4
+reborrow reborrow s={2,false} 3
+call_sub call_sub s={[{1,false},{5,true},{0,false}],0} 1
+call_sub_no call_sub s={[{1,false},{5,true},{0,false}],0} 2
+guarded guarded [1,2,3,4] 0 3
+guarded_no guarded [1,2,3,4] 3 3
+count_down count_down 6
+halves halves [1,2,3,4,5] 2
+halves_all halves [1,2,3,4,5] 5
+trap_early early s={[{1,false},{5,true},{0,false}],0} 3 5
+trap_guarded guarded [1,2,3,4] 1 9
+trap_halves halves [1,2,3,4,5] 6

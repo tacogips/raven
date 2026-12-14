@@ -1,0 +1,7 @@
+untyped_fold untyped_fold
+typed_const typed_const
+ordered ordered
+runtime_a runtime 5 7 6
+runtime_b runtime 9 7 6
+runtime_c runtime 1 7 3
+runtime_d runtime -5 -3 4

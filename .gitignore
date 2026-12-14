@@ -1,0 +1,16 @@
+.raven
+_apalache-out
+/.mise/
+/.ign/
+mise.local.toml
+/.riela/sessions/
+/.riela/retention/
+/bin/
+/.claude/settings.local.json
+
+# Local caches and compiler outputs
+.DS_Store
+__pycache__/
+*.pyc
+*.olean
+*.ilean

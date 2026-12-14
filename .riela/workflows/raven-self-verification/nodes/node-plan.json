@@ -1,0 +1,9 @@
+{
+  "id": "plan",
+  "description": "Inspect source and design a non-vacuous proof-driven self-verification plan in impl-plans/self.md with executable acceptance. Favor a small actual pro",
+  "executionBackend": "antigravity-agent",
+  "model": "gemini-4-neon",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/plan.md",
+  "variables": {}
+}

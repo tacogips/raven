@@ -1,0 +1,4 @@
+slice store_at [1,5,6,7]
+state store_state s={[1,5,6,7]}
+c_fixed store_fixed [1,5,6,7]
+c_par store_par [1,5,6,7]

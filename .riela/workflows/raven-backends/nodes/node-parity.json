@@ -1,0 +1,9 @@
+{
+  "id": "parity",
+  "description": "Complete the multi-oracle differential test in tests/parity_corpus/run_parity.py using the same actual Odin procedures. Compare real Quint and Lean wi",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/parity.md",
+  "variables": {}
+}

@@ -1,0 +1,7 @@
+package fx
+
+import "core:fmt"
+
+main :: proc() {
+    fmt.println(ghost())
+}

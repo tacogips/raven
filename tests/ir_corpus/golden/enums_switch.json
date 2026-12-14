@@ -1,0 +1,578 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "enums_switch.odin",
+      "sha256": "f697ce4cd96f439208075d13a73192d1f1d6a7dd66b4dd5b140c6a6b4f82135c"
+    }
+  ],
+  "enums": [
+    {
+      "name": "Color",
+      "backing": "u8",
+      "span": "enums_switch.odin:5:1-9:2",
+      "members": [
+        {
+          "name": "Red",
+          "value": 0,
+          "span": "enums_switch.odin:6:5-6:8"
+        },
+        {
+          "name": "Green",
+          "value": 4,
+          "span": "enums_switch.odin:7:5-7:14"
+        },
+        {
+          "name": "Blue",
+          "value": 5,
+          "span": "enums_switch.odin:8:5-8:9"
+        }
+      ]
+    },
+    {
+      "name": "Signed",
+      "backing": "i16",
+      "span": "enums_switch.odin:11:1-15:2",
+      "members": [
+        {
+          "name": "Neg",
+          "value": -2,
+          "span": "enums_switch.odin:12:5-12:14"
+        },
+        {
+          "name": "Zero",
+          "value": 0,
+          "span": "enums_switch.odin:13:5-13:13"
+        },
+        {
+          "name": "Pos",
+          "value": 2,
+          "span": "enums_switch.odin:14:5-14:13"
+        }
+      ]
+    }
+  ],
+  "structs": [],
+  "consts": [],
+  "procs": [
+    {
+      "name": "to_code",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "enums_switch.odin:17:1-27:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "c",
+          "type": "Color"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "switch",
+          "subject": {
+            "expr": "local",
+            "id": 0,
+            "name": "c",
+            "type": "Color",
+            "span": "enums_switch.odin:18:12-18:13"
+          },
+          "cases": [
+            {
+              "default": false,
+              "values": [
+                0
+              ],
+              "labels": [
+                "Red"
+              ],
+              "span": "enums_switch.odin:19:5-20:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 1,
+                    "type": "u8",
+                    "span": "enums_switch.odin:20:16-20:17"
+                  },
+                  "span": "enums_switch.odin:20:9-20:17"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                4
+              ],
+              "labels": [
+                "Green"
+              ],
+              "span": "enums_switch.odin:21:5-22:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 2,
+                    "type": "u8",
+                    "span": "enums_switch.odin:22:16-22:17"
+                  },
+                  "span": "enums_switch.odin:22:9-22:17"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                5
+              ],
+              "labels": [
+                "Blue"
+              ],
+              "span": "enums_switch.odin:23:5-24:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 3,
+                    "type": "u8",
+                    "span": "enums_switch.odin:24:16-24:17"
+                  },
+                  "span": "enums_switch.odin:24:9-24:17"
+                }
+              ]
+            }
+          ],
+          "span": "enums_switch.odin:18:5-25:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "int",
+            "value": 0,
+            "type": "u8",
+            "span": "enums_switch.odin:26:12-26:13"
+          },
+          "span": "enums_switch.odin:26:5-26:13"
+        }
+      ]
+    },
+    {
+      "name": "next",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "enums_switch.odin:29:1-39:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "c",
+          "type": "Color"
+        }
+      ],
+      "result": "Color",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "switch",
+          "subject": {
+            "expr": "local",
+            "id": 0,
+            "name": "c",
+            "type": "Color",
+            "span": "enums_switch.odin:30:12-30:13"
+          },
+          "cases": [
+            {
+              "default": false,
+              "values": [
+                0
+              ],
+              "labels": [
+                "Red"
+              ],
+              "span": "enums_switch.odin:31:5-32:23",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "enum",
+                    "enum": "Color",
+                    "member": "Green",
+                    "value": 4,
+                    "type": "Color",
+                    "span": "enums_switch.odin:32:16-32:22"
+                  },
+                  "span": "enums_switch.odin:32:9-32:22"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                4
+              ],
+              "labels": [
+                "Green"
+              ],
+              "span": "enums_switch.odin:33:5-34:27",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "enum",
+                    "enum": "Color",
+                    "member": "Blue",
+                    "value": 5,
+                    "type": "Color",
+                    "span": "enums_switch.odin:34:16-34:26"
+                  },
+                  "span": "enums_switch.odin:34:9-34:26"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                5
+              ],
+              "labels": [
+                "Blue"
+              ],
+              "span": "enums_switch.odin:35:5-36:21",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "enum",
+                    "enum": "Color",
+                    "member": "Red",
+                    "value": 0,
+                    "type": "Color",
+                    "span": "enums_switch.odin:36:16-36:20"
+                  },
+                  "span": "enums_switch.odin:36:9-36:20"
+                }
+              ]
+            }
+          ],
+          "span": "enums_switch.odin:30:5-37:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "enum",
+            "enum": "Color",
+            "member": "Red",
+            "value": 0,
+            "type": "Color",
+            "span": "enums_switch.odin:38:12-38:16"
+          },
+          "span": "enums_switch.odin:38:5-38:16"
+        }
+      ]
+    },
+    {
+      "name": "sign_of",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "enums_switch.odin:43:1-52:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "s",
+          "type": "Signed"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "switch",
+          "subject": {
+            "expr": "local",
+            "id": 0,
+            "name": "s",
+            "type": "Signed",
+            "span": "enums_switch.odin:44:21-44:22"
+          },
+          "cases": [
+            {
+              "default": false,
+              "values": [
+                -2
+              ],
+              "labels": [
+                "Neg"
+              ],
+              "span": "enums_switch.odin:45:5-46:19",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": -1,
+                    "type": "i16",
+                    "span": "enums_switch.odin:46:16-46:18"
+                  },
+                  "span": "enums_switch.odin:46:9-46:18"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                0
+              ],
+              "labels": [
+                "Zero"
+              ],
+              "span": "enums_switch.odin:47:5-48:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 0,
+                    "type": "i16",
+                    "span": "enums_switch.odin:48:16-48:17"
+                  },
+                  "span": "enums_switch.odin:48:9-48:17"
+                }
+              ]
+            },
+            {
+              "default": true,
+              "values": [],
+              "labels": [],
+              "span": "enums_switch.odin:49:5-50:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 1,
+                    "type": "i16",
+                    "span": "enums_switch.odin:50:16-50:17"
+                  },
+                  "span": "enums_switch.odin:50:9-50:17"
+                }
+              ]
+            }
+          ],
+          "span": "enums_switch.odin:44:14-51:6"
+        }
+      ]
+    },
+    {
+      "name": "bucket",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "enums_switch.odin:54:1-63:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "n",
+          "type": "u16"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "switch",
+          "subject": {
+            "expr": "local",
+            "id": 0,
+            "name": "n",
+            "type": "u16",
+            "span": "enums_switch.odin:55:12-55:13"
+          },
+          "cases": [
+            {
+              "default": false,
+              "values": [
+                0
+              ],
+              "labels": [],
+              "span": "enums_switch.odin:56:5-57:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 0,
+                    "type": "u8",
+                    "span": "enums_switch.odin:57:16-57:17"
+                  },
+                  "span": "enums_switch.odin:57:9-57:17"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                1,
+                2,
+                3
+              ],
+              "labels": [],
+              "span": "enums_switch.odin:58:5-59:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 1,
+                    "type": "u8",
+                    "span": "enums_switch.odin:59:16-59:17"
+                  },
+                  "span": "enums_switch.odin:59:9-59:17"
+                }
+              ]
+            },
+            {
+              "default": true,
+              "values": [],
+              "labels": [],
+              "span": "enums_switch.odin:60:5-61:18",
+              "body": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 2,
+                    "type": "u8",
+                    "span": "enums_switch.odin:61:16-61:17"
+                  },
+                  "span": "enums_switch.odin:61:9-61:17"
+                }
+              ]
+            }
+          ],
+          "span": "enums_switch.odin:55:5-62:6"
+        }
+      ]
+    },
+    {
+      "name": "is_primary",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "enums_switch.odin:65:1-67:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "c",
+          "type": "Color"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Or",
+            "left": {
+              "expr": "binary",
+              "op": "Eq",
+              "left": {
+                "expr": "local",
+                "id": 0,
+                "name": "c",
+                "type": "Color",
+                "span": "enums_switch.odin:66:12-66:13"
+              },
+              "right": {
+                "expr": "enum",
+                "enum": "Color",
+                "member": "Red",
+                "value": 0,
+                "type": "Color",
+                "span": "enums_switch.odin:66:17-66:21"
+              },
+              "type": "bool",
+              "span": "enums_switch.odin:66:12-66:21"
+            },
+            "right": {
+              "expr": "binary",
+              "op": "Eq",
+              "left": {
+                "expr": "local",
+                "id": 0,
+                "name": "c",
+                "type": "Color",
+                "span": "enums_switch.odin:66:25-66:26"
+              },
+              "right": {
+                "expr": "enum",
+                "enum": "Color",
+                "member": "Blue",
+                "value": 5,
+                "type": "Color",
+                "span": "enums_switch.odin:66:30-66:35"
+              },
+              "type": "bool",
+              "span": "enums_switch.odin:66:25-66:35"
+            },
+            "type": "bool",
+            "span": "enums_switch.odin:66:12-66:35"
+          },
+          "span": "enums_switch.odin:66:5-66:35"
+        }
+      ]
+    },
+    {
+      "name": "as_number",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "enums_switch.odin:69:1-71:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "c",
+          "type": "Color"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "cast",
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "c",
+              "type": "Color",
+              "span": "enums_switch.odin:70:16-70:17"
+            },
+            "type": "u32",
+            "span": "enums_switch.odin:70:12-70:18"
+          },
+          "span": "enums_switch.odin:70:5-70:18"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

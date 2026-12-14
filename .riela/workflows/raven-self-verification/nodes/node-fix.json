@@ -1,0 +1,9 @@
+{
+  "id": "fix",
+  "description": "Repair all findings in impl-plans/fable-self.md. Recheck tests/self/run.py and adversarial tests and document outcomes.",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/fix.md",
+  "variables": {}
+}

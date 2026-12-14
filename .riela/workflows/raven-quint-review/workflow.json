@@ -1,0 +1,22 @@
+{
+  "workflowId": "raven-quint-review",
+  "description": "Read AGENTS.md and impl-plans/parity.md. Fable 5.2 independent adversarial review of Odin to Quint, concurrent Sonnet owns pr",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "audit",
+  "nodes": [
+    {
+      "id": "audit",
+      "nodeFile": "nodes/node-audit.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "audit",
+      "nodeId": "audit",
+      "role": "worker"
+    }
+  ]
+}

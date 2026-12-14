@@ -1,0 +1,1 @@
+Work in current Raven repo. Read AGENTS.md and impl-plans/scope.md. Preserve existing untracked work. No git operations, publishing, external edits or subagents. As Neon review actual implementation against every scope item and roadmap, probe for unsoundness and test gaps. Write actionable findings to impl-plans/review.md. Do not edit implementation. Return concise results.

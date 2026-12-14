@@ -1,0 +1,9 @@
+{
+  "id": "review",
+  "description": "Adversarially review Raven self-verification. Find vacuity or divergence through actual source and proof mutations. Write independent tests/adversaria",
+  "executionBackend": "claude-code-agent",
+  "model": "claude-fable-5-2",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/review.md",
+  "variables": {}
+}

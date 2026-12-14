@@ -1,0 +1,5 @@
+{
+  "note": "fail-closed control: range bounds the body can change and inclusive ranges are refused",
+  "refuse": {"quint": "E_LOOP", "lean": "E_LOOP"},
+  "calls": []
+}

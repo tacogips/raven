@@ -1,0 +1,5 @@
+{
+  "note": "fail-closed control: native Odin passes the by-value struct / array as a hidden reference, so both wrappers must be refused",
+  "refuse": {"quint": "E_STATE_ALIAS", "lean": "E_STATE_ALIAS"},
+  "calls": []
+}

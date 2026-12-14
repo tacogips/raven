@@ -1,0 +1,9 @@
+use4 use4 s={[7,0,0,0],1} 3
+use4_full use4 s={[7,8,9,10],4} 3
+use2 use2 s={[100,0],1} 27
+picks picks 1 9
+picks2 picks 252 -9
+gcd gcd 1071 462
+gcd0 gcd 0 0
+even is_even 37
+odd is_odd 37

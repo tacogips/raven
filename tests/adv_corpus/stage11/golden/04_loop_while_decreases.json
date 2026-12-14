@@ -1,0 +1,1026 @@
+{
+  "format": "raven-ir/1",
+  "package": "loop_while_decreases",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "loop_while_decreases.odin",
+      "sha256": "1aa7b3bda13e2b670c5a103839c89f42e114e175d969aff6c8273a61b3879cdc"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [],
+  "procs": [
+    {
+      "name": "bsearch_u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "loop_while_decreases.odin:9:1-27:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "arr",
+          "type": "[8]u32"
+        },
+        {
+          "id": 1,
+          "name": "target",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 2,
+          "name": "lo",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "hi",
+          "type": "u32"
+        },
+        {
+          "id": 4,
+          "name": "mid",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:14:24-14:31"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:16:16-16:34"
+        },
+        {
+          "kind": "Div_Nonzero",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:16:21-16:34"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:16:22-16:29"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:17:12-17:20"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:20:12-20:20"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:21:18-21:25"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:10:15-10:16"
+          },
+          "span": "loop_while_decreases.odin:10:5-10:16"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:11:15-11:16"
+          },
+          "span": "loop_while_decreases.odin:11:5-11:16"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "lo",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:12:9-12:11"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "hi",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:12:14-12:16"
+            },
+            "type": "bool",
+            "span": "loop_while_decreases.odin:12:9-12:16"
+          },
+          "invariants": [
+            {
+              "expr": "binary",
+              "op": "And",
+              "left": {
+                "expr": "binary",
+                "op": "Le",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "lo",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:13:24-13:26"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "hi",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:13:30-13:32"
+                },
+                "type": "bool",
+                "span": "loop_while_decreases.odin:13:24-13:32"
+              },
+              "right": {
+                "expr": "binary",
+                "op": "Le",
+                "left": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "hi",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:13:36-13:38"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 8,
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:13:42-13:43"
+                },
+                "type": "bool",
+                "span": "loop_while_decreases.odin:13:36-13:43"
+              },
+              "type": "bool",
+              "span": "loop_while_decreases.odin:13:24-13:43"
+            }
+          ],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "hi",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:14:24-14:26"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "lo",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:14:29-14:31"
+            },
+            "type": "u32",
+            "span": "loop_while_decreases.odin:14:24-14:31"
+          },
+          "bound": 10,
+          "body": [
+            {
+              "stmt": "local",
+              "local": 4,
+              "init": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "lo",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:16:16-16:18"
+                },
+                "right": {
+                  "expr": "binary",
+                  "op": "Div",
+                  "guards": [
+                    "Div_By_Zero"
+                  ],
+                  "left": {
+                    "expr": "binary",
+                    "op": "Sub",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "local",
+                      "id": 3,
+                      "name": "hi",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:16:22-16:24"
+                    },
+                    "right": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "lo",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:16:27-16:29"
+                    },
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:16:22-16:29"
+                  },
+                  "right": {
+                    "expr": "int",
+                    "value": 2,
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:16:33-16:34"
+                  },
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:16:21-16:34"
+                },
+                "type": "u32",
+                "span": "loop_while_decreases.odin:16:16-16:34"
+              },
+              "span": "loop_while_decreases.odin:16:9-16:34"
+            },
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Eq",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_while_decreases.odin:17:12-17:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:17:16-17:19"
+                  },
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:17:12-17:20"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "target",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:17:24-17:30"
+                },
+                "type": "bool",
+                "span": "loop_while_decreases.odin:17:12-17:30"
+              },
+              "then": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:18:20-18:23"
+                  },
+                  "span": "loop_while_decreases.odin:18:13-18:23"
+                }
+              ],
+              "else": [],
+              "span": "loop_while_decreases.odin:17:9-19:10"
+            },
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Lt",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_while_decreases.odin:20:12-20:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:20:16-20:19"
+                  },
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:20:12-20:20"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "target",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:20:23-20:29"
+                },
+                "type": "bool",
+                "span": "loop_while_decreases.odin:20:12-20:29"
+              },
+              "then": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 2,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "binary",
+                    "op": "Add",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "local",
+                      "id": 4,
+                      "name": "mid",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:21:18-21:21"
+                    },
+                    "right": {
+                      "expr": "int",
+                      "value": 1,
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:21:24-21:25"
+                    },
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:21:18-21:25"
+                  },
+                  "span": "loop_while_decreases.odin:21:13-21:25"
+                }
+              ],
+              "else": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 3,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:23:18-23:21"
+                  },
+                  "span": "loop_while_decreases.odin:23:13-23:21"
+                }
+              ],
+              "span": "loop_while_decreases.odin:20:9-24:10"
+            }
+          ],
+          "state_locals": [
+            2,
+            3
+          ],
+          "has_return": true,
+          "span": "loop_while_decreases.odin:12:5-25:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "int",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:26:12-26:13"
+          },
+          "span": "loop_while_decreases.odin:26:5-26:13"
+        }
+      ]
+    },
+    {
+      "name": "bsearch_tight_bound",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "loop_while_decreases.odin:31:1-48:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "arr",
+          "type": "[8]u32"
+        },
+        {
+          "id": 1,
+          "name": "target",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 2,
+          "name": "lo",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "hi",
+          "type": "u32"
+        },
+        {
+          "id": 4,
+          "name": "mid",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:35:24-35:31"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:37:16-37:34"
+        },
+        {
+          "kind": "Div_Nonzero",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:37:21-37:34"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:37:22-37:29"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:38:12-38:20"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:41:12-41:20"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:42:18-42:25"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:32:15-32:16"
+          },
+          "span": "loop_while_decreases.odin:32:5-32:16"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:33:15-33:16"
+          },
+          "span": "loop_while_decreases.odin:33:5-33:16"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "lo",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:34:9-34:11"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "hi",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:34:14-34:16"
+            },
+            "type": "bool",
+            "span": "loop_while_decreases.odin:34:9-34:16"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "hi",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:35:24-35:26"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "lo",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:35:29-35:31"
+            },
+            "type": "u32",
+            "span": "loop_while_decreases.odin:35:24-35:31"
+          },
+          "bound": 2,
+          "body": [
+            {
+              "stmt": "local",
+              "local": 4,
+              "init": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "lo",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:37:16-37:18"
+                },
+                "right": {
+                  "expr": "binary",
+                  "op": "Div",
+                  "guards": [
+                    "Div_By_Zero"
+                  ],
+                  "left": {
+                    "expr": "binary",
+                    "op": "Sub",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "local",
+                      "id": 3,
+                      "name": "hi",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:37:22-37:24"
+                    },
+                    "right": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "lo",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:37:27-37:29"
+                    },
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:37:22-37:29"
+                  },
+                  "right": {
+                    "expr": "int",
+                    "value": 2,
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:37:33-37:34"
+                  },
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:37:21-37:34"
+                },
+                "type": "u32",
+                "span": "loop_while_decreases.odin:37:16-37:34"
+              },
+              "span": "loop_while_decreases.odin:37:9-37:34"
+            },
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Eq",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_while_decreases.odin:38:12-38:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:38:16-38:19"
+                  },
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:38:12-38:20"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "target",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:38:24-38:30"
+                },
+                "type": "bool",
+                "span": "loop_while_decreases.odin:38:12-38:30"
+              },
+              "then": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:39:20-39:23"
+                  },
+                  "span": "loop_while_decreases.odin:39:13-39:23"
+                }
+              ],
+              "else": [],
+              "span": "loop_while_decreases.odin:38:9-40:10"
+            },
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Lt",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_while_decreases.odin:41:12-41:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:41:16-41:19"
+                  },
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:41:12-41:20"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "target",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:41:23-41:29"
+                },
+                "type": "bool",
+                "span": "loop_while_decreases.odin:41:12-41:29"
+              },
+              "then": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 2,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "binary",
+                    "op": "Add",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "local",
+                      "id": 4,
+                      "name": "mid",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:42:18-42:21"
+                    },
+                    "right": {
+                      "expr": "int",
+                      "value": 1,
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:42:24-42:25"
+                    },
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:42:18-42:25"
+                  },
+                  "span": "loop_while_decreases.odin:42:13-42:25"
+                }
+              ],
+              "else": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 3,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "local",
+                    "id": 4,
+                    "name": "mid",
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:44:18-44:21"
+                  },
+                  "span": "loop_while_decreases.odin:44:13-44:21"
+                }
+              ],
+              "span": "loop_while_decreases.odin:41:9-45:10"
+            }
+          ],
+          "state_locals": [
+            2,
+            3
+          ],
+          "has_return": true,
+          "span": "loop_while_decreases.odin:34:5-46:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "int",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:47:12-47:13"
+          },
+          "span": "loop_while_decreases.odin:47:5-47:13"
+        }
+      ]
+    },
+    {
+      "name": "strided_sum",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "loop_while_decreases.odin:53:1-64:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "arr",
+          "type": "[8]u32"
+        },
+        {
+          "id": 1,
+          "name": "step",
+          "type": "u32"
+        }
+      ],
+      "result": "u64",
+      "locals": [
+        {
+          "id": 2,
+          "name": "acc",
+          "type": "u64"
+        },
+        {
+          "id": 3,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:58:24-58:29"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u64",
+          "span": "loop_while_decreases.odin:60:9-60:27"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:60:20-60:26"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_while_decreases.odin:61:9-61:18"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u64",
+            "span": "loop_while_decreases.odin:54:16-54:17"
+          },
+          "span": "loop_while_decreases.odin:54:5-54:17"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_while_decreases.odin:55:14-55:15"
+          },
+          "span": "loop_while_decreases.odin:55:5-55:15"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:56:9-56:10"
+            },
+            "right": {
+              "expr": "int",
+              "value": 8,
+              "type": "u32",
+              "span": "loop_while_decreases.odin:56:13-56:14"
+            },
+            "type": "bool",
+            "span": "loop_while_decreases.odin:56:9-56:14"
+          },
+          "invariants": [
+            {
+              "expr": "binary",
+              "op": "Lt",
+              "left": {
+                "expr": "local",
+                "id": 3,
+                "name": "i",
+                "type": "u32",
+                "span": "loop_while_decreases.odin:57:24-57:25"
+              },
+              "right": {
+                "expr": "int",
+                "value": 8,
+                "type": "u32",
+                "span": "loop_while_decreases.odin:57:28-57:29"
+              },
+              "type": "bool",
+              "span": "loop_while_decreases.odin:57:24-57:29"
+            }
+          ],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "int",
+              "value": 8,
+              "type": "u32",
+              "span": "loop_while_decreases.odin:58:24-58:25"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_while_decreases.odin:58:28-58:29"
+            },
+            "type": "u32",
+            "span": "loop_while_decreases.odin:58:24-58:29"
+          },
+          "bound": 8,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u64"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "acc",
+                  "type": "u64",
+                  "span": "loop_while_decreases.odin:60:9-60:12"
+                },
+                "right": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "index",
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "base": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "arr",
+                      "type": "[8]u32",
+                      "span": "loop_while_decreases.odin:60:20-60:23"
+                    },
+                    "index": {
+                      "expr": "local",
+                      "id": 3,
+                      "name": "i",
+                      "type": "u32",
+                      "span": "loop_while_decreases.odin:60:24-60:25"
+                    },
+                    "type": "u32",
+                    "span": "loop_while_decreases.odin:60:20-60:26"
+                  },
+                  "type": "u64",
+                  "span": "loop_while_decreases.odin:60:16-60:27"
+                },
+                "type": "u64",
+                "span": "loop_while_decreases.odin:60:9-60:27"
+              },
+              "span": "loop_while_decreases.odin:60:9-60:27"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 3,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:61:9-61:10"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "step",
+                  "type": "u32",
+                  "span": "loop_while_decreases.odin:61:14-61:18"
+                },
+                "type": "u32",
+                "span": "loop_while_decreases.odin:61:9-61:18"
+              },
+              "span": "loop_while_decreases.odin:61:9-61:18"
+            }
+          ],
+          "state_locals": [
+            2,
+            3
+          ],
+          "span": "loop_while_decreases.odin:56:5-62:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "acc",
+            "type": "u64",
+            "span": "loop_while_decreases.odin:63:12-63:15"
+          },
+          "span": "loop_while_decreases.odin:63:5-63:15"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

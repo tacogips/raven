@@ -1,0 +1,2572 @@
+{
+  "format": "raven-ir/1",
+  "package": "generics",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "generics.odin",
+      "sha256": "5ccd1c0b9eb24388f7003bd6a180ab8082dea1b5d891fadb859337ebfaa81ded"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Pair__u8__u8",
+      "span": "generics.odin:10:1-13:2",
+      "generic_origin": "Pair",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "u8",
+        "u8"
+      ],
+      "instantiated_at": "generics.odin:19:8-19:20",
+      "fields": [
+        {
+          "name": "first",
+          "type": "u8",
+          "span": "generics.odin:11:5-11:10"
+        },
+        {
+          "name": "second",
+          "type": "u8",
+          "span": "generics.odin:12:5-12:11"
+        }
+      ]
+    },
+    {
+      "name": "Pair__i16__u32",
+      "span": "generics.odin:10:1-13:2",
+      "generic_origin": "Pair",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "i16",
+        "u32"
+      ],
+      "instantiated_at": "generics.odin:20:9-20:23",
+      "fields": [
+        {
+          "name": "first",
+          "type": "i16",
+          "span": "generics.odin:11:5-11:10"
+        },
+        {
+          "name": "second",
+          "type": "u32",
+          "span": "generics.odin:12:5-12:11"
+        }
+      ]
+    },
+    {
+      "name": "Pair__u16__arr3_u16",
+      "span": "generics.odin:10:1-13:2",
+      "generic_origin": "Pair",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "u16",
+        "[3]u16"
+      ],
+      "instantiated_at": "generics.odin:16:12-16:25",
+      "fields": [
+        {
+          "name": "first",
+          "type": "u16",
+          "span": "generics.odin:11:5-11:10"
+        },
+        {
+          "name": "second",
+          "type": "[3]u16",
+          "span": "generics.odin:12:5-12:11"
+        }
+      ]
+    },
+    {
+      "name": "Wrapped__u16__3",
+      "span": "generics.odin:15:1-17:2",
+      "generic_origin": "Wrapped",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "u16",
+        "3"
+      ],
+      "instantiated_at": "generics.odin:136:24-136:39",
+      "fields": [
+        {
+          "name": "inner",
+          "type": "Pair__u16__arr3_u16",
+          "span": "generics.odin:16:5-16:10"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "first_u8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:91:1-93:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "p",
+          "type": "Pair__u8__u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "first_of__u8__u8",
+          "span": "generics.odin:92:12-92:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "first_of__u8__u8",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "p",
+                "type": "Pair__u8__u8",
+                "span": "generics.odin:92:21-92:22"
+              }
+            ],
+            "type": "u8",
+            "span": "generics.odin:92:12-92:23"
+          },
+          "span": "generics.odin:92:5-92:23"
+        }
+      ]
+    },
+    {
+      "name": "first_mix",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:96:1-98:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "p",
+          "type": "Pair__i16__u32"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "first_of__i16__u32",
+          "span": "generics.odin:97:12-97:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "first_of__i16__u32",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "p",
+                "type": "Pair__i16__u32",
+                "span": "generics.odin:97:21-97:22"
+              }
+            ],
+            "type": "i16",
+            "span": "generics.odin:97:12-97:23"
+          },
+          "span": "generics.odin:97:5-97:23"
+        }
+      ]
+    },
+    {
+      "name": "second_mix",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:101:1-103:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "p",
+          "type": "Pair__i16__u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "second_of__i16__u32",
+          "span": "generics.odin:102:12-102:24"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "second_of__i16__u32",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "p",
+                "type": "Pair__i16__u32",
+                "span": "generics.odin:102:22-102:23"
+              }
+            ],
+            "type": "u32",
+            "span": "generics.odin:102:12-102:24"
+          },
+          "span": "generics.odin:102:5-102:24"
+        }
+      ]
+    },
+    {
+      "name": "set_u8",
+      "kind": "State_Update",
+      "state_type": "Pair__u8__u8",
+      "state_param": "p",
+      "overflow": "Checked",
+      "span": "generics.odin:106:1-108:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "u8"
+        }
+      ],
+      "locals": [],
+      "calls": [
+        {
+          "callee": "set_first__u8__u8",
+          "span": "generics.odin:107:5-107:20"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "set_first__u8__u8",
+          "dest": -1,
+          "args": [
+            {
+              "expr": "local",
+              "id": 0,
+              "name": "v",
+              "type": "u8",
+              "span": "generics.odin:107:18-107:19"
+            }
+          ],
+          "span": "generics.odin:107:5-107:20"
+        }
+      ]
+    },
+    {
+      "name": "fill_mix",
+      "kind": "State_Update",
+      "state_type": "Pair__i16__u32",
+      "state_param": "p",
+      "overflow": "Checked",
+      "span": "generics.odin:111:1-113:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "i16"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "locals": [
+        {
+          "id": 2,
+          "name": "_ret",
+          "type": "bool"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "swap_halves__i16__u32",
+          "span": "generics.odin:112:12-112:32"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "swap_halves__i16__u32",
+          "dest": 2,
+          "args": [
+            {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "i16",
+              "span": "generics.odin:112:27-112:28"
+            },
+            {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u32",
+              "span": "generics.odin:112:30-112:31"
+            }
+          ],
+          "span": "generics.odin:112:12-112:32"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "_ret",
+            "type": "bool",
+            "span": "generics.odin:112:5-112:32"
+          },
+          "span": "generics.odin:112:5-112:32"
+        }
+      ]
+    },
+    {
+      "name": "twice_u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:116:1-118:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "twice__u16",
+          "span": "generics.odin:117:12-117:20"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "twice__u16",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u16",
+                "span": "generics.odin:117:18-117:19"
+              }
+            ],
+            "type": "u16",
+            "span": "generics.odin:117:12-117:20"
+          },
+          "span": "generics.odin:117:5-117:20"
+        }
+      ]
+    },
+    {
+      "name": "twice_i8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:121:1-123:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i8"
+        }
+      ],
+      "result": "i8",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "twice__i8",
+          "span": "generics.odin:122:12-122:20"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "twice__i8",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i8",
+                "span": "generics.odin:122:18-122:19"
+              }
+            ],
+            "type": "i8",
+            "span": "generics.odin:122:12-122:20"
+          },
+          "span": "generics.odin:122:5-122:20"
+        }
+      ]
+    },
+    {
+      "name": "sum4_u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:126:1-128:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[4]u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "sum_arr__4__u16",
+          "span": "generics.odin:127:12-127:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "sum_arr__4__u16",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "xs",
+                "type": "[4]u16",
+                "span": "generics.odin:127:20-127:22"
+              }
+            ],
+            "type": "u16",
+            "span": "generics.odin:127:12-127:23"
+          },
+          "span": "generics.odin:127:5-127:23"
+        }
+      ]
+    },
+    {
+      "name": "sum3_i32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:131:1-133:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[3]i32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "sum_arr__3__i32",
+          "span": "generics.odin:132:12-132:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "sum_arr__3__i32",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "xs",
+                "type": "[3]i32",
+                "span": "generics.odin:132:20-132:22"
+              }
+            ],
+            "type": "i32",
+            "span": "generics.odin:132:12-132:23"
+          },
+          "span": "generics.odin:132:5-132:23"
+        }
+      ]
+    },
+    {
+      "name": "wrapped_sum",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:136:1-138:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "w",
+          "type": "Wrapped__u16__3"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "sum_arr__3__u16",
+          "span": "generics.odin:137:12-137:35"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "sum_arr__3__u16",
+            "args": [
+              {
+                "expr": "field",
+                "field": "second",
+                "base": {
+                  "expr": "field",
+                  "field": "inner",
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "w",
+                    "type": "Wrapped__u16__3",
+                    "span": "generics.odin:137:20-137:21"
+                  },
+                  "type": "Pair__u16__arr3_u16",
+                  "span": "generics.odin:137:20-137:27"
+                },
+                "type": "[3]u16",
+                "span": "generics.odin:137:20-137:34"
+              }
+            ],
+            "type": "u16",
+            "span": "generics.odin:137:12-137:35"
+          },
+          "span": "generics.odin:137:5-137:35"
+        }
+      ]
+    },
+    {
+      "name": "slice_len",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:141:1-143:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[]u8"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "len_of__u8",
+          "span": "generics.odin:142:12-142:22"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "len_of__u8",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "xs",
+                "type": "[]u8",
+                "span": "generics.odin:142:19-142:21"
+              }
+            ],
+            "type": "u32",
+            "span": "generics.odin:142:12-142:22"
+          },
+          "span": "generics.odin:142:5-142:22"
+        }
+      ]
+    },
+    {
+      "name": "narrow",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:146:1-148:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u64"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "convert__u8",
+          "span": "generics.odin:147:12-147:26"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "convert__u8",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u64",
+                "span": "generics.odin:147:24-147:25"
+              }
+            ],
+            "type": "u8",
+            "span": "generics.odin:147:12-147:26"
+          },
+          "span": "generics.odin:147:5-147:26"
+        }
+      ]
+    },
+    {
+      "name": "bump5",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:151:1-153:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "bump__5",
+          "span": "generics.odin:152:12-152:22"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "bump__5",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u32",
+                "span": "generics.odin:152:20-152:21"
+              }
+            ],
+            "type": "u32",
+            "span": "generics.odin:152:12-152:22"
+          },
+          "span": "generics.odin:152:5-152:22"
+        }
+      ]
+    },
+    {
+      "name": "bump7",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:156:1-158:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "bump__7",
+          "span": "generics.odin:157:12-157:22"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "bump__7",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u32",
+                "span": "generics.odin:157:20-157:21"
+              }
+            ],
+            "type": "u32",
+            "span": "generics.odin:157:12-157:22"
+          },
+          "span": "generics.odin:157:5-157:22"
+        }
+      ]
+    },
+    {
+      "name": "pow_u8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:161:1-163:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "b",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "e",
+          "type": "u32"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "pow_t__u8",
+          "span": "generics.odin:162:12-162:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "pow_t__u8",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "u8",
+                "span": "generics.odin:162:18-162:19"
+              },
+              {
+                "expr": "local",
+                "id": 1,
+                "name": "e",
+                "type": "u32",
+                "span": "generics.odin:162:21-162:22"
+              }
+            ],
+            "type": "u8",
+            "span": "generics.odin:162:12-162:23"
+          },
+          "span": "generics.odin:162:5-162:23"
+        }
+      ]
+    },
+    {
+      "name": "pow_i32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:166:1-168:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "b",
+          "type": "i32"
+        },
+        {
+          "id": 1,
+          "name": "e",
+          "type": "u32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "pow_t__i32",
+          "span": "generics.odin:167:12-167:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "pow_t__i32",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "i32",
+                "span": "generics.odin:167:18-167:19"
+              },
+              {
+                "expr": "local",
+                "id": 1,
+                "name": "e",
+                "type": "u32",
+                "span": "generics.odin:167:21-167:22"
+              }
+            ],
+            "type": "i32",
+            "span": "generics.odin:167:12-167:23"
+          },
+          "span": "generics.odin:167:5-167:23"
+        }
+      ]
+    },
+    {
+      "name": "first_of__u8__u8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:23:1-25:2",
+      "generic_origin": "first_of",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "u8",
+        "u8"
+      ],
+      "instantiated_at": "generics.odin:92:12-92:23",
+      "params": [
+        {
+          "id": 0,
+          "name": "p",
+          "type": "Pair__u8__u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "field",
+            "field": "first",
+            "base": {
+              "expr": "local",
+              "id": 0,
+              "name": "p",
+              "type": "Pair__u8__u8",
+              "span": "generics.odin:24:12-24:13"
+            },
+            "type": "u8",
+            "span": "generics.odin:24:12-24:19"
+          },
+          "span": "generics.odin:24:5-24:19"
+        }
+      ]
+    },
+    {
+      "name": "first_of__i16__u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:23:1-25:2",
+      "generic_origin": "first_of",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "i16",
+        "u32"
+      ],
+      "instantiated_at": "generics.odin:97:12-97:23",
+      "params": [
+        {
+          "id": 0,
+          "name": "p",
+          "type": "Pair__i16__u32"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "field",
+            "field": "first",
+            "base": {
+              "expr": "local",
+              "id": 0,
+              "name": "p",
+              "type": "Pair__i16__u32",
+              "span": "generics.odin:24:12-24:13"
+            },
+            "type": "i16",
+            "span": "generics.odin:24:12-24:19"
+          },
+          "span": "generics.odin:24:5-24:19"
+        }
+      ]
+    },
+    {
+      "name": "second_of__i16__u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:28:1-30:2",
+      "generic_origin": "second_of",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "i16",
+        "u32"
+      ],
+      "instantiated_at": "generics.odin:102:12-102:24",
+      "params": [
+        {
+          "id": 0,
+          "name": "p",
+          "type": "Pair__i16__u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "field",
+            "field": "second",
+            "base": {
+              "expr": "local",
+              "id": 0,
+              "name": "p",
+              "type": "Pair__i16__u32",
+              "span": "generics.odin:29:12-29:13"
+            },
+            "type": "u32",
+            "span": "generics.odin:29:12-29:20"
+          },
+          "span": "generics.odin:29:5-29:20"
+        }
+      ]
+    },
+    {
+      "name": "set_first__u8__u8",
+      "kind": "State_Update",
+      "state_type": "Pair__u8__u8",
+      "state_param": "p",
+      "overflow": "Checked",
+      "span": "generics.odin:33:1-35:2",
+      "generic_origin": "set_first",
+      "mono_params": [
+        "A",
+        "B"
+      ],
+      "mono_args": [
+        "u8",
+        "u8"
+      ],
+      "instantiated_at": "generics.odin:107:5-107:20",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "u8"
+        }
+      ],
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "first"
+            ],
+            "type": "u8"
+          },
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "v",
+            "type": "u8",
+            "span": "generics.odin:34:15-34:16"
+          },
+          "span": "generics.odin:34:5-34:16"
+        }
+      ]
+    },
+    {
+      "name": "swap_halves__i16__u32",
+      "kind": "State_Update",
+      "state_type": "Pair__i16__u32",
+      "state_param": "p",
+      "overflow": "Checked",
+      "span": "generics.odin:38:1-42:2",
+      "generic_origin": "swap_halves",
+      "mono_params": [
+        "T",
+        "T2"
+      ],
+      "mono_args": [
+        "i16",
+        "u32"
+      ],
+      "instantiated_at": "generics.odin:112:12-112:32",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "i16"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "first"
+            ],
+            "type": "i16"
+          },
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "a",
+            "type": "i16",
+            "span": "generics.odin:39:15-39:16"
+          },
+          "span": "generics.odin:39:5-39:16"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "second"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "b",
+            "type": "u32",
+            "span": "generics.odin:40:16-40:17"
+          },
+          "span": "generics.odin:40:5-40:17"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "generics.odin:41:12-41:16"
+          },
+          "span": "generics.odin:41:5-41:16"
+        }
+      ]
+    },
+    {
+      "name": "twice__u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:50:1-52:2",
+      "generic_origin": "twice",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "u16"
+      ],
+      "instantiated_at": "generics.odin:117:12-117:20",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "add_t__u16",
+          "span": "generics.odin:51:12-51:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "add_t__u16",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u16",
+                "span": "generics.odin:51:18-51:19"
+              },
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u16",
+                "span": "generics.odin:51:21-51:22"
+              }
+            ],
+            "type": "u16",
+            "span": "generics.odin:51:12-51:23"
+          },
+          "span": "generics.odin:51:5-51:23"
+        }
+      ]
+    },
+    {
+      "name": "twice__i8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:50:1-52:2",
+      "generic_origin": "twice",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "i8"
+      ],
+      "instantiated_at": "generics.odin:122:12-122:20",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i8"
+        }
+      ],
+      "result": "i8",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "add_t__i8",
+          "span": "generics.odin:51:12-51:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "add_t__i8",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i8",
+                "span": "generics.odin:51:18-51:19"
+              },
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i8",
+                "span": "generics.odin:51:21-51:22"
+              }
+            ],
+            "type": "i8",
+            "span": "generics.odin:51:12-51:23"
+          },
+          "span": "generics.odin:51:5-51:23"
+        }
+      ]
+    },
+    {
+      "name": "sum_arr__4__u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:55:1-61:2",
+      "generic_origin": "sum_arr",
+      "mono_params": [
+        "N",
+        "T"
+      ],
+      "mono_args": [
+        "4",
+        "u16"
+      ],
+      "instantiated_at": "generics.odin:127:12-127:23",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[4]u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [
+        {
+          "id": 1,
+          "name": "acc",
+          "type": "u16"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u16",
+          "span": "generics.odin:58:9-58:21"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u16",
+          "span": "generics.odin:58:16-58:21"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u16",
+            "span": "generics.odin:56:14-56:15"
+          },
+          "span": "generics.odin:56:5-56:15"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "generics.odin:57:18-57:19"
+          },
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 4,
+            "type": "u32",
+            "span": "generics.odin:57:29-57:30"
+          },
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "type": "bool",
+            "span": "generics.odin:57:5-59:6"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "type": "u32",
+            "span": "generics.odin:57:5-59:6"
+          },
+          "static_trips": 4,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "u16"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "acc",
+                  "type": "u16",
+                  "span": "generics.odin:58:9-58:12"
+                },
+                "right": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "xs",
+                    "type": "[4]u16",
+                    "span": "generics.odin:58:16-58:18"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "generics.odin:58:19-58:20"
+                  },
+                  "type": "u16",
+                  "span": "generics.odin:58:16-58:21"
+                },
+                "type": "u16",
+                "span": "generics.odin:58:9-58:21"
+              },
+              "span": "generics.odin:58:9-58:21"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "generics.odin:57:5-59:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "generics.odin:57:5-59:6"
+                },
+                "type": "u32",
+                "span": "generics.odin:57:5-59:6"
+              },
+              "span": "generics.odin:57:5-59:6"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "acc",
+            "type": "u16",
+            "span": "generics.odin:60:12-60:15"
+          },
+          "span": "generics.odin:60:5-60:15"
+        }
+      ]
+    },
+    {
+      "name": "sum_arr__3__i32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:55:1-61:2",
+      "generic_origin": "sum_arr",
+      "mono_params": [
+        "N",
+        "T"
+      ],
+      "mono_args": [
+        "3",
+        "i32"
+      ],
+      "instantiated_at": "generics.odin:132:12-132:23",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[3]i32"
+        }
+      ],
+      "result": "i32",
+      "locals": [
+        {
+          "id": 1,
+          "name": "acc",
+          "type": "i32"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i32",
+          "span": "generics.odin:58:9-58:21"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "i32",
+          "span": "generics.odin:58:16-58:21"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "i32",
+            "span": "generics.odin:56:14-56:15"
+          },
+          "span": "generics.odin:56:5-56:15"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "generics.odin:57:18-57:19"
+          },
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 3,
+            "type": "u32",
+            "span": "generics.odin:57:29-57:30"
+          },
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "type": "bool",
+            "span": "generics.odin:57:5-59:6"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "type": "u32",
+            "span": "generics.odin:57:5-59:6"
+          },
+          "static_trips": 3,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "i32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "acc",
+                  "type": "i32",
+                  "span": "generics.odin:58:9-58:12"
+                },
+                "right": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "xs",
+                    "type": "[3]i32",
+                    "span": "generics.odin:58:16-58:18"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "generics.odin:58:19-58:20"
+                  },
+                  "type": "i32",
+                  "span": "generics.odin:58:16-58:21"
+                },
+                "type": "i32",
+                "span": "generics.odin:58:9-58:21"
+              },
+              "span": "generics.odin:58:9-58:21"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "generics.odin:57:5-59:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "generics.odin:57:5-59:6"
+                },
+                "type": "u32",
+                "span": "generics.odin:57:5-59:6"
+              },
+              "span": "generics.odin:57:5-59:6"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "acc",
+            "type": "i32",
+            "span": "generics.odin:60:12-60:15"
+          },
+          "span": "generics.odin:60:5-60:15"
+        }
+      ]
+    },
+    {
+      "name": "sum_arr__3__u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:55:1-61:2",
+      "generic_origin": "sum_arr",
+      "mono_params": [
+        "N",
+        "T"
+      ],
+      "mono_args": [
+        "3",
+        "u16"
+      ],
+      "instantiated_at": "generics.odin:137:12-137:35",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[3]u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [
+        {
+          "id": 1,
+          "name": "acc",
+          "type": "u16"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u16",
+          "span": "generics.odin:58:9-58:21"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u16",
+          "span": "generics.odin:58:16-58:21"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u16",
+            "span": "generics.odin:56:14-56:15"
+          },
+          "span": "generics.odin:56:5-56:15"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "generics.odin:57:18-57:19"
+          },
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 3,
+            "type": "u32",
+            "span": "generics.odin:57:29-57:30"
+          },
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "type": "bool",
+            "span": "generics.odin:57:5-59:6"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics.odin:57:5-59:6"
+            },
+            "type": "u32",
+            "span": "generics.odin:57:5-59:6"
+          },
+          "static_trips": 3,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "u16"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "acc",
+                  "type": "u16",
+                  "span": "generics.odin:58:9-58:12"
+                },
+                "right": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "xs",
+                    "type": "[3]u16",
+                    "span": "generics.odin:58:16-58:18"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "generics.odin:58:19-58:20"
+                  },
+                  "type": "u16",
+                  "span": "generics.odin:58:16-58:21"
+                },
+                "type": "u16",
+                "span": "generics.odin:58:9-58:21"
+              },
+              "span": "generics.odin:58:9-58:21"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "generics.odin:57:5-59:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "generics.odin:57:5-59:6"
+                },
+                "type": "u32",
+                "span": "generics.odin:57:5-59:6"
+              },
+              "span": "generics.odin:57:5-59:6"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "generics.odin:57:5-59:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "acc",
+            "type": "u16",
+            "span": "generics.odin:60:12-60:15"
+          },
+          "span": "generics.odin:60:5-60:15"
+        }
+      ]
+    },
+    {
+      "name": "len_of__u8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:64:1-66:2",
+      "generic_origin": "len_of",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "u8"
+      ],
+      "instantiated_at": "generics.odin:142:12-142:22",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[]u8"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Len_In_Range",
+          "type": "u32",
+          "span": "generics.odin:65:12-65:24"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "len",
+            "guards": [
+              "Len_Range"
+            ],
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "xs",
+              "type": "[]u8",
+              "span": "generics.odin:65:20-65:22"
+            },
+            "type": "u32",
+            "span": "generics.odin:65:12-65:24"
+          },
+          "span": "generics.odin:65:5-65:24"
+        }
+      ]
+    },
+    {
+      "name": "convert__u8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:69:1-71:2",
+      "generic_origin": "convert",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "u8"
+      ],
+      "instantiated_at": "generics.odin:147:12-147:26",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u64"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "cast",
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "u64",
+              "span": "generics.odin:70:14-70:15"
+            },
+            "type": "u8",
+            "span": "generics.odin:70:12-70:16"
+          },
+          "span": "generics.odin:70:5-70:16"
+        }
+      ]
+    },
+    {
+      "name": "bump__5",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:74:1-76:2",
+      "generic_origin": "bump",
+      "mono_params": [
+        "N"
+      ],
+      "mono_args": [
+        "5"
+      ],
+      "instantiated_at": "generics.odin:152:12-152:22",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics.odin:75:12-75:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "u32",
+              "span": "generics.odin:75:12-75:13"
+            },
+            "right": {
+              "expr": "int",
+              "value": 5,
+              "type": "u32",
+              "span": "generics.odin:75:16-75:17"
+            },
+            "type": "u32",
+            "span": "generics.odin:75:12-75:17"
+          },
+          "span": "generics.odin:75:5-75:17"
+        }
+      ]
+    },
+    {
+      "name": "bump__7",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:74:1-76:2",
+      "generic_origin": "bump",
+      "mono_params": [
+        "N"
+      ],
+      "mono_args": [
+        "7"
+      ],
+      "instantiated_at": "generics.odin:157:12-157:22",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics.odin:75:12-75:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "u32",
+              "span": "generics.odin:75:12-75:13"
+            },
+            "right": {
+              "expr": "int",
+              "value": 7,
+              "type": "u32",
+              "span": "generics.odin:75:16-75:17"
+            },
+            "type": "u32",
+            "span": "generics.odin:75:12-75:17"
+          },
+          "span": "generics.odin:75:5-75:17"
+        }
+      ]
+    },
+    {
+      "name": "pow_t__u8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:79:1-86:2",
+      "generic_origin": "pow_t",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "u8"
+      ],
+      "instantiated_at": "generics.odin:162:12-162:23",
+      "recursive": true,
+      "scc": 30,
+      "decreases": {
+        "expr": "local",
+        "id": 1,
+        "name": "e",
+        "type": "u32",
+        "span": "generics.odin:80:20-80:21"
+      },
+      "bound": 8,
+      "params": [
+        {
+          "id": 0,
+          "name": "base",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "e",
+          "type": "u32"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "pow_t__u8",
+          "span": "generics.odin:85:19-85:37"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u8",
+          "span": "generics.odin:85:12-85:37"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics.odin:85:31-85:36"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "e",
+              "type": "u32",
+              "span": "generics.odin:82:8-82:9"
+            },
+            "right": {
+              "expr": "int",
+              "value": 0,
+              "type": "u32",
+              "span": "generics.odin:82:13-82:14"
+            },
+            "type": "bool",
+            "span": "generics.odin:82:8-82:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "int",
+                "value": 1,
+                "type": "u8",
+                "span": "generics.odin:83:16-83:17"
+              },
+              "span": "generics.odin:83:9-83:17"
+            }
+          ],
+          "else": [],
+          "span": "generics.odin:82:5-84:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Mul",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "base",
+              "type": "u8",
+              "span": "generics.odin:85:12-85:16"
+            },
+            "right": {
+              "expr": "call",
+              "callee": "pow_t__u8",
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "base",
+                  "type": "u8",
+                  "span": "generics.odin:85:25-85:29"
+                },
+                {
+                  "expr": "binary",
+                  "op": "Sub",
+                  "overflow": "Checked",
+                  "left": {
+                    "expr": "local",
+                    "id": 1,
+                    "name": "e",
+                    "type": "u32",
+                    "span": "generics.odin:85:31-85:32"
+                  },
+                  "right": {
+                    "expr": "int",
+                    "value": 1,
+                    "type": "u32",
+                    "span": "generics.odin:85:35-85:36"
+                  },
+                  "type": "u32",
+                  "span": "generics.odin:85:31-85:36"
+                }
+              ],
+              "type": "u8",
+              "span": "generics.odin:85:19-85:37"
+            },
+            "type": "u8",
+            "span": "generics.odin:85:12-85:37"
+          },
+          "span": "generics.odin:85:5-85:37"
+        }
+      ]
+    },
+    {
+      "name": "pow_t__i32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:79:1-86:2",
+      "generic_origin": "pow_t",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "i32"
+      ],
+      "instantiated_at": "generics.odin:167:12-167:23",
+      "recursive": true,
+      "scc": 31,
+      "decreases": {
+        "expr": "local",
+        "id": 1,
+        "name": "e",
+        "type": "u32",
+        "span": "generics.odin:80:20-80:21"
+      },
+      "bound": 8,
+      "params": [
+        {
+          "id": 0,
+          "name": "base",
+          "type": "i32"
+        },
+        {
+          "id": 1,
+          "name": "e",
+          "type": "u32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "pow_t__i32",
+          "span": "generics.odin:85:19-85:37"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i32",
+          "span": "generics.odin:85:12-85:37"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics.odin:85:31-85:36"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "e",
+              "type": "u32",
+              "span": "generics.odin:82:8-82:9"
+            },
+            "right": {
+              "expr": "int",
+              "value": 0,
+              "type": "u32",
+              "span": "generics.odin:82:13-82:14"
+            },
+            "type": "bool",
+            "span": "generics.odin:82:8-82:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "int",
+                "value": 1,
+                "type": "i32",
+                "span": "generics.odin:83:16-83:17"
+              },
+              "span": "generics.odin:83:9-83:17"
+            }
+          ],
+          "else": [],
+          "span": "generics.odin:82:5-84:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Mul",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "base",
+              "type": "i32",
+              "span": "generics.odin:85:12-85:16"
+            },
+            "right": {
+              "expr": "call",
+              "callee": "pow_t__i32",
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "base",
+                  "type": "i32",
+                  "span": "generics.odin:85:25-85:29"
+                },
+                {
+                  "expr": "binary",
+                  "op": "Sub",
+                  "overflow": "Checked",
+                  "left": {
+                    "expr": "local",
+                    "id": 1,
+                    "name": "e",
+                    "type": "u32",
+                    "span": "generics.odin:85:31-85:32"
+                  },
+                  "right": {
+                    "expr": "int",
+                    "value": 1,
+                    "type": "u32",
+                    "span": "generics.odin:85:35-85:36"
+                  },
+                  "type": "u32",
+                  "span": "generics.odin:85:31-85:36"
+                }
+              ],
+              "type": "i32",
+              "span": "generics.odin:85:19-85:37"
+            },
+            "type": "i32",
+            "span": "generics.odin:85:12-85:37"
+          },
+          "span": "generics.odin:85:5-85:37"
+        }
+      ]
+    },
+    {
+      "name": "add_t__u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:45:1-47:2",
+      "generic_origin": "add_t",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "u16"
+      ],
+      "instantiated_at": "generics.odin:51:12-51:23",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u16"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u16",
+          "span": "generics.odin:46:12-46:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "u16",
+              "span": "generics.odin:46:12-46:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u16",
+              "span": "generics.odin:46:16-46:17"
+            },
+            "type": "u16",
+            "span": "generics.odin:46:12-46:17"
+          },
+          "span": "generics.odin:46:5-46:17"
+        }
+      ]
+    },
+    {
+      "name": "add_t__i8",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics.odin:45:1-47:2",
+      "generic_origin": "add_t",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "i8"
+      ],
+      "instantiated_at": "generics.odin:51:12-51:23",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "i8"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "i8"
+        }
+      ],
+      "result": "i8",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i8",
+          "span": "generics.odin:46:12-46:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "i8",
+              "span": "generics.odin:46:12-46:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "i8",
+              "span": "generics.odin:46:16-46:17"
+            },
+            "type": "i8",
+            "span": "generics.odin:46:12-46:17"
+          },
+          "span": "generics.odin:46:5-46:17"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

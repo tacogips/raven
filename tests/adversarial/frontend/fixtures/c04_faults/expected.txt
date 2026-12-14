@@ -1,0 +1,13 @@
+risky_ok ret=- state=7,2
+risky_fault fault=Div_By_Zero
+guard ret=0 state=-
+guard_on ret=1 state=-
+shl_ok ret=128 state=-
+shl_fault fault=Shift_Range
+sdiv_fault fault=Div_Overflow
+sdiv_zero fault=Div_By_Zero
+cadd_ok ret=127 state=-
+cadd_fault fault=Overflow
+cneg_zero ret=0 state=-
+cneg_fault fault=Overflow
+wadd ret=-128 state=-

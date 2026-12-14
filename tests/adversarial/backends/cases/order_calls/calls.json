@@ -1,0 +1,27 @@
+{
+  "calls": [
+    {"proc": "left_read", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "right_read", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "twice", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "arg_after", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "arg_before", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "cond_call", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "idx_then_val", "void": true, "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 2, 3, 4]}, 20, 30, 40]}}]},
+    {"proc": "val_then_idx", "void": true, "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 2, 3, 4]}, 20, 30, 40]}}]},
+    {"proc": "compound", "void": true, "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "compound_other", "void": true, "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 7, "log": [{"$": "any", "of": [0, 1, 5]}, 20, 30, 40]}}]},
+    {"proc": "read_parent", "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 3, 4]}]},
+    {"proc": "read_whole", "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 3, 4]}]},
+    {"proc": "cont_switch", "args": [[{"$": "any", "of": [0, 1, 2]}, {"$": "any", "of": [1, 5, 3]}, 1, {"$": "any", "of": [0, 2]}]]},
+    {"proc": "ret_borrow_loop", "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": {"$": "any", "of": [0, 2, 8]}, "active": {"$": "any", "of": [false, true]}}, {"hits": 2, "active": {"$": "any", "of": [false, true]}}, {"hits": {"$": "any", "of": [3, 9]}, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 3, 5, 100]}]},
+    {"proc": "multi", "void": true, "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 0, "log": [10, 20, 30, 40]}}, {"$": "any", "of": [0, 2, 3, 4]}, {"$": "any", "of": [0, 1, 4]}]},
+    {"proc": "multi2", "void": true, "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": {"$": "any", "of": [0, 2, 4]}, "log": [10, 20, 30, 40]}}, {"$": "any", "of": [0, 1, 3, 4]}]},
+    {"proc": "fill", "args": [{"$": "slice", "t": "u64", "mut": true, "v": [1, 2, 3, 4, 5, 6, 7, {"$": "any", "of": [8, 9]}]}, [9, 2, 3, 4, 5, 6, 7, 8]]},
+    {"proc": "fill", "args": [{"$": "slice", "t": "u64", "mut": true, "v": [1, 2, 3]}, [9, 2, 3, 4, 5, 6, 7, 8]]},
+    {"proc": "poke2", "args": [3, {"$": "ptr", "t": "p.Big", "v": {"a": [1, 2, 3, 4, 5, 6, 7, 8], "n": 5}}, {"a": [9, 2, 3, 4, 5, 6, 7, 8], "n": 4}]},
+    {"proc": "inc", "args": [{"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[], [4294967295], [1, 2]]}}]}
+  ],
+  "mutants": [
+    {"name": "operands_swapped", "find": "return c.log[0] * 10 + inc(c.log[:])", "replace": "return inc(c.log[:]) + c.log[0] * 10", "proc": "left_read"}
+  ]
+}

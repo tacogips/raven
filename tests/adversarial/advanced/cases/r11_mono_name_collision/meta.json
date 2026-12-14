@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R11", "code": "E_MONO_COLLISION", "title": "Pair(A__B, C) and Pair(A, B__C) mangle to the same name"}

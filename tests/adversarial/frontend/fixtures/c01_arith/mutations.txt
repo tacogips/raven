@@ -1,0 +1,11 @@
+s/a + b \* c/a - b * c/
+s/b & c ~ a/b | c ~ a/
+s/-x \* 3/-x * 5/
+s/cast(u16)x \* 3/cast(u16)x - 3/
+s/x >> n | r/x >> n ~ r/
+s/min(a, b)/max(a, b)/
+s/r \*= 3/r += 3/
+s/a < b/a <= b/
+s/u64(u8(x))/u64(u16(x))/
+s/a \/ b \* 100/a % b * 100/
+s/-7 % 3/-8 % 3/

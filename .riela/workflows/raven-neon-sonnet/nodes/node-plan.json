@@ -1,0 +1,9 @@
+{
+  "id": "plan",
+  "description": "As Neon, inspect current code. Write impl-plans/roadmap.md before implementation. Detail stages 2-9, architecture, dependencies, file ownership, examples, independently testable acceptance and soundness limits. Do not implement yet.",
+  "executionBackend": "antigravity-agent",
+  "model": "gemini-4-neon",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/plan.md",
+  "variables": {}
+}

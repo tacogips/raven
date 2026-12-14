@@ -1,0 +1,895 @@
+{
+  "format": "raven-ir/1",
+  "package": "loop_static_range",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "loop_static_range.odin",
+      "sha256": "74a2058bb7872f2a42da8f62cd8fbbd7739dacb8bacc7c2818203f7a6a007b08"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [
+    {
+      "name": "N",
+      "type": "u32",
+      "value": 8,
+      "span": "loop_static_range.odin:8:1-8:12"
+    }
+  ],
+  "procs": [
+    {
+      "name": "count_above",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "loop_static_range.odin:11:1-20:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "arr",
+          "type": "[8]u32"
+        },
+        {
+          "id": 1,
+          "name": "thresh",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 2,
+          "name": "count",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 4,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_static_range.odin:15:12-15:18"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "loop_static_range.odin:16:13-16:23"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_static_range.odin:12:18-12:19"
+          },
+          "span": "loop_static_range.odin:12:5-12:19"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_static_range.odin:13:18-13:19"
+          },
+          "span": "loop_static_range.odin:13:5-18:6"
+        },
+        {
+          "stmt": "local",
+          "local": 4,
+          "init": {
+            "expr": "const",
+            "name": "N",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_static_range.odin:13:25-13:26"
+          },
+          "span": "loop_static_range.odin:13:5-18:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_static_range.odin:13:5-18:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 4,
+              "name": "_hi",
+              "type": "u32",
+              "span": "loop_static_range.odin:13:5-18:6"
+            },
+            "type": "bool",
+            "span": "loop_static_range.odin:13:5-18:6"
+          },
+          "invariants": [
+            {
+              "expr": "binary",
+              "op": "Le",
+              "left": {
+                "expr": "local",
+                "id": 2,
+                "name": "count",
+                "type": "u32",
+                "span": "loop_static_range.odin:14:24-14:29"
+              },
+              "right": {
+                "expr": "local",
+                "id": 3,
+                "name": "i",
+                "type": "u32",
+                "span": "loop_static_range.odin:14:33-14:34"
+              },
+              "type": "bool",
+              "span": "loop_static_range.odin:14:24-14:34"
+            }
+          ],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 4,
+              "name": "_hi",
+              "type": "u32",
+              "span": "loop_static_range.odin:13:5-18:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_static_range.odin:13:5-18:6"
+            },
+            "type": "u32",
+            "span": "loop_static_range.odin:13:5-18:6"
+          },
+          "static_trips": 8,
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Gt",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_static_range.odin:15:12-15:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 3,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "loop_static_range.odin:15:16-15:17"
+                  },
+                  "type": "u32",
+                  "span": "loop_static_range.odin:15:12-15:18"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "thresh",
+                  "type": "u32",
+                  "span": "loop_static_range.odin:15:21-15:27"
+                },
+                "type": "bool",
+                "span": "loop_static_range.odin:15:12-15:27"
+              },
+              "then": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 2,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "binary",
+                    "op": "Add",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "count",
+                      "type": "u32",
+                      "span": "loop_static_range.odin:16:13-16:18"
+                    },
+                    "right": {
+                      "expr": "int",
+                      "value": 1,
+                      "type": "u32",
+                      "span": "loop_static_range.odin:16:22-16:23"
+                    },
+                    "type": "u32",
+                    "span": "loop_static_range.odin:16:13-16:23"
+                  },
+                  "span": "loop_static_range.odin:16:13-16:23"
+                }
+              ],
+              "else": [],
+              "span": "loop_static_range.odin:15:9-17:10"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 3,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "loop_static_range.odin:13:5-18:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "loop_static_range.odin:13:5-18:6"
+                },
+                "type": "u32",
+                "span": "loop_static_range.odin:13:5-18:6"
+              },
+              "span": "loop_static_range.odin:13:5-18:6"
+            }
+          ],
+          "state_locals": [
+            2,
+            3
+          ],
+          "span": "loop_static_range.odin:13:5-18:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "count",
+            "type": "u32",
+            "span": "loop_static_range.odin:19:12-19:17"
+          },
+          "span": "loop_static_range.odin:19:5-19:17"
+        }
+      ]
+    },
+    {
+      "name": "first_gt",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "loop_static_range.odin:24:1-31:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "arr",
+          "type": "[8]u32"
+        },
+        {
+          "id": 1,
+          "name": "thresh",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_static_range.odin:26:12-26:18"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_static_range.odin:25:18-25:19"
+          },
+          "span": "loop_static_range.odin:25:5-29:6"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "const",
+            "name": "N",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_static_range.odin:25:25-25:26"
+          },
+          "span": "loop_static_range.odin:25:5-29:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_static_range.odin:25:5-29:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "loop_static_range.odin:25:5-29:6"
+            },
+            "type": "bool",
+            "span": "loop_static_range.odin:25:5-29:6"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "loop_static_range.odin:25:5-29:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_static_range.odin:25:5-29:6"
+            },
+            "type": "u32",
+            "span": "loop_static_range.odin:25:5-29:6"
+          },
+          "static_trips": 8,
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Gt",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_static_range.odin:26:12-26:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "loop_static_range.odin:26:16-26:17"
+                  },
+                  "type": "u32",
+                  "span": "loop_static_range.odin:26:12-26:18"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "thresh",
+                  "type": "u32",
+                  "span": "loop_static_range.odin:26:21-26:27"
+                },
+                "type": "bool",
+                "span": "loop_static_range.odin:26:12-26:27"
+              },
+              "then": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "loop_static_range.odin:27:20-27:21"
+                  },
+                  "span": "loop_static_range.odin:27:13-27:21"
+                }
+              ],
+              "else": [],
+              "span": "loop_static_range.odin:26:9-28:10"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "loop_static_range.odin:25:5-29:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "loop_static_range.odin:25:5-29:6"
+                },
+                "type": "u32",
+                "span": "loop_static_range.odin:25:5-29:6"
+              },
+              "span": "loop_static_range.odin:25:5-29:6"
+            }
+          ],
+          "state_locals": [
+            2
+          ],
+          "has_return": true,
+          "span": "loop_static_range.odin:25:5-29:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "const",
+            "name": "N",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_static_range.odin:30:12-30:13"
+          },
+          "span": "loop_static_range.odin:30:5-30:13"
+        }
+      ]
+    },
+    {
+      "name": "sum_until",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "loop_static_range.odin:35:1-48:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "arr",
+          "type": "[8]u32"
+        },
+        {
+          "id": 1,
+          "name": "stop",
+          "type": "u32"
+        }
+      ],
+      "result": "u64",
+      "locals": [
+        {
+          "id": 2,
+          "name": "acc",
+          "type": "u64"
+        },
+        {
+          "id": 3,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 4,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u64",
+          "span": "loop_static_range.odin:38:31-38:53"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_static_range.odin:39:12-39:18"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_static_range.odin:42:12-42:18"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u64",
+          "span": "loop_static_range.odin:45:9-45:27"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "loop_static_range.odin:45:20-45:26"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u64",
+            "span": "loop_static_range.odin:36:16-36:17"
+          },
+          "span": "loop_static_range.odin:36:5-36:17"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "loop_static_range.odin:37:18-37:19"
+          },
+          "span": "loop_static_range.odin:37:5-46:6"
+        },
+        {
+          "stmt": "local",
+          "local": 4,
+          "init": {
+            "expr": "const",
+            "name": "N",
+            "value": 8,
+            "type": "u32",
+            "span": "loop_static_range.odin:37:25-37:26"
+          },
+          "span": "loop_static_range.odin:37:5-46:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_static_range.odin:37:5-46:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 4,
+              "name": "_hi",
+              "type": "u32",
+              "span": "loop_static_range.odin:37:5-46:6"
+            },
+            "type": "bool",
+            "span": "loop_static_range.odin:37:5-46:6"
+          },
+          "invariants": [
+            {
+              "expr": "binary",
+              "op": "Le",
+              "left": {
+                "expr": "local",
+                "id": 2,
+                "name": "acc",
+                "type": "u64",
+                "span": "loop_static_range.odin:38:24-38:27"
+              },
+              "right": {
+                "expr": "binary",
+                "op": "Mul",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "local",
+                    "id": 3,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "loop_static_range.odin:38:35-38:36"
+                  },
+                  "type": "u64",
+                  "span": "loop_static_range.odin:38:31-38:37"
+                },
+                "right": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "int",
+                    "value": 4294967295,
+                    "type": "u32",
+                    "span": "loop_static_range.odin:38:44-38:52"
+                  },
+                  "type": "u64",
+                  "span": "loop_static_range.odin:38:40-38:53"
+                },
+                "type": "u64",
+                "span": "loop_static_range.odin:38:31-38:53"
+              },
+              "type": "bool",
+              "span": "loop_static_range.odin:38:24-38:53"
+            }
+          ],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 4,
+              "name": "_hi",
+              "type": "u32",
+              "span": "loop_static_range.odin:37:5-46:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "loop_static_range.odin:37:5-46:6"
+            },
+            "type": "u32",
+            "span": "loop_static_range.odin:37:5-46:6"
+          },
+          "static_trips": 8,
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Eq",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_static_range.odin:39:12-39:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 3,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "loop_static_range.odin:39:16-39:17"
+                  },
+                  "type": "u32",
+                  "span": "loop_static_range.odin:39:12-39:18"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "stop",
+                  "type": "u32",
+                  "span": "loop_static_range.odin:39:22-39:26"
+                },
+                "type": "bool",
+                "span": "loop_static_range.odin:39:12-39:26"
+              },
+              "then": [
+                {
+                  "stmt": "break",
+                  "span": "loop_static_range.odin:40:13-40:13"
+                }
+              ],
+              "else": [],
+              "span": "loop_static_range.odin:39:9-41:10"
+            },
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Eq",
+                "left": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "arr",
+                    "type": "[8]u32",
+                    "span": "loop_static_range.odin:42:12-42:15"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 3,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "loop_static_range.odin:42:16-42:17"
+                  },
+                  "type": "u32",
+                  "span": "loop_static_range.odin:42:12-42:18"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 0,
+                  "type": "u32",
+                  "span": "loop_static_range.odin:42:22-42:23"
+                },
+                "type": "bool",
+                "span": "loop_static_range.odin:42:12-42:23"
+              },
+              "then": [
+                {
+                  "stmt": "continue",
+                  "span": "loop_static_range.odin:43:13-43:13"
+                }
+              ],
+              "else": [],
+              "span": "loop_static_range.odin:42:9-44:10"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u64"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "acc",
+                  "type": "u64",
+                  "span": "loop_static_range.odin:45:9-45:12"
+                },
+                "right": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "index",
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "base": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "arr",
+                      "type": "[8]u32",
+                      "span": "loop_static_range.odin:45:20-45:23"
+                    },
+                    "index": {
+                      "expr": "local",
+                      "id": 3,
+                      "name": "i",
+                      "type": "u32",
+                      "span": "loop_static_range.odin:45:24-45:25"
+                    },
+                    "type": "u32",
+                    "span": "loop_static_range.odin:45:20-45:26"
+                  },
+                  "type": "u64",
+                  "span": "loop_static_range.odin:45:16-45:27"
+                },
+                "type": "u64",
+                "span": "loop_static_range.odin:45:9-45:27"
+              },
+              "span": "loop_static_range.odin:45:9-45:27"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 3,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "loop_static_range.odin:37:5-46:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "loop_static_range.odin:37:5-46:6"
+                },
+                "type": "u32",
+                "span": "loop_static_range.odin:37:5-46:6"
+              },
+              "span": "loop_static_range.odin:37:5-46:6"
+            }
+          ],
+          "state_locals": [
+            2,
+            3
+          ],
+          "has_break": true,
+          "span": "loop_static_range.odin:37:5-46:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "acc",
+            "type": "u64",
+            "span": "loop_static_range.odin:47:12-47:15"
+          },
+          "span": "loop_static_range.odin:47:5-47:15"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,0 +1,1551 @@
+{
+  "format": "raven-ir/1",
+  "package": "gate_controller",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "gate_controller.odin",
+      "sha256": "5f625660c6f2db54859d513c2459a73a06809cdc3e0565a9a862735ad96b4488"
+    }
+  ],
+  "enums": [
+    {
+      "name": "Mode",
+      "backing": "u8",
+      "span": "gate_controller.odin:18:1-23:2",
+      "members": [
+        {
+          "name": "Closed",
+          "value": 0,
+          "span": "gate_controller.odin:19:5-19:11"
+        },
+        {
+          "name": "Arming",
+          "value": 1,
+          "span": "gate_controller.odin:20:5-20:11"
+        },
+        {
+          "name": "Open",
+          "value": 2,
+          "span": "gate_controller.odin:21:5-21:9"
+        },
+        {
+          "name": "Fault",
+          "value": 3,
+          "span": "gate_controller.odin:22:5-22:10"
+        }
+      ]
+    },
+    {
+      "name": "Event",
+      "backing": "u8",
+      "span": "gate_controller.odin:25:1-30:2",
+      "members": [
+        {
+          "name": "Tick",
+          "value": 0,
+          "span": "gate_controller.odin:26:5-26:9"
+        },
+        {
+          "name": "Request_Open",
+          "value": 1,
+          "span": "gate_controller.odin:27:5-27:17"
+        },
+        {
+          "name": "Request_Close",
+          "value": 2,
+          "span": "gate_controller.odin:28:5-28:18"
+        },
+        {
+          "name": "Reset",
+          "value": 3,
+          "span": "gate_controller.odin:29:5-29:10"
+        }
+      ]
+    }
+  ],
+  "structs": [
+    {
+      "name": "State",
+      "span": "gate_controller.odin:36:1-42:2",
+      "fields": [
+        {
+          "name": "mode",
+          "type": "Mode",
+          "span": "gate_controller.odin:37:5-37:9"
+        },
+        {
+          "name": "pressure",
+          "type": "u16",
+          "span": "gate_controller.odin:38:5-38:13"
+        },
+        {
+          "name": "threshold",
+          "type": "i32",
+          "span": "gate_controller.odin:39:5-39:14"
+        },
+        {
+          "name": "arm_ticks",
+          "type": "u8",
+          "span": "gate_controller.odin:40:5-40:14"
+        },
+        {
+          "name": "faults",
+          "type": "u32",
+          "span": "gate_controller.odin:41:5-41:11"
+        }
+      ]
+    }
+  ],
+  "consts": [
+    {
+      "name": "ARM_TICKS",
+      "type": "untyped integer",
+      "value": 3,
+      "span": "gate_controller.odin:32:1-32:15"
+    },
+    {
+      "name": "SENSOR_FAULT",
+      "type": "u16",
+      "value": 65000,
+      "span": "gate_controller.odin:33:1-33:27"
+    },
+    {
+      "name": "MAX_FAULTS",
+      "type": "u32",
+      "value": 4294967295,
+      "span": "gate_controller.odin:34:1-34:31"
+    }
+  ],
+  "procs": [
+    {
+      "name": "safe_to_open",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "gate_controller.odin:46:1-48:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "pressure",
+          "type": "u16"
+        },
+        {
+          "id": 1,
+          "name": "threshold",
+          "type": "i32"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Le",
+            "left": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 0,
+                "name": "pressure",
+                "type": "u16",
+                "span": "gate_controller.odin:47:16-47:24"
+              },
+              "type": "i32",
+              "span": "gate_controller.odin:47:12-47:25"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "threshold",
+              "type": "i32",
+              "span": "gate_controller.odin:47:29-47:38"
+            },
+            "type": "bool",
+            "span": "gate_controller.odin:47:12-47:38"
+          },
+          "span": "gate_controller.odin:47:5-47:38"
+        }
+      ]
+    },
+    {
+      "name": "headroom",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "gate_controller.odin:52:1-54:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "pressure",
+          "type": "u16"
+        },
+        {
+          "id": 1,
+          "name": "threshold",
+          "type": "i32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "threshold",
+              "type": "i32",
+              "span": "gate_controller.odin:53:12-53:21"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 0,
+                "name": "pressure",
+                "type": "u16",
+                "span": "gate_controller.odin:53:28-53:36"
+              },
+              "type": "i32",
+              "span": "gate_controller.odin:53:24-53:37"
+            },
+            "type": "i32",
+            "span": "gate_controller.odin:53:12-53:37"
+          },
+          "span": "gate_controller.odin:53:5-53:37"
+        }
+      ]
+    },
+    {
+      "name": "headroom_checked",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:58:1-60:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "pressure",
+          "type": "u16"
+        },
+        {
+          "id": 1,
+          "name": "threshold",
+          "type": "i32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i32",
+          "span": "gate_controller.odin:59:12-59:37"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "threshold",
+              "type": "i32",
+              "span": "gate_controller.odin:59:12-59:21"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 0,
+                "name": "pressure",
+                "type": "u16",
+                "span": "gate_controller.odin:59:28-59:36"
+              },
+              "type": "i32",
+              "span": "gate_controller.odin:59:24-59:37"
+            },
+            "type": "i32",
+            "span": "gate_controller.odin:59:12-59:37"
+          },
+          "span": "gate_controller.odin:59:5-59:37"
+        }
+      ]
+    },
+    {
+      "name": "next_arm_ticks",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:63:1-65:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "ticks",
+          "type": "u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u8",
+          "span": "gate_controller.odin:64:16-64:25"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "builtin",
+            "name": "Min",
+            "args": [
+              {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "ticks",
+                  "type": "u8",
+                  "span": "gate_controller.odin:64:16-64:21"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u8",
+                  "span": "gate_controller.odin:64:24-64:25"
+                },
+                "type": "u8",
+                "span": "gate_controller.odin:64:16-64:25"
+              },
+              {
+                "expr": "const",
+                "name": "ARM_TICKS",
+                "value": 3,
+                "type": "u8",
+                "span": "gate_controller.odin:64:27-64:36"
+              }
+            ],
+            "type": "u8",
+            "span": "gate_controller.odin:64:12-64:37"
+          },
+          "span": "gate_controller.odin:64:5-64:37"
+        }
+      ]
+    },
+    {
+      "name": "saturating_incr",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:68:1-73:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "n",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "gate_controller.odin:72:12-72:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "n",
+              "type": "u32",
+              "span": "gate_controller.odin:69:8-69:9"
+            },
+            "right": {
+              "expr": "const",
+              "name": "MAX_FAULTS",
+              "value": 4294967295,
+              "type": "u32",
+              "span": "gate_controller.odin:69:13-69:23"
+            },
+            "type": "bool",
+            "span": "gate_controller.odin:69:8-69:23"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 0,
+                "name": "n",
+                "type": "u32",
+                "span": "gate_controller.odin:70:16-70:17"
+              },
+              "span": "gate_controller.odin:70:9-70:17"
+            }
+          ],
+          "else": [],
+          "span": "gate_controller.odin:69:5-71:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "n",
+              "type": "u32",
+              "span": "gate_controller.odin:72:12-72:13"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "gate_controller.odin:72:16-72:17"
+            },
+            "type": "u32",
+            "span": "gate_controller.odin:72:12-72:17"
+          },
+          "span": "gate_controller.odin:72:5-72:17"
+        }
+      ]
+    },
+    {
+      "name": "init",
+      "kind": "State_Update",
+      "state_type": "State",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "gate_controller.odin:77:1-79:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "threshold",
+          "type": "i32"
+        }
+      ],
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [],
+            "type": "State"
+          },
+          "value": {
+            "expr": "struct",
+            "fields": [
+              {
+                "name": "mode",
+                "value": {
+                  "expr": "enum",
+                  "enum": "Mode",
+                  "member": "Closed",
+                  "value": 0,
+                  "type": "Mode",
+                  "span": "gate_controller.odin:78:23-78:30"
+                }
+              },
+              {
+                "name": "pressure",
+                "value": {
+                  "expr": "int",
+                  "value": 0,
+                  "type": "u16",
+                  "span": "gate_controller.odin:78:10-78:54"
+                }
+              },
+              {
+                "name": "threshold",
+                "value": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "threshold",
+                  "type": "i32",
+                  "span": "gate_controller.odin:78:44-78:53"
+                }
+              },
+              {
+                "name": "arm_ticks",
+                "value": {
+                  "expr": "int",
+                  "value": 0,
+                  "type": "u8",
+                  "span": "gate_controller.odin:78:10-78:54"
+                }
+              },
+              {
+                "name": "faults",
+                "value": {
+                  "expr": "int",
+                  "value": 0,
+                  "type": "u32",
+                  "span": "gate_controller.odin:78:10-78:54"
+                }
+              }
+            ],
+            "type": "State",
+            "span": "gate_controller.odin:78:10-78:54"
+          },
+          "span": "gate_controller.odin:78:5-78:54"
+        }
+      ]
+    },
+    {
+      "name": "enter_fault",
+      "kind": "State_Update",
+      "state_type": "State",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:82:1-86:2",
+      "params": [],
+      "locals": [],
+      "calls": [
+        {
+          "callee": "saturating_incr",
+          "span": "gate_controller.odin:85:16-85:41"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "mode"
+            ],
+            "type": "Mode"
+          },
+          "value": {
+            "expr": "enum",
+            "enum": "Mode",
+            "member": "Fault",
+            "value": 3,
+            "type": "Mode",
+            "span": "gate_controller.odin:83:14-83:20"
+          },
+          "span": "gate_controller.odin:83:5-83:20"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "arm_ticks"
+            ],
+            "type": "u8"
+          },
+          "value": {
+            "expr": "int",
+            "value": 0,
+            "type": "u8",
+            "span": "gate_controller.odin:84:19-84:20"
+          },
+          "span": "gate_controller.odin:84:5-84:20"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "faults"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "call",
+            "callee": "saturating_incr",
+            "args": [
+              {
+                "expr": "field",
+                "field": "faults",
+                "base": {
+                  "expr": "state",
+                  "type": "State",
+                  "span": "gate_controller.odin:85:32-85:33"
+                },
+                "type": "u32",
+                "span": "gate_controller.odin:85:32-85:40"
+              }
+            ],
+            "type": "u32",
+            "span": "gate_controller.odin:85:16-85:41"
+          },
+          "span": "gate_controller.odin:85:5-85:41"
+        }
+      ]
+    },
+    {
+      "name": "sense",
+      "kind": "State_Update",
+      "state_type": "State",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:91:1-103:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "pressure",
+          "type": "u16"
+        }
+      ],
+      "locals": [],
+      "calls": [
+        {
+          "callee": "enter_fault",
+          "span": "gate_controller.odin:97:9-97:23"
+        },
+        {
+          "callee": "safe_to_open",
+          "span": "gate_controller.odin:100:28-100:63"
+        },
+        {
+          "callee": "enter_fault",
+          "span": "gate_controller.odin:101:9-101:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "pressure"
+            ],
+            "type": "u16"
+          },
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "pressure",
+            "type": "u16",
+            "span": "gate_controller.odin:92:18-92:26"
+          },
+          "span": "gate_controller.odin:92:5-92:26"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "field",
+              "field": "mode",
+              "base": {
+                "expr": "state",
+                "type": "State",
+                "span": "gate_controller.odin:93:8-93:9"
+              },
+              "type": "Mode",
+              "span": "gate_controller.odin:93:8-93:14"
+            },
+            "right": {
+              "expr": "enum",
+              "enum": "Mode",
+              "member": "Fault",
+              "value": 3,
+              "type": "Mode",
+              "span": "gate_controller.odin:93:18-93:24"
+            },
+            "type": "bool",
+            "span": "gate_controller.odin:93:8-93:24"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "span": "gate_controller.odin:94:9-94:15"
+            }
+          ],
+          "else": [],
+          "span": "gate_controller.odin:93:5-95:6"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ge",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "pressure",
+              "type": "u16",
+              "span": "gate_controller.odin:96:8-96:16"
+            },
+            "right": {
+              "expr": "const",
+              "name": "SENSOR_FAULT",
+              "value": 65000,
+              "type": "u16",
+              "span": "gate_controller.odin:96:20-96:32"
+            },
+            "type": "bool",
+            "span": "gate_controller.odin:96:8-96:32"
+          },
+          "then": [
+            {
+              "stmt": "update_call",
+              "callee": "enter_fault",
+              "dest": -1,
+              "args": [],
+              "span": "gate_controller.odin:97:9-97:23"
+            },
+            {
+              "stmt": "return",
+              "span": "gate_controller.odin:98:9-98:15"
+            }
+          ],
+          "else": [],
+          "span": "gate_controller.odin:96:5-99:6"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "And",
+            "left": {
+              "expr": "binary",
+              "op": "Eq",
+              "left": {
+                "expr": "field",
+                "field": "mode",
+                "base": {
+                  "expr": "state",
+                  "type": "State",
+                  "span": "gate_controller.odin:100:8-100:9"
+                },
+                "type": "Mode",
+                "span": "gate_controller.odin:100:8-100:14"
+              },
+              "right": {
+                "expr": "enum",
+                "enum": "Mode",
+                "member": "Open",
+                "value": 2,
+                "type": "Mode",
+                "span": "gate_controller.odin:100:18-100:23"
+              },
+              "type": "bool",
+              "span": "gate_controller.odin:100:8-100:23"
+            },
+            "right": {
+              "expr": "unary",
+              "op": "Not",
+              "operand": {
+                "expr": "call",
+                "callee": "safe_to_open",
+                "args": [
+                  {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "pressure",
+                    "type": "u16",
+                    "span": "gate_controller.odin:100:41-100:49"
+                  },
+                  {
+                    "expr": "field",
+                    "field": "threshold",
+                    "base": {
+                      "expr": "state",
+                      "type": "State",
+                      "span": "gate_controller.odin:100:51-100:52"
+                    },
+                    "type": "i32",
+                    "span": "gate_controller.odin:100:51-100:62"
+                  }
+                ],
+                "type": "bool",
+                "span": "gate_controller.odin:100:28-100:63"
+              },
+              "type": "bool",
+              "span": "gate_controller.odin:100:27-100:63"
+            },
+            "type": "bool",
+            "span": "gate_controller.odin:100:8-100:63"
+          },
+          "then": [
+            {
+              "stmt": "update_call",
+              "callee": "enter_fault",
+              "dest": -1,
+              "args": [],
+              "span": "gate_controller.odin:101:9-101:23"
+            }
+          ],
+          "else": [],
+          "span": "gate_controller.odin:100:5-102:6"
+        }
+      ]
+    },
+    {
+      "name": "step",
+      "kind": "State_Update",
+      "state_type": "State",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:107:1-149:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "ev",
+          "type": "Event"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "next_arm_ticks",
+          "span": "gate_controller.odin:126:27-126:54"
+        },
+        {
+          "callee": "safe_to_open",
+          "span": "gate_controller.odin:127:44-127:81"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "switch",
+          "subject": {
+            "expr": "field",
+            "field": "mode",
+            "base": {
+              "expr": "state",
+              "type": "State",
+              "span": "gate_controller.odin:108:12-108:13"
+            },
+            "type": "Mode",
+            "span": "gate_controller.odin:108:12-108:18"
+          },
+          "cases": [
+            {
+              "default": false,
+              "values": [
+                3
+              ],
+              "labels": [
+                "Fault"
+              ],
+              "span": "gate_controller.odin:109:5-115:22",
+              "body": [
+                {
+                  "stmt": "if",
+                  "cond": {
+                    "expr": "binary",
+                    "op": "Eq",
+                    "left": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "ev",
+                      "type": "Event",
+                      "span": "gate_controller.odin:110:12-110:14"
+                    },
+                    "right": {
+                      "expr": "enum",
+                      "enum": "Event",
+                      "member": "Reset",
+                      "value": 3,
+                      "type": "Event",
+                      "span": "gate_controller.odin:110:18-110:24"
+                    },
+                    "type": "bool",
+                    "span": "gate_controller.odin:110:12-110:24"
+                  },
+                  "then": [
+                    {
+                      "stmt": "assign",
+                      "target": {
+                        "root": "state",
+                        "path": [
+                          "mode"
+                        ],
+                        "type": "Mode"
+                      },
+                      "value": {
+                        "expr": "enum",
+                        "enum": "Mode",
+                        "member": "Closed",
+                        "value": 0,
+                        "type": "Mode",
+                        "span": "gate_controller.odin:111:22-111:29"
+                      },
+                      "span": "gate_controller.odin:111:13-111:29"
+                    },
+                    {
+                      "stmt": "assign",
+                      "target": {
+                        "root": "state",
+                        "path": [
+                          "arm_ticks"
+                        ],
+                        "type": "u8"
+                      },
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "u8",
+                        "span": "gate_controller.odin:112:27-112:28"
+                      },
+                      "span": "gate_controller.odin:112:13-112:28"
+                    },
+                    {
+                      "stmt": "return",
+                      "value": {
+                        "expr": "bool",
+                        "value": true,
+                        "type": "bool",
+                        "span": "gate_controller.odin:113:20-113:24"
+                      },
+                      "span": "gate_controller.odin:113:13-113:24"
+                    }
+                  ],
+                  "else": [],
+                  "span": "gate_controller.odin:110:9-114:10"
+                },
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "bool",
+                    "value": false,
+                    "type": "bool",
+                    "span": "gate_controller.odin:115:16-115:21"
+                  },
+                  "span": "gate_controller.odin:115:9-115:21"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                0
+              ],
+              "labels": [
+                "Closed"
+              ],
+              "span": "gate_controller.odin:116:5-122:22",
+              "body": [
+                {
+                  "stmt": "if",
+                  "cond": {
+                    "expr": "binary",
+                    "op": "Eq",
+                    "left": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "ev",
+                      "type": "Event",
+                      "span": "gate_controller.odin:117:12-117:14"
+                    },
+                    "right": {
+                      "expr": "enum",
+                      "enum": "Event",
+                      "member": "Request_Open",
+                      "value": 1,
+                      "type": "Event",
+                      "span": "gate_controller.odin:117:18-117:31"
+                    },
+                    "type": "bool",
+                    "span": "gate_controller.odin:117:12-117:31"
+                  },
+                  "then": [
+                    {
+                      "stmt": "assign",
+                      "target": {
+                        "root": "state",
+                        "path": [
+                          "mode"
+                        ],
+                        "type": "Mode"
+                      },
+                      "value": {
+                        "expr": "enum",
+                        "enum": "Mode",
+                        "member": "Arming",
+                        "value": 1,
+                        "type": "Mode",
+                        "span": "gate_controller.odin:118:22-118:29"
+                      },
+                      "span": "gate_controller.odin:118:13-118:29"
+                    },
+                    {
+                      "stmt": "assign",
+                      "target": {
+                        "root": "state",
+                        "path": [
+                          "arm_ticks"
+                        ],
+                        "type": "u8"
+                      },
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "u8",
+                        "span": "gate_controller.odin:119:27-119:28"
+                      },
+                      "span": "gate_controller.odin:119:13-119:28"
+                    },
+                    {
+                      "stmt": "return",
+                      "value": {
+                        "expr": "bool",
+                        "value": true,
+                        "type": "bool",
+                        "span": "gate_controller.odin:120:20-120:24"
+                      },
+                      "span": "gate_controller.odin:120:13-120:24"
+                    }
+                  ],
+                  "else": [],
+                  "span": "gate_controller.odin:117:9-121:10"
+                },
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "bool",
+                    "value": false,
+                    "type": "bool",
+                    "span": "gate_controller.odin:122:16-122:21"
+                  },
+                  "span": "gate_controller.odin:122:9-122:21"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                1
+              ],
+              "labels": [
+                "Arming"
+              ],
+              "span": "gate_controller.odin:123:5-137:11",
+              "body": [
+                {
+                  "stmt": "switch",
+                  "subject": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "ev",
+                    "type": "Event",
+                    "span": "gate_controller.odin:124:16-124:18"
+                  },
+                  "cases": [
+                    {
+                      "default": false,
+                      "values": [
+                        0
+                      ],
+                      "labels": [
+                        "Tick"
+                      ],
+                      "span": "gate_controller.odin:125:9-130:25",
+                      "body": [
+                        {
+                          "stmt": "assign",
+                          "target": {
+                            "root": "state",
+                            "path": [
+                              "arm_ticks"
+                            ],
+                            "type": "u8"
+                          },
+                          "value": {
+                            "expr": "call",
+                            "callee": "next_arm_ticks",
+                            "args": [
+                              {
+                                "expr": "field",
+                                "field": "arm_ticks",
+                                "base": {
+                                  "expr": "state",
+                                  "type": "State",
+                                  "span": "gate_controller.odin:126:42-126:43"
+                                },
+                                "type": "u8",
+                                "span": "gate_controller.odin:126:42-126:53"
+                              }
+                            ],
+                            "type": "u8",
+                            "span": "gate_controller.odin:126:27-126:54"
+                          },
+                          "span": "gate_controller.odin:126:13-126:54"
+                        },
+                        {
+                          "stmt": "if",
+                          "cond": {
+                            "expr": "binary",
+                            "op": "And",
+                            "left": {
+                              "expr": "binary",
+                              "op": "Ge",
+                              "left": {
+                                "expr": "field",
+                                "field": "arm_ticks",
+                                "base": {
+                                  "expr": "state",
+                                  "type": "State",
+                                  "span": "gate_controller.odin:127:16-127:17"
+                                },
+                                "type": "u8",
+                                "span": "gate_controller.odin:127:16-127:27"
+                              },
+                              "right": {
+                                "expr": "const",
+                                "name": "ARM_TICKS",
+                                "value": 3,
+                                "type": "u8",
+                                "span": "gate_controller.odin:127:31-127:40"
+                              },
+                              "type": "bool",
+                              "span": "gate_controller.odin:127:16-127:40"
+                            },
+                            "right": {
+                              "expr": "call",
+                              "callee": "safe_to_open",
+                              "args": [
+                                {
+                                  "expr": "field",
+                                  "field": "pressure",
+                                  "base": {
+                                    "expr": "state",
+                                    "type": "State",
+                                    "span": "gate_controller.odin:127:57-127:58"
+                                  },
+                                  "type": "u16",
+                                  "span": "gate_controller.odin:127:57-127:67"
+                                },
+                                {
+                                  "expr": "field",
+                                  "field": "threshold",
+                                  "base": {
+                                    "expr": "state",
+                                    "type": "State",
+                                    "span": "gate_controller.odin:127:69-127:70"
+                                  },
+                                  "type": "i32",
+                                  "span": "gate_controller.odin:127:69-127:80"
+                                }
+                              ],
+                              "type": "bool",
+                              "span": "gate_controller.odin:127:44-127:81"
+                            },
+                            "type": "bool",
+                            "span": "gate_controller.odin:127:16-127:81"
+                          },
+                          "then": [
+                            {
+                              "stmt": "assign",
+                              "target": {
+                                "root": "state",
+                                "path": [
+                                  "mode"
+                                ],
+                                "type": "Mode"
+                              },
+                              "value": {
+                                "expr": "enum",
+                                "enum": "Mode",
+                                "member": "Open",
+                                "value": 2,
+                                "type": "Mode",
+                                "span": "gate_controller.odin:128:26-128:31"
+                              },
+                              "span": "gate_controller.odin:128:17-128:31"
+                            }
+                          ],
+                          "else": [],
+                          "span": "gate_controller.odin:127:13-129:14"
+                        },
+                        {
+                          "stmt": "return",
+                          "value": {
+                            "expr": "bool",
+                            "value": true,
+                            "type": "bool",
+                            "span": "gate_controller.odin:130:20-130:24"
+                          },
+                          "span": "gate_controller.odin:130:13-130:24"
+                        }
+                      ]
+                    },
+                    {
+                      "default": false,
+                      "values": [
+                        2
+                      ],
+                      "labels": [
+                        "Request_Close"
+                      ],
+                      "span": "gate_controller.odin:131:9-134:25",
+                      "body": [
+                        {
+                          "stmt": "assign",
+                          "target": {
+                            "root": "state",
+                            "path": [
+                              "mode"
+                            ],
+                            "type": "Mode"
+                          },
+                          "value": {
+                            "expr": "enum",
+                            "enum": "Mode",
+                            "member": "Closed",
+                            "value": 0,
+                            "type": "Mode",
+                            "span": "gate_controller.odin:132:22-132:29"
+                          },
+                          "span": "gate_controller.odin:132:13-132:29"
+                        },
+                        {
+                          "stmt": "assign",
+                          "target": {
+                            "root": "state",
+                            "path": [
+                              "arm_ticks"
+                            ],
+                            "type": "u8"
+                          },
+                          "value": {
+                            "expr": "int",
+                            "value": 0,
+                            "type": "u8",
+                            "span": "gate_controller.odin:133:27-133:28"
+                          },
+                          "span": "gate_controller.odin:133:13-133:28"
+                        },
+                        {
+                          "stmt": "return",
+                          "value": {
+                            "expr": "bool",
+                            "value": true,
+                            "type": "bool",
+                            "span": "gate_controller.odin:134:20-134:24"
+                          },
+                          "span": "gate_controller.odin:134:13-134:24"
+                        }
+                      ]
+                    },
+                    {
+                      "default": false,
+                      "values": [
+                        1,
+                        3
+                      ],
+                      "labels": [
+                        "Request_Open",
+                        "Reset"
+                      ],
+                      "span": "gate_controller.odin:135:9-136:26",
+                      "body": [
+                        {
+                          "stmt": "return",
+                          "value": {
+                            "expr": "bool",
+                            "value": false,
+                            "type": "bool",
+                            "span": "gate_controller.odin:136:20-136:25"
+                          },
+                          "span": "gate_controller.odin:136:13-136:25"
+                        }
+                      ]
+                    }
+                  ],
+                  "span": "gate_controller.odin:124:9-137:10"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                2
+              ],
+              "labels": [
+                "Open"
+              ],
+              "span": "gate_controller.odin:138:5-146:11",
+              "body": [
+                {
+                  "stmt": "switch",
+                  "subject": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "ev",
+                    "type": "Event",
+                    "span": "gate_controller.odin:139:16-139:18"
+                  },
+                  "cases": [
+                    {
+                      "default": false,
+                      "values": [
+                        2
+                      ],
+                      "labels": [
+                        "Request_Close"
+                      ],
+                      "span": "gate_controller.odin:140:9-143:25",
+                      "body": [
+                        {
+                          "stmt": "assign",
+                          "target": {
+                            "root": "state",
+                            "path": [
+                              "mode"
+                            ],
+                            "type": "Mode"
+                          },
+                          "value": {
+                            "expr": "enum",
+                            "enum": "Mode",
+                            "member": "Closed",
+                            "value": 0,
+                            "type": "Mode",
+                            "span": "gate_controller.odin:141:22-141:29"
+                          },
+                          "span": "gate_controller.odin:141:13-141:29"
+                        },
+                        {
+                          "stmt": "assign",
+                          "target": {
+                            "root": "state",
+                            "path": [
+                              "arm_ticks"
+                            ],
+                            "type": "u8"
+                          },
+                          "value": {
+                            "expr": "int",
+                            "value": 0,
+                            "type": "u8",
+                            "span": "gate_controller.odin:142:27-142:28"
+                          },
+                          "span": "gate_controller.odin:142:13-142:28"
+                        },
+                        {
+                          "stmt": "return",
+                          "value": {
+                            "expr": "bool",
+                            "value": true,
+                            "type": "bool",
+                            "span": "gate_controller.odin:143:20-143:24"
+                          },
+                          "span": "gate_controller.odin:143:13-143:24"
+                        }
+                      ]
+                    },
+                    {
+                      "default": false,
+                      "values": [
+                        0,
+                        1,
+                        3
+                      ],
+                      "labels": [
+                        "Tick",
+                        "Request_Open",
+                        "Reset"
+                      ],
+                      "span": "gate_controller.odin:144:9-145:26",
+                      "body": [
+                        {
+                          "stmt": "return",
+                          "value": {
+                            "expr": "bool",
+                            "value": false,
+                            "type": "bool",
+                            "span": "gate_controller.odin:145:20-145:25"
+                          },
+                          "span": "gate_controller.odin:145:13-145:25"
+                        }
+                      ]
+                    }
+                  ],
+                  "span": "gate_controller.odin:139:9-146:10"
+                }
+              ]
+            }
+          ],
+          "span": "gate_controller.odin:108:5-147:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": false,
+            "type": "bool",
+            "span": "gate_controller.odin:148:12-148:17"
+          },
+          "span": "gate_controller.odin:148:5-148:17"
+        }
+      ]
+    },
+    {
+      "name": "update",
+      "kind": "State_Update",
+      "state_type": "State",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:153:1-156:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "ev",
+          "type": "Event"
+        },
+        {
+          "id": 1,
+          "name": "pressure",
+          "type": "u16"
+        }
+      ],
+      "result": "bool",
+      "locals": [
+        {
+          "id": 2,
+          "name": "_ret",
+          "type": "bool"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "sense",
+          "span": "gate_controller.odin:154:5-154:23"
+        },
+        {
+          "callee": "step",
+          "span": "gate_controller.odin:155:12-155:23"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "sense",
+          "dest": -1,
+          "args": [
+            {
+              "expr": "local",
+              "id": 1,
+              "name": "pressure",
+              "type": "u16",
+              "span": "gate_controller.odin:154:14-154:22"
+            }
+          ],
+          "span": "gate_controller.odin:154:5-154:23"
+        },
+        {
+          "stmt": "update_call",
+          "callee": "step",
+          "dest": 2,
+          "args": [
+            {
+              "expr": "local",
+              "id": 0,
+              "name": "ev",
+              "type": "Event",
+              "span": "gate_controller.odin:155:20-155:22"
+            }
+          ],
+          "span": "gate_controller.odin:155:12-155:23"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "_ret",
+            "type": "bool",
+            "span": "gate_controller.odin:155:5-155:23"
+          },
+          "span": "gate_controller.odin:155:5-155:23"
+        }
+      ]
+    },
+    {
+      "name": "margin",
+      "kind": "State_Update",
+      "state_type": "State",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "gate_controller.odin:160:1-162:2",
+      "params": [],
+      "result": "i32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "headroom_checked",
+          "span": "gate_controller.odin:161:12-161:53"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "headroom_checked",
+            "args": [
+              {
+                "expr": "field",
+                "field": "pressure",
+                "base": {
+                  "expr": "state",
+                  "type": "State",
+                  "span": "gate_controller.odin:161:29-161:30"
+                },
+                "type": "u16",
+                "span": "gate_controller.odin:161:29-161:39"
+              },
+              {
+                "expr": "field",
+                "field": "threshold",
+                "base": {
+                  "expr": "state",
+                  "type": "State",
+                  "span": "gate_controller.odin:161:41-161:42"
+                },
+                "type": "i32",
+                "span": "gate_controller.odin:161:41-161:52"
+              }
+            ],
+            "type": "i32",
+            "span": "gate_controller.odin:161:12-161:53"
+          },
+          "span": "gate_controller.odin:161:5-161:53"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

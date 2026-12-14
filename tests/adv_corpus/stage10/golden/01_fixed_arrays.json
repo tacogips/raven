@@ -1,0 +1,466 @@
+{
+  "format": "raven-ir/1",
+  "package": "fixed_arrays",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "fixed_arrays.odin",
+      "sha256": "ffd6834fa8e23233764a17a533eb266622dd13bfabeb314466cb085c0927a52b"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Grid",
+      "span": "fixed_arrays.odin:7:1-10:2",
+      "fields": [
+        {
+          "name": "cells",
+          "type": "[2][3]i16",
+          "span": "fixed_arrays.odin:8:5-8:10"
+        },
+        {
+          "name": "totals",
+          "type": "[2]i32",
+          "span": "fixed_arrays.odin:9:5-9:11"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "grid_get",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "fixed_arrays.odin:13:1-15:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "g",
+          "type": "Grid"
+        },
+        {
+          "id": 1,
+          "name": "r",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "c",
+          "type": "u32"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "i16",
+          "span": "fixed_arrays.odin:14:12-14:25"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "[3]i16",
+          "span": "fixed_arrays.odin:14:12-14:22"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "index",
+            "guards": [
+              "Index_Bounds"
+            ],
+            "base": {
+              "expr": "index",
+              "guards": [
+                "Index_Bounds"
+              ],
+              "base": {
+                "expr": "field",
+                "field": "cells",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "g",
+                  "type": "Grid",
+                  "span": "fixed_arrays.odin:14:12-14:13"
+                },
+                "type": "[2][3]i16",
+                "span": "fixed_arrays.odin:14:12-14:19"
+              },
+              "index": {
+                "expr": "local",
+                "id": 1,
+                "name": "r",
+                "type": "u32",
+                "span": "fixed_arrays.odin:14:20-14:21"
+              },
+              "type": "[3]i16",
+              "span": "fixed_arrays.odin:14:12-14:22"
+            },
+            "index": {
+              "expr": "local",
+              "id": 2,
+              "name": "c",
+              "type": "u32",
+              "span": "fixed_arrays.odin:14:23-14:24"
+            },
+            "type": "i16",
+            "span": "fixed_arrays.odin:14:12-14:25"
+          },
+          "span": "fixed_arrays.odin:14:5-14:25"
+        }
+      ]
+    },
+    {
+      "name": "grid_add_cell",
+      "kind": "State_Update",
+      "state_type": "Grid",
+      "state_param": "g",
+      "overflow": "Checked",
+      "span": "fixed_arrays.odin:18:1-21:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "r",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "c",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "d",
+          "type": "i16"
+        }
+      ],
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i16",
+          "span": "fixed_arrays.odin:19:5-19:23"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "i16",
+          "span": "fixed_arrays.odin:19:5-19:18"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "[3]i16",
+          "span": "fixed_arrays.odin:19:5-19:18"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "i32",
+          "span": "fixed_arrays.odin:20:5-20:26"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "i32",
+          "span": "fixed_arrays.odin:20:5-20:16"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "fixed_arrays.odin:19:5-19:15"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "fixed_arrays.odin:19:5-19:18"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "fixed_arrays.odin:20:5-20:16"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "cells",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "r",
+                  "type": "u32",
+                  "span": "fixed_arrays.odin:19:13-19:14"
+                },
+                "span": "fixed_arrays.odin:19:5-19:15"
+              },
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "c",
+                  "type": "u32",
+                  "span": "fixed_arrays.odin:19:16-19:17"
+                },
+                "span": "fixed_arrays.odin:19:5-19:18"
+              }
+            ],
+            "type": "i16"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "index",
+              "guards": [
+                "Index_Bounds"
+              ],
+              "base": {
+                "expr": "index",
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "base": {
+                  "expr": "field",
+                  "field": "cells",
+                  "base": {
+                    "expr": "state",
+                    "type": "Grid",
+                    "span": "fixed_arrays.odin:19:5-19:18"
+                  },
+                  "type": "[2][3]i16",
+                  "span": "fixed_arrays.odin:19:5-19:18"
+                },
+                "index": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "r",
+                  "type": "u32",
+                  "span": "fixed_arrays.odin:19:13-19:14"
+                },
+                "type": "[3]i16",
+                "span": "fixed_arrays.odin:19:5-19:18"
+              },
+              "index": {
+                "expr": "local",
+                "id": 1,
+                "name": "c",
+                "type": "u32",
+                "span": "fixed_arrays.odin:19:16-19:17"
+              },
+              "type": "i16",
+              "span": "fixed_arrays.odin:19:5-19:18"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "d",
+              "type": "i16",
+              "span": "fixed_arrays.odin:19:22-19:23"
+            },
+            "type": "i16",
+            "span": "fixed_arrays.odin:19:5-19:23"
+          },
+          "span": "fixed_arrays.odin:19:5-19:23"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "totals",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "r",
+                  "type": "u32",
+                  "span": "fixed_arrays.odin:20:14-20:15"
+                },
+                "span": "fixed_arrays.odin:20:5-20:16"
+              }
+            ],
+            "type": "i32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "index",
+              "guards": [
+                "Index_Bounds"
+              ],
+              "base": {
+                "expr": "field",
+                "field": "totals",
+                "base": {
+                  "expr": "state",
+                  "type": "Grid",
+                  "span": "fixed_arrays.odin:20:5-20:16"
+                },
+                "type": "[2]i32",
+                "span": "fixed_arrays.odin:20:5-20:16"
+              },
+              "index": {
+                "expr": "local",
+                "id": 0,
+                "name": "r",
+                "type": "u32",
+                "span": "fixed_arrays.odin:20:14-20:15"
+              },
+              "type": "i32",
+              "span": "fixed_arrays.odin:20:5-20:16"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 2,
+                "name": "d",
+                "type": "i16",
+                "span": "fixed_arrays.odin:20:24-20:25"
+              },
+              "type": "i32",
+              "span": "fixed_arrays.odin:20:20-20:26"
+            },
+            "type": "i32",
+            "span": "fixed_arrays.odin:20:5-20:26"
+          },
+          "span": "fixed_arrays.odin:20:5-20:26"
+        }
+      ]
+    },
+    {
+      "name": "grid_zero",
+      "kind": "State_Update",
+      "state_type": "Grid",
+      "state_param": "g",
+      "overflow": "Checked",
+      "span": "fixed_arrays.odin:24:1-26:2",
+      "params": [],
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [],
+            "type": "Grid"
+          },
+          "value": {
+            "expr": "struct",
+            "fields": [
+              {
+                "name": "cells",
+                "value": {
+                  "expr": "array",
+                  "elems": [
+                    {
+                      "expr": "array",
+                      "elems": [
+                        {
+                          "expr": "int",
+                          "value": 0,
+                          "type": "i16",
+                          "span": "fixed_arrays.odin:25:10-25:16"
+                        },
+                        {
+                          "expr": "int",
+                          "value": 0,
+                          "type": "i16",
+                          "span": "fixed_arrays.odin:25:10-25:16"
+                        },
+                        {
+                          "expr": "int",
+                          "value": 0,
+                          "type": "i16",
+                          "span": "fixed_arrays.odin:25:10-25:16"
+                        }
+                      ],
+                      "type": "[3]i16",
+                      "span": "fixed_arrays.odin:25:10-25:16"
+                    },
+                    {
+                      "expr": "array",
+                      "elems": [
+                        {
+                          "expr": "int",
+                          "value": 0,
+                          "type": "i16",
+                          "span": "fixed_arrays.odin:25:10-25:16"
+                        },
+                        {
+                          "expr": "int",
+                          "value": 0,
+                          "type": "i16",
+                          "span": "fixed_arrays.odin:25:10-25:16"
+                        },
+                        {
+                          "expr": "int",
+                          "value": 0,
+                          "type": "i16",
+                          "span": "fixed_arrays.odin:25:10-25:16"
+                        }
+                      ],
+                      "type": "[3]i16",
+                      "span": "fixed_arrays.odin:25:10-25:16"
+                    }
+                  ],
+                  "type": "[2][3]i16",
+                  "span": "fixed_arrays.odin:25:10-25:16"
+                }
+              },
+              {
+                "name": "totals",
+                "value": {
+                  "expr": "array",
+                  "elems": [
+                    {
+                      "expr": "int",
+                      "value": 0,
+                      "type": "i32",
+                      "span": "fixed_arrays.odin:25:10-25:16"
+                    },
+                    {
+                      "expr": "int",
+                      "value": 0,
+                      "type": "i32",
+                      "span": "fixed_arrays.odin:25:10-25:16"
+                    }
+                  ],
+                  "type": "[2]i32",
+                  "span": "fixed_arrays.odin:25:10-25:16"
+                }
+              }
+            ],
+            "type": "Grid",
+            "span": "fixed_arrays.odin:25:10-25:16"
+          },
+          "span": "fixed_arrays.odin:25:5-25:16"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

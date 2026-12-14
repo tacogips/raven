@@ -1,0 +1,9 @@
+{
+  "id": "semantics",
+  "description": "Finish Lean metatheory and production linkage from impl-plans/self.md: prove semantic preservation for useful IR expression/state transformations and ",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/semantics.md",
+  "variables": {}
+}

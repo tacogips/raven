@@ -1,0 +1,1 @@
+{"kind": "finding", "id": "F4", "severity": "HIGH", "title": "struct literal values are evaluated in declaration order, Odin uses source order"}

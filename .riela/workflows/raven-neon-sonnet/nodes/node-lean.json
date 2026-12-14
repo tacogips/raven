@@ -1,0 +1,9 @@
+{
+  "id": "lean",
+  "description": "Implement stage 8 fully including real proofs of generated code and mutation gates.",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/lean.md",
+  "variables": {}
+}

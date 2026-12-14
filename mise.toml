@@ -1,0 +1,238 @@
+[tools]
+python = "3.13.18"
+odin = "dev-2026-12"
+node = "24.22.1"
+java = "temurin-21.0.13.1+2.0.LTS"
+"npm:@informalsystems/quint" = "0.35.0"
+
+[settings]
+npm.package_manager = "npm"
+[tools."github:leanprover/lean4"]
+version = "4.36.0"
+strip_components = 1
+bin_path = "bin"
+filter_bins = ["lean", "lake"]
+
+[tools."github:leanprover/lean4".platforms]
+macos-x64 = { asset_pattern = "lean-*-darwin.tar.zst" }
+macos-arm64 = { asset_pattern = "lean-*-darwin_aarch64.tar.zst" }
+linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
+linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
+windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
+
+[env]
+_.path = ["./bin"]
+
+[tasks.build]
+depends = ["build:cli"]
+run = "bin/raven-lean build"
+
+[tasks.run]
+depends = ["build:cli"]
+run = "bin/raven-lean run"
+
+[tasks.verify]
+depends = ["build:cli"]
+run = "bin/raven verify"
+
+[tasks.test]
+depends = ["build:cli"]
+run = [
+  "bin/raven verify",
+  "python tests/build_paths.py",
+  "python tests/negative.py",
+  "python tests/stage2_itf.py",
+  "python tests/stage3_quint_connect.py",
+  "python tests/stage4_lean_abi.py",
+  "python tests/stage5_contract.py",
+  "python tests/stage6_ir.py",
+  "python tests/stage7_extract_quint.py",
+  "python tests/stage8_extract_lean.py",
+  "python tests/stage9_examples.py",
+  "mise run test:cli",
+  "mise run test:native",
+  "mise run test:backends",
+  "mise run test:advanced",
+  "mise run test:advanced-quint",
+  "mise run test:advanced-lean",
+  "mise run test:parity",
+  "mise run test:helpers",
+  "mise run verify:self",
+  "mise run test:self",
+  "mise run test:adversarial",
+]
+
+[tasks."verify:layout-induction"]
+depends = ["build:cli"]
+description = "Prove safety for arbitrarily many attempts to display the inspector at a fixed viewport"
+run = [
+  "bin/raven-ir check-quint examples/bounded_layout specs/extracted/bounded_layout.qnt",
+  "quint verify specs/bounded_layout_induction.qnt --init gapInit --step repeatToggle --inductive-invariant gapStable",
+]
+
+[tasks."test:examples"]
+depends = ["build:cli"]
+description = "Stage 9: tab focus and bounded layout through extraction, Apalache, native replay, Lean proofs, mutants and skills"
+run = "python tests/stage9_examples.py"
+
+[tasks."test:itf"]
+depends = ["build:cli"]
+description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
+run = "python tests/stage2_itf.py"
+
+[tasks."test:quint"]
+depends = ["build:cli"]
+description = "Stage 3: codegen, typed drivers, mutants and shrinking"
+run = "python tests/stage3_quint_connect.py"
+
+[tasks."test:lean"]
+depends = ["build:cli"]
+description = "Stage 4: Lean ABI generation, axiom audit, edge values and negative gates"
+run = "python tests/stage4_lean_abi.py"
+
+[tasks."test:contract"]
+depends = ["build:cli"]
+description = "Stage 5: Quint x Lean x Odin transition contract with three-way mutants"
+run = "python tests/stage5_contract.py"
+
+[tasks."test:ir"]
+depends = ["build:cli"]
+description = "Stage 6: raven-ir typed verification IR from real Odin, semantics vs native, corpora"
+run = "python tests/stage6_ir.py"
+
+[tasks."test:extract"]
+depends = ["build:cli"]
+description = "Stage 7: raven-ir -> executable Quint, differential vectors, Apalache/TLC invariants, native replay, mutants"
+run = "python tests/stage7_extract_quint.py"
+
+[tasks."test:extract-lean"]
+depends = ["build:cli"]
+description = "Stage 8: raven-ir -> Lean 4, differential vectors, universal proofs, axiom audit, negative gates, mutants"
+run = "python tests/stage8_extract_lean.py"
+
+[tasks.prove]
+depends = ["build:cli"]
+run = "bin/raven-lean prove"
+
+[tasks.replay]
+depends = ["build:cli"]
+run = "bin/raven-quint test"
+
+[tasks.model]
+depends = ["build:cli"]
+run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+
+[tasks."verify:lean"]
+depends = ["build:cli"]
+description = "Check the verified core or a standalone Lean proof"
+usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
+run = 'bin/raven-lean prove "$usage_file"'
+
+# Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
+[tasks."builds:prepare"]
+description = "Link Raven and Apalache scratch directories to per-checkout storage"
+run = "python cli/build_paths.py"
+
+[tasks."builds:migrate"]
+description = "Move existing local scratch directories to per-checkout storage while idle"
+run = "python cli/build_paths.py --migrate"
+
+[tasks."build:cli"]
+depends = ["builds:prepare"]
+description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
+sources = ["cli/*.odin"]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = [
+  "odin build cli -out:cli/raven-boot",
+  "cli/raven-boot install bin",
+]
+
+[tasks."build:ir"]
+description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
+depends = ["build:cli"]
+run = "bin/raven ir build-worker"
+
+[tasks."test:cli"]
+description = "Native CLI: unit tests and integration tests (dispatch, errors, inputs, bootstrap, real compilation)"
+depends = ["build:cli"]
+run = [
+  "odin test cli -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false",
+  "odin run tests/cli -out:.raven/cli_tests",
+]
+
+[tasks."test:native"]
+description = "Compile all native parity packages and compare with the independent Python model"
+depends = ["build:cli"]
+run = "python tests/parity_native/run.py"
+
+[tasks."test:helpers"]
+description = "Check the helper programs against the regression corpus with real Lean and Quint"
+depends = ["build:cli"]
+run = "python tests/port_regression.py --lean --quint"
+
+[tasks."test:advanced-quint"]
+description = "Check bounded execution, native write-back and mutation detection"
+depends = ["build:cli"]
+run = "python tests/advanced_quint/run.py"
+
+[tasks."test:adversarial"]
+description = "Run the adversarial suites sequentially using the native CLI"
+depends = ["build:cli"]
+run = [
+  "python tests/adversarial/cli/run.py",
+  "python tests/adversarial/itf/run.py",
+  "python tests/adversarial/bridge/run.py",
+  "python tests/adversarial/frontend/run.py",
+  "python tests/adversarial/quint/run.py",
+  "python tests/adversarial/lean/run.py",
+  "python tests/adversarial/advanced/run.py",
+  "python -I -u tests/adversarial/backends/run.py",
+  "python -I -u tests/adversarial/self/run.py --jobs 2",
+]
+
+[tasks."verify:self"]
+description = "Check extraction freshness and prove Raven's production kernel contracts"
+depends = ["build:cli"]
+run = [
+  "bin/raven-ir check-lean ir/kernel --module IrKernel proofs/self/IrKernelExtracted.lean",
+  "bin/raven-lean prove proofs/self/IrKernelProofs.lean",
+]
+
+[tasks."test:self"]
+description = "Audit the kernel proofs, compare evaluation and reject re-extracted mutants"
+depends = ["build:cli"]
+run = "python -u tests/self/run.py"
+
+[tasks."test:advanced"]
+description = "Check arrays, loops, recursion, generics, borrows and native replay"
+depends = ["build:cli"]
+run = [
+  "python tests/adv_stage10.py",
+  "python tests/adv_stage11.py",
+  "python tests/adv_stage12.py",
+  "python tests/adv_stage13.py",
+  "python tests/adv_stage14.py",
+]
+
+[tasks."test:backends"]
+description = "Check the core output corpus and advanced Quint and Lean extraction"
+depends = ["build:cli"]
+run = [
+  "odin test tests/advanced_quint/native -out:.raven/review-debug -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:none",
+  "odin test tests/advanced_quint/native -out:.raven/review-speed -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:speed",
+  "python tests/backend_gate.py",
+]
+
+[tasks."test:advanced-lean"]
+description = "Compile extracted Lean and compare native outcomes, faults and mutants"
+depends = ["build:cli"]
+run = "python -I -u tests/advanced_lean/run.py"
+
+[tasks."test:template"]
+description = "Generate and test a reviewed local odin-v1 starter with ign and temporary mise trust"
+run = "python tests/template_checkout.py"
+
+[tasks."test:parity"]
+description = "Compare generated drivers and evaluator outcomes with Odin, Quint and Lean"
+depends = ["build:cli"]
+run = ["python tests/parity_corpus/cli.py", "python -I -u tests/parity_corpus/run_parity.py"]

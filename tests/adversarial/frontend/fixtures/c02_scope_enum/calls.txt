@@ -1,0 +1,18 @@
+scope1 scope 3
+scope2 scope -40
+scope3 scope 2147483647
+sw1 sw -1 0
+sw2 sw 0 5
+sw3 sw 1 255
+sw4 sw 100 77
+ecast1 ecast -1
+ecast2 ecast 100
+next1 next -1
+next2 next 1
+next3 next 100
+mk1 mk -1
+mk2 mk 0
+mk3 mk 1
+use1 use 1
+use2 use 0
+use3 use -1

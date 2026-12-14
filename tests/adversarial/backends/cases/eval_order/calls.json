@@ -1,0 +1,5 @@
+{
+  "note": "fail-closed control: a state-update call inside an expression or as the value of an indexed assignment is refused",
+  "refuse": {"quint": "E_STATE_CALL_POSITION", "lean": "E_STATE_CALL_POSITION"},
+  "calls": []
+}

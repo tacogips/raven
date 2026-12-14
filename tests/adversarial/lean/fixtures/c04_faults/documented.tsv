@@ -1,0 +1,39 @@
+# Calls that trap or are undefined natively. Expected: the documented fault
+# semantics of ir/eval.odin (zero divisor, MIN / -1, shift count >= width,
+# checked overflow). Only `.fault` is compared.
+risky({ x: 1, y: 8 }, 0).fault	true
+outer({ x: 1, y: 8 }, 0).fault	true
+assign_fault({ x: 1, y: 8 }, 0).fault	true
+assign_fault({ x: 1, y: 8 }, 101)	{ fault: false, ret: 0, st: { x: 1, y: 8 } }
+shl(1, 8).fault	true
+shl(0, 255).fault	true
+cshl(1, 8).fault	true
+shr(-1, 8).fault	true
+sdiv(-128, -1).fault	true
+srem(-128, -1).fault	true
+sdiv(5, 0).fault	true
+srem(5, 0).fault	true
+sdiv(0, 0).fault	true
+divm1(-2147483648).fault	true
+cadd(100, 28).fault	true
+cadd(-128, -1).fault	true
+cadd(127, 1).fault	true
+cneg(1).fault	true
+cneg(255).fault	true
+cneg_s(-32768).fault	true
+cmul(3037000500, 3037000500).fault	true
+cmul(-9223372036854775808, -1).fault	true
+cmul(4294967296, 2147483648).fault	true
+cmul(9223372036854775807, 9223372036854775807).fault	true
+csub(0, 1).fault	true
+csub(18446744073709551614, 18446744073709551615).fault	true
+call_wrap(-128, 0).fault	true
+call_wrap(127, 1).fault	true
+fault_in_arg(1, 0).fault	true
+fault_in_arg(-128, -1).fault	true
+dead_fault(-128, -1).fault	true
+local_fault(1, 0).fault	true
+cond_fault(1, 0).fault	true
+switch_fault(1, 0).fault	true
+guard(9, 0).fault	false
+guard_or(9, 0).fault	false

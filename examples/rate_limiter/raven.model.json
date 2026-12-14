@@ -1,0 +1,7 @@
+{
+  "spec": "specs/rate_limiter.qnt",
+  "module": "rate_limiter",
+  "package": "main",
+  "prefix": "rate_limiter",
+  "action": { "var": "last" }
+}

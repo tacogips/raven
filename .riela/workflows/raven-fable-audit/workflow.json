@@ -1,0 +1,40 @@
+{
+  "workflowId": "raven-fable-audit",
+  "description": "Independent Fable 5.2 regression test authoring by component",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "itf",
+  "nodes": [
+    {
+      "id": "itf",
+      "nodeFile": "nodes/node-itf.json"
+    },
+    {
+      "id": "bridge",
+      "nodeFile": "nodes/node-bridge.json"
+    },
+    {
+      "id": "ir",
+      "nodeFile": "nodes/node-ir.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "itf",
+      "nodeId": "itf",
+      "role": "worker"
+    },
+    {
+      "id": "bridge",
+      "nodeId": "bridge",
+      "role": "worker"
+    },
+    {
+      "id": "ir",
+      "nodeId": "ir",
+      "role": "worker"
+    }
+  ]
+}

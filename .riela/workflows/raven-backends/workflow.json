@@ -1,0 +1,92 @@
+{
+  "workflowId": "raven-backends",
+  "description": "Work inside this isolated Raven copy. Read AGENTS.md, impl-plans/advanced.md, parity.md, corpus.md, adv-stage*.md. Implement ",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "merge",
+  "nodes": [
+    {
+      "id": "merge",
+      "nodeFile": "nodes/node-merge.json"
+    },
+    {
+      "id": "quint",
+      "nodeFile": "nodes/node-quint.json"
+    },
+    {
+      "id": "lean",
+      "nodeFile": "nodes/node-lean.json"
+    },
+    {
+      "id": "parity",
+      "nodeFile": "nodes/node-parity.json"
+    },
+    {
+      "id": "audit",
+      "nodeFile": "nodes/node-audit.json"
+    },
+    {
+      "id": "repair",
+      "nodeFile": "nodes/node-repair.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "merge",
+      "nodeId": "merge",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "quint"
+        }
+      ]
+    },
+    {
+      "id": "quint",
+      "nodeId": "quint",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "lean"
+        }
+      ]
+    },
+    {
+      "id": "lean",
+      "nodeId": "lean",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "parity"
+        }
+      ]
+    },
+    {
+      "id": "parity",
+      "nodeId": "parity",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "audit"
+        }
+      ]
+    },
+    {
+      "id": "audit",
+      "nodeId": "audit",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "repair"
+        }
+      ]
+    },
+    {
+      "id": "repair",
+      "nodeId": "repair",
+      "role": "worker"
+    }
+  ]
+}

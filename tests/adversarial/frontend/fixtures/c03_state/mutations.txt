@@ -1,0 +1,7 @@
+s/inner.lo = 99/inner.hi = 99/
+s/old := s^/old := St{}/
+s/x = add(s, u8(x))/x = add(s, d)/
+s/if d > 3/if d >= 3/
+s/s.total = sum(s.p)/s.total = sum(Pair{})/
+s/lo = s.p.hi, hi = s.p.lo/lo = s.p.lo, hi = s.p.lo/
+s/s.total += u32(d)/s.total -= u32(d)/

@@ -1,0 +1,4 @@
+slice add_bump [1,5,6,7]
+state sub_state s={[10,5,6,7],0}
+c_other add_other [1,5,6,7]
+c_explicit add_explicit [1,5,6,7]

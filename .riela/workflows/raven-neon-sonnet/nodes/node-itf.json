@@ -1,0 +1,9 @@
+{
+  "id": "itf",
+  "description": "Implement stages 2 and 3 fully, including reusable typed APIs, generator, nontrivial second model and tests.",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/itf.md",
+  "variables": {}
+}

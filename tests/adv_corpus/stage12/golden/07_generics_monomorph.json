@@ -1,0 +1,1461 @@
+{
+  "format": "raven-ir/1",
+  "package": "generics_monomorph",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "generics_monomorph.odin",
+      "sha256": "5c85d620345b846140a8ab02b57a501f6ee7c3bc6e2ab67473f719e72df6224c"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Bounded_Buf__u32__4",
+      "span": "generics_monomorph.odin:9:1-12:2",
+      "generic_origin": "Bounded_Buf",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "u32",
+        "4"
+      ],
+      "instantiated_at": "generics_monomorph.odin:14:13-14:32",
+      "fields": [
+        {
+          "name": "data",
+          "type": "[4]u32",
+          "span": "generics_monomorph.odin:10:5-10:9"
+        },
+        {
+          "name": "count",
+          "type": "u32",
+          "span": "generics_monomorph.odin:11:5-11:10"
+        }
+      ]
+    },
+    {
+      "name": "Bounded_Buf__i16__3",
+      "span": "generics_monomorph.odin:9:1-12:2",
+      "generic_origin": "Bounded_Buf",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "i16",
+        "3"
+      ],
+      "instantiated_at": "generics_monomorph.odin:15:13-15:32",
+      "fields": [
+        {
+          "name": "data",
+          "type": "[3]i16",
+          "span": "generics_monomorph.odin:10:5-10:9"
+        },
+        {
+          "name": "count",
+          "type": "u32",
+          "span": "generics_monomorph.odin:11:5-11:10"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "push_u32",
+      "kind": "State_Update",
+      "state_type": "Bounded_Buf__u32__4",
+      "state_param": "b",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:53:1-55:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "locals": [
+        {
+          "id": 1,
+          "name": "_ret",
+          "type": "bool"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "buf_push__u32__4",
+          "span": "generics_monomorph.odin:54:12-54:26"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "buf_push__u32__4",
+          "dest": 1,
+          "args": [
+            {
+              "expr": "local",
+              "id": 0,
+              "name": "v",
+              "type": "u32",
+              "span": "generics_monomorph.odin:54:24-54:25"
+            }
+          ],
+          "span": "generics_monomorph.odin:54:12-54:26"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "_ret",
+            "type": "bool",
+            "span": "generics_monomorph.odin:54:5-54:26"
+          },
+          "span": "generics_monomorph.odin:54:5-54:26"
+        }
+      ]
+    },
+    {
+      "name": "push_i16",
+      "kind": "State_Update",
+      "state_type": "Bounded_Buf__i16__3",
+      "state_param": "b",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:58:1-60:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "i16"
+        }
+      ],
+      "result": "bool",
+      "locals": [
+        {
+          "id": 1,
+          "name": "_ret",
+          "type": "bool"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "buf_push__i16__3",
+          "span": "generics_monomorph.odin:59:12-59:26"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "buf_push__i16__3",
+          "dest": 1,
+          "args": [
+            {
+              "expr": "local",
+              "id": 0,
+              "name": "v",
+              "type": "i16",
+              "span": "generics_monomorph.odin:59:24-59:25"
+            }
+          ],
+          "span": "generics_monomorph.odin:59:12-59:26"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "_ret",
+            "type": "bool",
+            "span": "generics_monomorph.odin:59:5-59:26"
+          },
+          "span": "generics_monomorph.odin:59:5-59:26"
+        }
+      ]
+    },
+    {
+      "name": "total_u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:63:1-65:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "b",
+          "type": "Bounded_Buf__u32__4"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "buf_total__u32__4",
+          "span": "generics_monomorph.odin:64:12-64:24"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "buf_total__u32__4",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "Bounded_Buf__u32__4",
+                "span": "generics_monomorph.odin:64:22-64:23"
+              }
+            ],
+            "type": "u32",
+            "span": "generics_monomorph.odin:64:12-64:24"
+          },
+          "span": "generics_monomorph.odin:64:5-64:24"
+        }
+      ]
+    },
+    {
+      "name": "total_i16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:68:1-70:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "b",
+          "type": "Bounded_Buf__i16__3"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "buf_total__i16__3",
+          "span": "generics_monomorph.odin:69:12-69:24"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "buf_total__i16__3",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "Bounded_Buf__i16__3",
+                "span": "generics_monomorph.odin:69:22-69:23"
+              }
+            ],
+            "type": "i16",
+            "span": "generics_monomorph.odin:69:12-69:24"
+          },
+          "span": "generics_monomorph.odin:69:5-69:24"
+        }
+      ]
+    },
+    {
+      "name": "clamp_u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:73:1-75:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "lo",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "hi",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "clamp_t__u32",
+          "span": "generics_monomorph.odin:74:12-74:30"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "clamp_t__u32",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u32",
+                "span": "generics_monomorph.odin:74:20-74:21"
+              },
+              {
+                "expr": "local",
+                "id": 1,
+                "name": "lo",
+                "type": "u32",
+                "span": "generics_monomorph.odin:74:23-74:25"
+              },
+              {
+                "expr": "local",
+                "id": 2,
+                "name": "hi",
+                "type": "u32",
+                "span": "generics_monomorph.odin:74:27-74:29"
+              }
+            ],
+            "type": "u32",
+            "span": "generics_monomorph.odin:74:12-74:30"
+          },
+          "span": "generics_monomorph.odin:74:5-74:30"
+        }
+      ]
+    },
+    {
+      "name": "clamp_i16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:78:1-80:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i16"
+        },
+        {
+          "id": 1,
+          "name": "lo",
+          "type": "i16"
+        },
+        {
+          "id": 2,
+          "name": "hi",
+          "type": "i16"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "clamp_t__i16",
+          "span": "generics_monomorph.odin:79:12-79:30"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "clamp_t__i16",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i16",
+                "span": "generics_monomorph.odin:79:20-79:21"
+              },
+              {
+                "expr": "local",
+                "id": 1,
+                "name": "lo",
+                "type": "i16",
+                "span": "generics_monomorph.odin:79:23-79:25"
+              },
+              {
+                "expr": "local",
+                "id": 2,
+                "name": "hi",
+                "type": "i16",
+                "span": "generics_monomorph.odin:79:27-79:29"
+              }
+            ],
+            "type": "i16",
+            "span": "generics_monomorph.odin:79:12-79:30"
+          },
+          "span": "generics_monomorph.odin:79:5-79:30"
+        }
+      ]
+    },
+    {
+      "name": "buf_push__u32__4",
+      "kind": "State_Update",
+      "state_type": "Bounded_Buf__u32__4",
+      "state_param": "b",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:29:1-36:2",
+      "generic_origin": "buf_push",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "u32",
+        "4"
+      ],
+      "instantiated_at": "generics_monomorph.odin:54:12-54:26",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:34:5-34:17"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "generics_monomorph.odin:33:5-33:20"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ge",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "state",
+                "type": "Bounded_Buf__u32__4",
+                "span": "generics_monomorph.odin:30:8-30:9"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:30:8-30:15"
+            },
+            "right": {
+              "expr": "int",
+              "value": 4,
+              "type": "u32",
+              "span": "generics_monomorph.odin:30:19-30:20"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:30:8-30:20"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "generics_monomorph.odin:31:16-31:21"
+              },
+              "span": "generics_monomorph.odin:31:9-31:21"
+            }
+          ],
+          "else": [],
+          "span": "generics_monomorph.odin:30:5-32:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "data",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "field",
+                  "field": "count",
+                  "base": {
+                    "expr": "state",
+                    "type": "Bounded_Buf__u32__4",
+                    "span": "generics_monomorph.odin:33:12-33:13"
+                  },
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:33:12-33:19"
+                },
+                "span": "generics_monomorph.odin:33:5-33:20"
+              }
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "v",
+            "type": "u32",
+            "span": "generics_monomorph.odin:33:23-33:24"
+          },
+          "span": "generics_monomorph.odin:33:5-33:24"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "count"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "state",
+                "type": "Bounded_Buf__u32__4",
+                "span": "generics_monomorph.odin:34:5-34:12"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:34:5-34:12"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "generics_monomorph.odin:34:16-34:17"
+            },
+            "type": "u32",
+            "span": "generics_monomorph.odin:34:5-34:17"
+          },
+          "span": "generics_monomorph.odin:34:5-34:17"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "generics_monomorph.odin:35:12-35:16"
+          },
+          "span": "generics_monomorph.odin:35:5-35:16"
+        }
+      ]
+    },
+    {
+      "name": "buf_push__i16__3",
+      "kind": "State_Update",
+      "state_type": "Bounded_Buf__i16__3",
+      "state_param": "b",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:29:1-36:2",
+      "generic_origin": "buf_push",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "i16",
+        "3"
+      ],
+      "instantiated_at": "generics_monomorph.odin:59:12-59:26",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "i16"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:34:5-34:17"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "generics_monomorph.odin:33:5-33:20"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ge",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "state",
+                "type": "Bounded_Buf__i16__3",
+                "span": "generics_monomorph.odin:30:8-30:9"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:30:8-30:15"
+            },
+            "right": {
+              "expr": "int",
+              "value": 3,
+              "type": "u32",
+              "span": "generics_monomorph.odin:30:19-30:20"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:30:8-30:20"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "generics_monomorph.odin:31:16-31:21"
+              },
+              "span": "generics_monomorph.odin:31:9-31:21"
+            }
+          ],
+          "else": [],
+          "span": "generics_monomorph.odin:30:5-32:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "data",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "field",
+                  "field": "count",
+                  "base": {
+                    "expr": "state",
+                    "type": "Bounded_Buf__i16__3",
+                    "span": "generics_monomorph.odin:33:12-33:13"
+                  },
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:33:12-33:19"
+                },
+                "span": "generics_monomorph.odin:33:5-33:20"
+              }
+            ],
+            "type": "i16"
+          },
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "v",
+            "type": "i16",
+            "span": "generics_monomorph.odin:33:23-33:24"
+          },
+          "span": "generics_monomorph.odin:33:5-33:24"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "count"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "state",
+                "type": "Bounded_Buf__i16__3",
+                "span": "generics_monomorph.odin:34:5-34:12"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:34:5-34:12"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "generics_monomorph.odin:34:16-34:17"
+            },
+            "type": "u32",
+            "span": "generics_monomorph.odin:34:5-34:17"
+          },
+          "span": "generics_monomorph.odin:34:5-34:17"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "generics_monomorph.odin:35:12-35:16"
+          },
+          "span": "generics_monomorph.odin:35:5-35:16"
+        }
+      ]
+    },
+    {
+      "name": "buf_total__u32__4",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:39:1-49:2",
+      "generic_origin": "buf_total",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "u32",
+        "4"
+      ],
+      "instantiated_at": "generics_monomorph.odin:64:12-64:24",
+      "params": [
+        {
+          "id": 0,
+          "name": "b",
+          "type": "Bounded_Buf__u32__4"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 1,
+          "name": "acc",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:43:24-43:35"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:45:9-45:25"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "generics_monomorph.odin:45:16-45:25"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:46:9-46:15"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "generics_monomorph.odin:40:14-40:15"
+          },
+          "span": "generics_monomorph.odin:40:5-40:15"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "generics_monomorph.odin:41:14-41:15"
+          },
+          "span": "generics_monomorph.odin:41:5-41:15"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics_monomorph.odin:42:9-42:10"
+            },
+            "right": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "Bounded_Buf__u32__4",
+                "span": "generics_monomorph.odin:42:13-42:14"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:42:13-42:20"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:42:9-42:20"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "Bounded_Buf__u32__4",
+                "span": "generics_monomorph.odin:43:24-43:25"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:43:24-43:31"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics_monomorph.odin:43:34-43:35"
+            },
+            "type": "u32",
+            "span": "generics_monomorph.odin:43:24-43:35"
+          },
+          "bound": 4,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "acc",
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:45:9-45:12"
+                },
+                "right": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "field",
+                    "field": "data",
+                    "base": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "b",
+                      "type": "Bounded_Buf__u32__4",
+                      "span": "generics_monomorph.odin:45:16-45:17"
+                    },
+                    "type": "[4]u32",
+                    "span": "generics_monomorph.odin:45:16-45:22"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "generics_monomorph.odin:45:23-45:24"
+                  },
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:45:16-45:25"
+                },
+                "type": "u32",
+                "span": "generics_monomorph.odin:45:9-45:25"
+              },
+              "span": "generics_monomorph.odin:45:9-45:25"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:46:9-46:10"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:46:14-46:15"
+                },
+                "type": "u32",
+                "span": "generics_monomorph.odin:46:9-46:15"
+              },
+              "span": "generics_monomorph.odin:46:9-46:15"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "generics_monomorph.odin:42:5-47:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "acc",
+            "type": "u32",
+            "span": "generics_monomorph.odin:48:12-48:15"
+          },
+          "span": "generics_monomorph.odin:48:5-48:15"
+        }
+      ]
+    },
+    {
+      "name": "buf_total__i16__3",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:39:1-49:2",
+      "generic_origin": "buf_total",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "i16",
+        "3"
+      ],
+      "instantiated_at": "generics_monomorph.odin:69:12-69:24",
+      "params": [
+        {
+          "id": 0,
+          "name": "b",
+          "type": "Bounded_Buf__i16__3"
+        }
+      ],
+      "result": "i16",
+      "locals": [
+        {
+          "id": 1,
+          "name": "acc",
+          "type": "i16"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:43:24-43:35"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "i16",
+          "span": "generics_monomorph.odin:45:9-45:25"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "i16",
+          "span": "generics_monomorph.odin:45:16-45:25"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "generics_monomorph.odin:46:9-46:15"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "i16",
+            "span": "generics_monomorph.odin:40:14-40:15"
+          },
+          "span": "generics_monomorph.odin:40:5-40:15"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "generics_monomorph.odin:41:14-41:15"
+          },
+          "span": "generics_monomorph.odin:41:5-41:15"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics_monomorph.odin:42:9-42:10"
+            },
+            "right": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "Bounded_Buf__i16__3",
+                "span": "generics_monomorph.odin:42:13-42:14"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:42:13-42:20"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:42:9-42:20"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "b",
+                "type": "Bounded_Buf__i16__3",
+                "span": "generics_monomorph.odin:43:24-43:25"
+              },
+              "type": "u32",
+              "span": "generics_monomorph.odin:43:24-43:31"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "generics_monomorph.odin:43:34-43:35"
+            },
+            "type": "u32",
+            "span": "generics_monomorph.odin:43:24-43:35"
+          },
+          "bound": 4,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "i16"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "acc",
+                  "type": "i16",
+                  "span": "generics_monomorph.odin:45:9-45:12"
+                },
+                "right": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "field",
+                    "field": "data",
+                    "base": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "b",
+                      "type": "Bounded_Buf__i16__3",
+                      "span": "generics_monomorph.odin:45:16-45:17"
+                    },
+                    "type": "[3]i16",
+                    "span": "generics_monomorph.odin:45:16-45:22"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 2,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "generics_monomorph.odin:45:23-45:24"
+                  },
+                  "type": "i16",
+                  "span": "generics_monomorph.odin:45:16-45:25"
+                },
+                "type": "i16",
+                "span": "generics_monomorph.odin:45:9-45:25"
+              },
+              "span": "generics_monomorph.odin:45:9-45:25"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:46:9-46:10"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "generics_monomorph.odin:46:14-46:15"
+                },
+                "type": "u32",
+                "span": "generics_monomorph.odin:46:9-46:15"
+              },
+              "span": "generics_monomorph.odin:46:9-46:15"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "generics_monomorph.odin:42:5-47:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "acc",
+            "type": "i16",
+            "span": "generics_monomorph.odin:48:12-48:15"
+          },
+          "span": "generics_monomorph.odin:48:5-48:15"
+        }
+      ]
+    },
+    {
+      "name": "clamp_t__u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:18:1-26:2",
+      "generic_origin": "clamp_t",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "u32"
+      ],
+      "instantiated_at": "generics_monomorph.odin:74:12-74:30",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "lo",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "hi",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "u32",
+              "span": "generics_monomorph.odin:19:8-19:9"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "lo",
+              "type": "u32",
+              "span": "generics_monomorph.odin:19:12-19:14"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:19:8-19:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 1,
+                "name": "lo",
+                "type": "u32",
+                "span": "generics_monomorph.odin:20:16-20:18"
+              },
+              "span": "generics_monomorph.odin:20:9-20:18"
+            }
+          ],
+          "else": [],
+          "span": "generics_monomorph.odin:19:5-21:6"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Gt",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "u32",
+              "span": "generics_monomorph.odin:22:8-22:9"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "hi",
+              "type": "u32",
+              "span": "generics_monomorph.odin:22:12-22:14"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:22:8-22:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 2,
+                "name": "hi",
+                "type": "u32",
+                "span": "generics_monomorph.odin:23:16-23:18"
+              },
+              "span": "generics_monomorph.odin:23:9-23:18"
+            }
+          ],
+          "else": [],
+          "span": "generics_monomorph.odin:22:5-24:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "x",
+            "type": "u32",
+            "span": "generics_monomorph.odin:25:12-25:13"
+          },
+          "span": "generics_monomorph.odin:25:5-25:13"
+        }
+      ]
+    },
+    {
+      "name": "clamp_t__i16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "generics_monomorph.odin:18:1-26:2",
+      "generic_origin": "clamp_t",
+      "mono_params": [
+        "T"
+      ],
+      "mono_args": [
+        "i16"
+      ],
+      "instantiated_at": "generics_monomorph.odin:79:12-79:30",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i16"
+        },
+        {
+          "id": 1,
+          "name": "lo",
+          "type": "i16"
+        },
+        {
+          "id": 2,
+          "name": "hi",
+          "type": "i16"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "i16",
+              "span": "generics_monomorph.odin:19:8-19:9"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "lo",
+              "type": "i16",
+              "span": "generics_monomorph.odin:19:12-19:14"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:19:8-19:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 1,
+                "name": "lo",
+                "type": "i16",
+                "span": "generics_monomorph.odin:20:16-20:18"
+              },
+              "span": "generics_monomorph.odin:20:9-20:18"
+            }
+          ],
+          "else": [],
+          "span": "generics_monomorph.odin:19:5-21:6"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Gt",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "i16",
+              "span": "generics_monomorph.odin:22:8-22:9"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "hi",
+              "type": "i16",
+              "span": "generics_monomorph.odin:22:12-22:14"
+            },
+            "type": "bool",
+            "span": "generics_monomorph.odin:22:8-22:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 2,
+                "name": "hi",
+                "type": "i16",
+                "span": "generics_monomorph.odin:23:16-23:18"
+              },
+              "span": "generics_monomorph.odin:23:9-23:18"
+            }
+          ],
+          "else": [],
+          "span": "generics_monomorph.odin:22:5-24:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "x",
+            "type": "i16",
+            "span": "generics_monomorph.odin:25:12-25:13"
+          },
+          "span": "generics_monomorph.odin:25:5-25:13"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

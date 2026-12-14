@@ -1,0 +1,17 @@
+grid grid_set s={[[{0,false},{0,false},{0,false}],[{0,false},{0,false},{5,false}]],[0,0,0],0} 1 2 -7
+copy copy_sem [1,2,3,4]
+par par [1,2,3,4] 1
+hoist hoist [1,2,3,4]
+count count_loop [3,0,4,9,1,1] 5
+count_all count_loop [3,0,4] 5
+nested nested [3,0,7]
+sw sw [1,0,2]
+first_gt first_gt [1,5,9,2] 4
+first_none first_gt [1,5,9,2] 40
+win win [9,8,7,6,5,4] 1 4
+get get [1,2,3,4] 3
+wrap_range wrap_range 250
+trap_neg get [1,2,3,4] -1
+trap_high get [1,2,3,4] 4
+trap_slice win [9,8,7,6,5,4] 4 2
+trap_slice_high win [9,8,7,6,5,4] 1 7

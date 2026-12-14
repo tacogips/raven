@@ -1,0 +1,8 @@
+s/x: i32 = x + 1/x: i32 = x + 2/
+s/x: i32 = x \* 10/x: i32 = r * 10/
+s/case .Neg, .Zero:/case .Zero, .Neg:/
+s/return Lv.Big/return Lv.Neg/
+s/case 255:/case 254:/
+s/N: i32 = 7/M: i32 = 7/
+s/if l == DEF/if l != DEF/
+s/on = l != .Zero/on = l == .Zero/

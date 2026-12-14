@@ -1,0 +1,9 @@
+add add 250 2 4294967290 0 9
+twice twice 1 2 10 0 3
+snap_off snap 5 6 10 0
+snap_on snap 5 6 10 1
+early0 early 5 6 10 1 0
+early4 early 5 6 10 1 4
+tail4 tail 5 6 10 1 4
+tail2 tail 5 6 10 1 2
+swap swap 5 6 10 1

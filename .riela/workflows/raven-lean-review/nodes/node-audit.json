@@ -1,0 +1,9 @@
+{
+  "id": "audit",
+  "description": "Audit current ir/emit_lean.odin and extracted Lean. Test via private builds of ir/cmd under .raven. Target name capture, namespace collisions, faults/",
+  "executionBackend": "claude-code-agent",
+  "model": "claude-fable-5-2",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/audit.md",
+  "variables": {}
+}

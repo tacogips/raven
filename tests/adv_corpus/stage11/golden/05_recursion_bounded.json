@@ -1,0 +1,358 @@
+{
+  "format": "raven-ir/1",
+  "package": "recursion_bounded",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "recursion_bounded.odin",
+      "sha256": "a9a6d944a7bd9c8829c6ee8ee3b51588426817f2859f86592e707fe470d71000"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [],
+  "procs": [
+    {
+      "name": "gcd_u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "recursion_bounded.odin:9:1-16:2",
+      "recursive": true,
+      "scc": 0,
+      "decreases": {
+        "expr": "local",
+        "id": 1,
+        "name": "b",
+        "type": "u32",
+        "span": "recursion_bounded.odin:10:20-10:21"
+      },
+      "bound": 32,
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "gcd_u32",
+          "span": "recursion_bounded.odin:15:12-15:29"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "Div_Nonzero",
+          "type": "u32",
+          "span": "recursion_bounded.odin:15:23-15:28"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u32",
+              "span": "recursion_bounded.odin:12:8-12:9"
+            },
+            "right": {
+              "expr": "int",
+              "value": 0,
+              "type": "u32",
+              "span": "recursion_bounded.odin:12:13-12:14"
+            },
+            "type": "bool",
+            "span": "recursion_bounded.odin:12:8-12:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 0,
+                "name": "a",
+                "type": "u32",
+                "span": "recursion_bounded.odin:13:16-13:17"
+              },
+              "span": "recursion_bounded.odin:13:9-13:17"
+            }
+          ],
+          "else": [],
+          "span": "recursion_bounded.odin:12:5-14:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "gcd_u32",
+            "args": [
+              {
+                "expr": "local",
+                "id": 1,
+                "name": "b",
+                "type": "u32",
+                "span": "recursion_bounded.odin:15:20-15:21"
+              },
+              {
+                "expr": "binary",
+                "op": "Rem",
+                "guards": [
+                  "Div_By_Zero"
+                ],
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "a",
+                  "type": "u32",
+                  "span": "recursion_bounded.odin:15:23-15:24"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "u32",
+                  "span": "recursion_bounded.odin:15:27-15:28"
+                },
+                "type": "u32",
+                "span": "recursion_bounded.odin:15:23-15:28"
+              }
+            ],
+            "type": "u32",
+            "span": "recursion_bounded.odin:15:12-15:29"
+          },
+          "span": "recursion_bounded.odin:15:5-15:29"
+        }
+      ]
+    },
+    {
+      "name": "is_even_u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "recursion_bounded.odin:19:1-26:2",
+      "recursive": true,
+      "scc": 1,
+      "decreases": {
+        "expr": "local",
+        "id": 0,
+        "name": "n",
+        "type": "u16",
+        "span": "recursion_bounded.odin:20:20-20:21"
+      },
+      "bound": 16,
+      "params": [
+        {
+          "id": 0,
+          "name": "n",
+          "type": "u16"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "is_odd_u16",
+          "span": "recursion_bounded.odin:25:12-25:29"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u16",
+          "span": "recursion_bounded.odin:25:23-25:28"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "n",
+              "type": "u16",
+              "span": "recursion_bounded.odin:22:8-22:9"
+            },
+            "right": {
+              "expr": "int",
+              "value": 0,
+              "type": "u16",
+              "span": "recursion_bounded.odin:22:13-22:14"
+            },
+            "type": "bool",
+            "span": "recursion_bounded.odin:22:8-22:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": true,
+                "type": "bool",
+                "span": "recursion_bounded.odin:23:16-23:20"
+              },
+              "span": "recursion_bounded.odin:23:9-23:20"
+            }
+          ],
+          "else": [],
+          "span": "recursion_bounded.odin:22:5-24:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "is_odd_u16",
+            "args": [
+              {
+                "expr": "binary",
+                "op": "Sub",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "n",
+                  "type": "u16",
+                  "span": "recursion_bounded.odin:25:23-25:24"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u16",
+                  "span": "recursion_bounded.odin:25:27-25:28"
+                },
+                "type": "u16",
+                "span": "recursion_bounded.odin:25:23-25:28"
+              }
+            ],
+            "type": "bool",
+            "span": "recursion_bounded.odin:25:12-25:29"
+          },
+          "span": "recursion_bounded.odin:25:5-25:29"
+        }
+      ]
+    },
+    {
+      "name": "is_odd_u16",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "recursion_bounded.odin:29:1-36:2",
+      "recursive": true,
+      "scc": 1,
+      "decreases": {
+        "expr": "local",
+        "id": 0,
+        "name": "n",
+        "type": "u16",
+        "span": "recursion_bounded.odin:30:20-30:21"
+      },
+      "bound": 16,
+      "params": [
+        {
+          "id": 0,
+          "name": "n",
+          "type": "u16"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "is_even_u16",
+          "span": "recursion_bounded.odin:35:12-35:30"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u16",
+          "span": "recursion_bounded.odin:35:24-35:29"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "n",
+              "type": "u16",
+              "span": "recursion_bounded.odin:32:8-32:9"
+            },
+            "right": {
+              "expr": "int",
+              "value": 0,
+              "type": "u16",
+              "span": "recursion_bounded.odin:32:13-32:14"
+            },
+            "type": "bool",
+            "span": "recursion_bounded.odin:32:8-32:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "recursion_bounded.odin:33:16-33:21"
+              },
+              "span": "recursion_bounded.odin:33:9-33:21"
+            }
+          ],
+          "else": [],
+          "span": "recursion_bounded.odin:32:5-34:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "is_even_u16",
+            "args": [
+              {
+                "expr": "binary",
+                "op": "Sub",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "n",
+                  "type": "u16",
+                  "span": "recursion_bounded.odin:35:24-35:25"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u16",
+                  "span": "recursion_bounded.odin:35:28-35:29"
+                },
+                "type": "u16",
+                "span": "recursion_bounded.odin:35:24-35:29"
+              }
+            ],
+            "type": "bool",
+            "span": "recursion_bounded.odin:35:12-35:30"
+          },
+          "span": "recursion_bounded.odin:35:5-35:30"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R12", "code": "E_DUPLICATE_DECL", "title": "a polymorphic name that shadows a package declaration"}

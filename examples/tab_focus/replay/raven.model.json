@@ -1,0 +1,7 @@
+{
+  "spec": "specs/tab_focus_spec.qnt",
+  "module": "tab_focus_spec",
+  "package": "main",
+  "prefix": "tab",
+  "action": { "var": "last" }
+}

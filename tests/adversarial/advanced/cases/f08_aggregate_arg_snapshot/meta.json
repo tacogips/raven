@@ -1,0 +1,1 @@
+{"kind": "finding", "id": "F8", "severity": "MEDIUM", "title": "an aggregate argument is copied after the later arguments ran; a nested slice-writing call changes it"}

@@ -1,0 +1,78 @@
+{
+  "workflowId": "raven-self-verification",
+  "description": "Isolated Raven checkout. User explicitly wants Raven itself verified with Lean. Read AGENTS.md and impl-plans/self*.md if ava",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "plan",
+  "nodes": [
+    {
+      "id": "plan",
+      "nodeFile": "nodes/node-plan.json"
+    },
+    {
+      "id": "kernel",
+      "nodeFile": "nodes/node-kernel.json"
+    },
+    {
+      "id": "semantics",
+      "nodeFile": "nodes/node-semantics.json"
+    },
+    {
+      "id": "review",
+      "nodeFile": "nodes/node-review.json"
+    },
+    {
+      "id": "fix",
+      "nodeFile": "nodes/node-fix.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "plan",
+      "nodeId": "plan",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "kernel"
+        }
+      ]
+    },
+    {
+      "id": "kernel",
+      "nodeId": "kernel",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "semantics"
+        }
+      ]
+    },
+    {
+      "id": "semantics",
+      "nodeId": "semantics",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "review"
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "nodeId": "review",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "fix"
+        }
+      ]
+    },
+    {
+      "id": "fix",
+      "nodeId": "fix",
+      "role": "worker"
+    }
+  ]
+}

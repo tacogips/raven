@@ -1,0 +1,1 @@
+{"kind": "control", "id": "C2", "title": "scoped borrows (early return, break, continue, nesting, frozen index), borrow calls, guarded and split aliasing, recursion through a pointer"}

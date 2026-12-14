@@ -1,0 +1,9 @@
+{
+  "id": "integration",
+  "description": "Implement stage 9 fully inside Raven. Run full tests, fix gaps, update documentation, skills and CI. Coordinator handles external ign-template.",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/integration.md",
+  "variables": {}
+}

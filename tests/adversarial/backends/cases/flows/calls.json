@@ -1,0 +1,33 @@
+{
+  "calls": [
+    {"proc": "find_set", "args": [{"$": "slice", "t": "u32", "mut": true, "v": [1, 2, 3, 2]}, {"$": "any", "of": [2, 9, 1]}]},
+    {"proc": "find_set", "args": [{"$": "slice", "t": "u32", "mut": true, "v": []}, 5]},
+    {"proc": "merge", "args": [
+      {"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}},
+      {"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[0, 0, 0], [0, 0, 0, 0, 0], []]}},
+      {"$": "slice", "t": "u32", "mut": false, "v": {"$": "any", "of": [[5, 0, 7], [1], [], [1, 2, 3, 4, 5, 6]]}},
+      {"$": "ptr", "t": "u32", "v": 40}]},
+    {"proc": "count_rec", "args": [
+      {"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}},
+      {"$": "slice", "t": "u32", "mut": true, "v": [0, 0, 0, 0]}, {"$": "any", "of": [0, 1, 4, 5]}]},
+    {"proc": "count_rec", "args": [
+      {"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}},
+      {"$": "slice", "t": "u32", "mut": true, "v": [0, 0, 0, 0, 0, 0, 0, 0]}, 6]},
+    {"proc": "count_rec", "model": "Bound_Exceeded", "args": [
+      {"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}},
+      {"$": "slice", "t": "u32", "mut": true, "v": [0, 0, 0, 0, 0, 0, 0, 0]}, 7]},
+    {"proc": "inv_loop", "args": [{"$": "any", "of": [0, 3, 5, 8]}]},
+    {"proc": "inv_loop", "model": "Bound_Exceeded", "args": [9]},
+    {"proc": "inv_loop", "model": "Measure_Negative", "args": [{"$": "any", "of": [-1, -128]}]},
+    {"proc": "tri", "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 1, 3, 5]}]},
+    {"proc": "tri", "model": "Bound_Exceeded", "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, 6]},
+    {"proc": "grid_find", "args": [{"$": "slice", "t": "u32", "mut": true, "v": [1, 2, 3, 4, 5, 6]}, {"$": "any", "of": [1, 2, 3]}, {"$": "any", "of": [2, 3]}, {"$": "any", "of": [4, 6, 99]}]},
+    {"proc": "swap_slots", "void": true, "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 3, 4]}, {"$": "any", "of": [0, 1, 4]}]},
+    {"proc": "use_add", "void": true, "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 3, 4]}]},
+    {"proc": "use_score", "args": [{"$": "ptr", "t": "p.Table", "v": {"slots": [{"hits": 1, "active": false}, {"hits": 2, "active": true}, {"hits": 3, "active": false}, {"hits": 4, "active": false}], "total": 5}}, {"$": "any", "of": [0, 2, 4]}]}
+  ],
+  "mutants": [
+    {"name": "merge_value", "find": "dst[i] = src[i] + t.total", "replace": "dst[i] = src[i]"},
+    {"name": "inner_break", "find": "if j == 2 {", "replace": "if j == 1 {"}
+  ]
+}

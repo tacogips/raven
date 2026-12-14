@@ -1,0 +1,9 @@
+{
+  "id": "repair",
+  "description": "Fix all findings in impl-plans/backend-audit.md and remaining omissions in backend stages. Rerun regression and parity tests unchanged. Record exact r",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/repair.md",
+  "variables": {}
+}

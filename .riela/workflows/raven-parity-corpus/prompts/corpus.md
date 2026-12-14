@@ -1,0 +1,3 @@
+Read AGENTS.md, impl-plans/parity.md and roadmap.md. Independent planning and test inputs for Odin -> Quint/Lean parity. Concurrent development elsewhere. Write only requested files.
+Implement the advanced.md parity corpus as native Odin source packages and tests under tests/parity_native/ only. Include run.py that checks native outputs and independent expected values. Later both extractors will consume these same procedures. Verify the corpus via real Odin. Write impl-plans/corpus.md with expected observations. Do not touch extractor code.
+No git operations, remote actions, external edits or subagents. Use Write/Edit and individual mise exec -- commands. If a command is denied still implement and test via allowed commands. Return concise results.

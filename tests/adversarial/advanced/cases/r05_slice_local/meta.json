@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R5", "code": "E_SLICE", "title": "a slice local would be a second name for the same storage"}

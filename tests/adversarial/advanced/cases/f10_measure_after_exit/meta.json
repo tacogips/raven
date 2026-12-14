@@ -1,0 +1,1 @@
+{"kind": "finding", "id": "F10", "severity": "LOW", "title": "the measure is re-evaluated after the last iteration and can fault where native Odin does not"}

@@ -1,0 +1,649 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "structs.odin",
+      "sha256": "533b0e51d1eb51536e0969f423ff19cebae86762be1e14608e99ec448f228b3e"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Vec",
+      "span": "structs.odin:5:1-8:2",
+      "fields": [
+        {
+          "name": "x",
+          "type": "i32",
+          "span": "structs.odin:6:5-6:6"
+        },
+        {
+          "name": "y",
+          "type": "i32",
+          "span": "structs.odin:7:5-7:6"
+        }
+      ]
+    },
+    {
+      "name": "Rect",
+      "span": "structs.odin:10:1-14:2",
+      "fields": [
+        {
+          "name": "min",
+          "type": "Vec",
+          "span": "structs.odin:11:5-11:8"
+        },
+        {
+          "name": "max",
+          "type": "Vec",
+          "span": "structs.odin:12:5-12:8"
+        },
+        {
+          "name": "filled",
+          "type": "bool",
+          "span": "structs.odin:13:5-13:11"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "width",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "structs.odin:16:1-18:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "r",
+          "type": "Rect"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "field",
+              "field": "x",
+              "base": {
+                "expr": "field",
+                "field": "max",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "r",
+                  "type": "Rect",
+                  "span": "structs.odin:17:12-17:13"
+                },
+                "type": "Vec",
+                "span": "structs.odin:17:12-17:17"
+              },
+              "type": "i32",
+              "span": "structs.odin:17:12-17:19"
+            },
+            "right": {
+              "expr": "field",
+              "field": "x",
+              "base": {
+                "expr": "field",
+                "field": "min",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "r",
+                  "type": "Rect",
+                  "span": "structs.odin:17:22-17:23"
+                },
+                "type": "Vec",
+                "span": "structs.odin:17:22-17:27"
+              },
+              "type": "i32",
+              "span": "structs.odin:17:22-17:29"
+            },
+            "type": "i32",
+            "span": "structs.odin:17:12-17:29"
+          },
+          "span": "structs.odin:17:5-17:29"
+        }
+      ]
+    },
+    {
+      "name": "grow",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "structs.odin:20:1-25:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "r",
+          "type": "Rect"
+        },
+        {
+          "id": 1,
+          "name": "by",
+          "type": "i32"
+        }
+      ],
+      "result": "Rect",
+      "locals": [
+        {
+          "id": 2,
+          "name": "out",
+          "type": "Rect"
+        }
+      ],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 0,
+            "name": "r",
+            "type": "Rect",
+            "span": "structs.odin:21:12-21:13"
+          },
+          "span": "structs.odin:21:5-21:13"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 2,
+            "path": [
+              "min",
+              "x"
+            ],
+            "type": "i32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "field",
+              "field": "x",
+              "base": {
+                "expr": "field",
+                "field": "min",
+                "base": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "out",
+                  "type": "Rect",
+                  "span": "structs.odin:22:5-22:14"
+                },
+                "type": "Vec",
+                "span": "structs.odin:22:5-22:14"
+              },
+              "type": "i32",
+              "span": "structs.odin:22:5-22:14"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "by",
+              "type": "i32",
+              "span": "structs.odin:22:18-22:20"
+            },
+            "type": "i32",
+            "span": "structs.odin:22:5-22:20"
+          },
+          "span": "structs.odin:22:5-22:20"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 2,
+            "path": [
+              "max",
+              "x"
+            ],
+            "type": "i32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "field",
+              "field": "x",
+              "base": {
+                "expr": "field",
+                "field": "max",
+                "base": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "out",
+                  "type": "Rect",
+                  "span": "structs.odin:23:5-23:14"
+                },
+                "type": "Vec",
+                "span": "structs.odin:23:5-23:14"
+              },
+              "type": "i32",
+              "span": "structs.odin:23:5-23:14"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "by",
+              "type": "i32",
+              "span": "structs.odin:23:18-23:20"
+            },
+            "type": "i32",
+            "span": "structs.odin:23:5-23:20"
+          },
+          "span": "structs.odin:23:5-23:20"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "out",
+            "type": "Rect",
+            "span": "structs.odin:24:12-24:15"
+          },
+          "span": "structs.odin:24:5-24:15"
+        }
+      ]
+    },
+    {
+      "name": "unit",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "structs.odin:27:1-29:2",
+      "params": [],
+      "result": "Rect",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "struct",
+            "fields": [
+              {
+                "name": "min",
+                "value": {
+                  "expr": "struct",
+                  "fields": [
+                    {
+                      "name": "x",
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "i32",
+                        "span": "structs.odin:28:27-28:28"
+                      }
+                    },
+                    {
+                      "name": "y",
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "i32",
+                        "span": "structs.odin:28:30-28:31"
+                      }
+                    }
+                  ],
+                  "type": "Vec",
+                  "span": "structs.odin:28:23-28:32"
+                }
+              },
+              {
+                "name": "max",
+                "value": {
+                  "expr": "struct",
+                  "fields": [
+                    {
+                      "name": "x",
+                      "value": {
+                        "expr": "int",
+                        "value": 1,
+                        "type": "i32",
+                        "span": "structs.odin:28:48-28:49"
+                      }
+                    },
+                    {
+                      "name": "y",
+                      "value": {
+                        "expr": "int",
+                        "value": 1,
+                        "type": "i32",
+                        "span": "structs.odin:28:55-28:56"
+                      }
+                    }
+                  ],
+                  "type": "Vec",
+                  "span": "structs.odin:28:40-28:57"
+                }
+              },
+              {
+                "name": "filled",
+                "value": {
+                  "expr": "bool",
+                  "value": true,
+                  "type": "bool",
+                  "span": "structs.odin:28:68-28:72"
+                }
+              }
+            ],
+            "type": "Rect",
+            "span": "structs.odin:28:12-28:73"
+          },
+          "span": "structs.odin:28:5-28:73"
+        }
+      ]
+    },
+    {
+      "name": "origin_rect",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "structs.odin:31:1-33:2",
+      "params": [],
+      "result": "Rect",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "struct",
+            "fields": [
+              {
+                "name": "min",
+                "value": {
+                  "expr": "struct",
+                  "fields": [
+                    {
+                      "name": "x",
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "i32",
+                        "span": "structs.odin:32:12-32:18"
+                      }
+                    },
+                    {
+                      "name": "y",
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "i32",
+                        "span": "structs.odin:32:12-32:18"
+                      }
+                    }
+                  ],
+                  "type": "Vec",
+                  "span": "structs.odin:32:12-32:18"
+                }
+              },
+              {
+                "name": "max",
+                "value": {
+                  "expr": "struct",
+                  "fields": [
+                    {
+                      "name": "x",
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "i32",
+                        "span": "structs.odin:32:12-32:18"
+                      }
+                    },
+                    {
+                      "name": "y",
+                      "value": {
+                        "expr": "int",
+                        "value": 0,
+                        "type": "i32",
+                        "span": "structs.odin:32:12-32:18"
+                      }
+                    }
+                  ],
+                  "type": "Vec",
+                  "span": "structs.odin:32:12-32:18"
+                }
+              },
+              {
+                "name": "filled",
+                "value": {
+                  "expr": "bool",
+                  "value": false,
+                  "type": "bool",
+                  "span": "structs.odin:32:12-32:18"
+                }
+              }
+            ],
+            "type": "Rect",
+            "span": "structs.odin:32:12-32:18"
+          },
+          "span": "structs.odin:32:5-32:18"
+        }
+      ]
+    },
+    {
+      "name": "area",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "structs.odin:35:1-37:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "r",
+          "type": "Rect"
+        }
+      ],
+      "result": "i64",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "width",
+          "span": "structs.odin:36:16-36:24"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Mul",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "cast",
+              "operand": {
+                "expr": "call",
+                "callee": "width",
+                "args": [
+                  {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "r",
+                    "type": "Rect",
+                    "span": "structs.odin:36:22-36:23"
+                  }
+                ],
+                "type": "i32",
+                "span": "structs.odin:36:16-36:24"
+              },
+              "type": "i64",
+              "span": "structs.odin:36:12-36:25"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "binary",
+                "op": "Sub",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "field",
+                  "field": "y",
+                  "base": {
+                    "expr": "field",
+                    "field": "max",
+                    "base": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "r",
+                      "type": "Rect",
+                      "span": "structs.odin:36:32-36:33"
+                    },
+                    "type": "Vec",
+                    "span": "structs.odin:36:32-36:37"
+                  },
+                  "type": "i32",
+                  "span": "structs.odin:36:32-36:39"
+                },
+                "right": {
+                  "expr": "field",
+                  "field": "y",
+                  "base": {
+                    "expr": "field",
+                    "field": "min",
+                    "base": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "r",
+                      "type": "Rect",
+                      "span": "structs.odin:36:42-36:43"
+                    },
+                    "type": "Vec",
+                    "span": "structs.odin:36:42-36:47"
+                  },
+                  "type": "i32",
+                  "span": "structs.odin:36:42-36:49"
+                },
+                "type": "i32",
+                "span": "structs.odin:36:32-36:49"
+              },
+              "type": "i64",
+              "span": "structs.odin:36:28-36:50"
+            },
+            "type": "i64",
+            "span": "structs.odin:36:12-36:50"
+          },
+          "span": "structs.odin:36:5-36:50"
+        }
+      ]
+    },
+    {
+      "name": "swap_axes",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "structs.odin:39:1-44:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "Vec"
+        }
+      ],
+      "result": "Vec",
+      "locals": [
+        {
+          "id": 1,
+          "name": "t",
+          "type": "Vec"
+        }
+      ],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "local",
+            "id": 0,
+            "name": "v",
+            "type": "Vec",
+            "span": "structs.odin:40:10-40:11"
+          },
+          "span": "structs.odin:40:5-40:11"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 1,
+            "path": [
+              "x"
+            ],
+            "type": "i32"
+          },
+          "value": {
+            "expr": "field",
+            "field": "y",
+            "base": {
+              "expr": "local",
+              "id": 0,
+              "name": "v",
+              "type": "Vec",
+              "span": "structs.odin:41:11-41:12"
+            },
+            "type": "i32",
+            "span": "structs.odin:41:11-41:14"
+          },
+          "span": "structs.odin:41:5-41:14"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 1,
+            "path": [
+              "y"
+            ],
+            "type": "i32"
+          },
+          "value": {
+            "expr": "field",
+            "field": "x",
+            "base": {
+              "expr": "local",
+              "id": 0,
+              "name": "v",
+              "type": "Vec",
+              "span": "structs.odin:42:11-42:12"
+            },
+            "type": "i32",
+            "span": "structs.odin:42:11-42:14"
+          },
+          "span": "structs.odin:42:5-42:14"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "t",
+            "type": "Vec",
+            "span": "structs.odin:43:12-43:13"
+          },
+          "span": "structs.odin:43:5-43:13"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

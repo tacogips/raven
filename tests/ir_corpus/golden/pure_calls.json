@@ -1,0 +1,392 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "pure_calls.odin",
+      "sha256": "850b0f75deb961c72144d41647368ee01dfcbcf99d62cf9d14d3004169105099"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [
+    {
+      "name": "SCALE",
+      "type": "untyped integer",
+      "value": 10,
+      "span": "pure_calls.odin:5:1-5:12"
+    },
+    {
+      "name": "OFFSET",
+      "type": "i32",
+      "value": -5,
+      "span": "pure_calls.odin:6:1-6:18"
+    },
+    {
+      "name": "LIMIT",
+      "type": "u16",
+      "value": 1000,
+      "span": "pure_calls.odin:7:1-7:19"
+    }
+  ],
+  "procs": [
+    {
+      "name": "scale",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "pure_calls.odin:9:1-11:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "builtin",
+            "name": "Min",
+            "args": [
+              {
+                "expr": "binary",
+                "op": "Mul",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "x",
+                  "type": "u16",
+                  "span": "pure_calls.odin:10:16-10:17"
+                },
+                "right": {
+                  "expr": "const",
+                  "name": "SCALE",
+                  "value": 10,
+                  "type": "u16",
+                  "span": "pure_calls.odin:10:20-10:25"
+                },
+                "type": "u16",
+                "span": "pure_calls.odin:10:16-10:25"
+              },
+              {
+                "expr": "const",
+                "name": "LIMIT",
+                "value": 1000,
+                "type": "u16",
+                "span": "pure_calls.odin:10:27-10:32"
+              }
+            ],
+            "type": "u16",
+            "span": "pure_calls.odin:10:12-10:33"
+          },
+          "span": "pure_calls.odin:10:5-10:33"
+        }
+      ]
+    },
+    {
+      "name": "offset",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "pure_calls.odin:13:1-15:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u16"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "scale",
+          "span": "pure_calls.odin:14:16-14:24"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "cast",
+              "operand": {
+                "expr": "call",
+                "callee": "scale",
+                "args": [
+                  {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "x",
+                    "type": "u16",
+                    "span": "pure_calls.odin:14:22-14:23"
+                  }
+                ],
+                "type": "u16",
+                "span": "pure_calls.odin:14:16-14:24"
+              },
+              "type": "i32",
+              "span": "pure_calls.odin:14:12-14:25"
+            },
+            "right": {
+              "expr": "const",
+              "name": "OFFSET",
+              "value": -5,
+              "type": "i32",
+              "span": "pure_calls.odin:14:28-14:34"
+            },
+            "type": "i32",
+            "span": "pure_calls.odin:14:12-14:34"
+          },
+          "span": "pure_calls.odin:14:5-14:34"
+        }
+      ]
+    },
+    {
+      "name": "lo_hi",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "pure_calls.odin:17:1-19:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "builtin",
+              "name": "Max",
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "a",
+                  "type": "u8",
+                  "span": "pure_calls.odin:18:16-18:17"
+                },
+                {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "u8",
+                  "span": "pure_calls.odin:18:19-18:20"
+                }
+              ],
+              "type": "u8",
+              "span": "pure_calls.odin:18:12-18:21"
+            },
+            "right": {
+              "expr": "builtin",
+              "name": "Min",
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "a",
+                  "type": "u8",
+                  "span": "pure_calls.odin:18:28-18:29"
+                },
+                {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "u8",
+                  "span": "pure_calls.odin:18:31-18:32"
+                }
+              ],
+              "type": "u8",
+              "span": "pure_calls.odin:18:24-18:33"
+            },
+            "type": "u8",
+            "span": "pure_calls.odin:18:12-18:33"
+          },
+          "span": "pure_calls.odin:18:5-18:33"
+        }
+      ]
+    },
+    {
+      "name": "squash",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "pure_calls.odin:21:1-23:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "builtin",
+            "name": "Clamp",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i32",
+                "span": "pure_calls.odin:22:18-22:19"
+              },
+              {
+                "expr": "int",
+                "value": -100,
+                "type": "i32",
+                "span": "pure_calls.odin:22:21-22:25"
+              },
+              {
+                "expr": "int",
+                "value": 100,
+                "type": "i32",
+                "span": "pure_calls.odin:22:27-22:30"
+              }
+            ],
+            "type": "i32",
+            "span": "pure_calls.odin:22:12-22:31"
+          },
+          "span": "pure_calls.odin:22:5-22:31"
+        }
+      ]
+    },
+    {
+      "name": "pipeline",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "pure_calls.odin:25:1-28:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u16"
+        }
+      ],
+      "result": "i32",
+      "locals": [
+        {
+          "id": 1,
+          "name": "y",
+          "type": "i32"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "offset",
+          "span": "pure_calls.odin:26:10-26:19"
+        },
+        {
+          "callee": "squash",
+          "span": "pure_calls.odin:27:12-27:21"
+        },
+        {
+          "callee": "squash",
+          "span": "pure_calls.odin:27:24-27:34"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "call",
+            "callee": "offset",
+            "args": [
+              {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "u16",
+                "span": "pure_calls.odin:26:17-26:18"
+              }
+            ],
+            "type": "i32",
+            "span": "pure_calls.odin:26:10-26:19"
+          },
+          "span": "pure_calls.odin:26:5-26:19"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "call",
+              "callee": "squash",
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "y",
+                  "type": "i32",
+                  "span": "pure_calls.odin:27:19-27:20"
+                }
+              ],
+              "type": "i32",
+              "span": "pure_calls.odin:27:12-27:21"
+            },
+            "right": {
+              "expr": "call",
+              "callee": "squash",
+              "args": [
+                {
+                  "expr": "unary",
+                  "op": "Neg",
+                  "overflow": "Wrap",
+                  "operand": {
+                    "expr": "local",
+                    "id": 1,
+                    "name": "y",
+                    "type": "i32",
+                    "span": "pure_calls.odin:27:32-27:33"
+                  },
+                  "type": "i32",
+                  "span": "pure_calls.odin:27:31-27:33"
+                }
+              ],
+              "type": "i32",
+              "span": "pure_calls.odin:27:24-27:34"
+            },
+            "type": "i32",
+            "span": "pure_calls.odin:27:12-27:34"
+          },
+          "span": "pure_calls.odin:27:5-27:34"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

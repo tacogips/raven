@@ -1,0 +1,41 @@
+# The 38 negative cases of impl-plans/advanced.md section 7.3: file (without .odin) and the Diag_Code it must fail with.
+# E_QUINT_REQUIRES_BOUND is raised by the Quint emitter, not by the frontend: the IR frontend accepts those two files
+# (decreases present, no bound) and the gate asserts exactly that shape in the IR JSON.
+neg_array_zero_len E_ARRAY_LEN
+neg_array_nonconst_len E_NOT_CONST
+neg_array_inferred_len E_ARRAY_LEN
+neg_array_too_large E_ARRAY_LEN
+neg_slice_in_struct E_SLICE_FIELD
+neg_slice_in_array E_SLICE_FIELD
+neg_slice_return E_SLICE_ESCAPE
+neg_bare_len_int E_PLATFORM_INT
+neg_array_eq E_TYPE_MISMATCH
+neg_dyn_array E_DYN_ARRAY
+neg_map E_MAP
+neg_loop_no_termination E_LOOP_NO_TERMINATION
+neg_loop_infinite E_LOOP_UNBOUNDED
+neg_loop_range_platform_int E_PLATFORM_INT
+neg_loop_bound_nonconst E_NOT_CONST
+neg_loop_bound_zero E_SPEC_INVALID
+neg_spec_mid_body E_SPEC_PLACEMENT
+neg_branch_label E_BRANCH_LABEL
+neg_rec_no_measure E_RECURSION_NO_MEASURE
+neg_mutual_rec_missing E_RECURSION_NO_MEASURE
+neg_quint_loop_no_bound E_QUINT_REQUIRES_BOUND
+neg_quint_rec_no_bound E_QUINT_REQUIRES_BOUND
+neg_bad_import E_IMPORT
+neg_generic_uninstantiated E_GENERIC_UNINSTANTIATED
+neg_generic_bad_arg E_FLOAT
+neg_generic_where E_GENERIC_WHERE
+neg_generic_cycle E_MONO_CYCLE
+neg_alias_same_local E_ALIAS_OVERLAP
+neg_alias_parent_child E_ALIAS_OVERLAP
+neg_alias_const_idx E_ALIAS_OVERLAP
+neg_alias_unguarded_idx E_ALIAS_OVERLAP
+neg_alias_mut_shared E_ALIAS_OVERLAP
+neg_alias_overlap_slices E_ALIAS_OVERLAP
+neg_borrow_conflict E_BORROW_CONFLICT
+neg_borrow_rebind E_BORROW_REBIND
+neg_borrow_copy E_BORROW_ALIAS
+neg_borrow_escape E_BORROW_ESCAPE
+neg_double_pointer E_RAW_POINTER

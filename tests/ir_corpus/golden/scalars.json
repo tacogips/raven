@@ -1,0 +1,480 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "scalars.odin",
+      "sha256": "b2249f2261e06b25e80499bcebf27fafc764fdc0127164f76cb0aff2548a4387"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [
+    {
+      "name": "U8_MAX",
+      "type": "u8",
+      "value": 255,
+      "span": "scalars.odin:5:1-5:18"
+    },
+    {
+      "name": "I8_MIN",
+      "type": "i8",
+      "value": -128,
+      "span": "scalars.odin:6:1-6:19"
+    },
+    {
+      "name": "BIG",
+      "type": "u64",
+      "value": 18446744073709551615,
+      "span": "scalars.odin:7:1-7:34"
+    },
+    {
+      "name": "LOW",
+      "type": "i64",
+      "value": -9223372036854775808,
+      "span": "scalars.odin:8:1-8:33"
+    }
+  ],
+  "procs": [
+    {
+      "name": "widen",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "scalars.odin:10:1-12:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "i8"
+        },
+        {
+          "id": 2,
+          "name": "c",
+          "type": "u16"
+        },
+        {
+          "id": 3,
+          "name": "d",
+          "type": "i16"
+        }
+      ],
+      "result": "i64",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "binary",
+              "op": "Add",
+              "overflow": "Wrap",
+              "left": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "a",
+                    "type": "u8",
+                    "span": "scalars.odin:11:16-11:17"
+                  },
+                  "type": "i64",
+                  "span": "scalars.odin:11:12-11:18"
+                },
+                "right": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "local",
+                    "id": 1,
+                    "name": "b",
+                    "type": "i8",
+                    "span": "scalars.odin:11:25-11:26"
+                  },
+                  "type": "i64",
+                  "span": "scalars.odin:11:21-11:27"
+                },
+                "type": "i64",
+                "span": "scalars.odin:11:12-11:27"
+              },
+              "right": {
+                "expr": "cast",
+                "operand": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "c",
+                  "type": "u16",
+                  "span": "scalars.odin:11:34-11:35"
+                },
+                "type": "i64",
+                "span": "scalars.odin:11:30-11:36"
+              },
+              "type": "i64",
+              "span": "scalars.odin:11:12-11:36"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 3,
+                "name": "d",
+                "type": "i16",
+                "span": "scalars.odin:11:43-11:44"
+              },
+              "type": "i64",
+              "span": "scalars.odin:11:39-11:45"
+            },
+            "type": "i64",
+            "span": "scalars.odin:11:12-11:45"
+          },
+          "span": "scalars.odin:11:5-11:45"
+        }
+      ]
+    },
+    {
+      "name": "narrow",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "scalars.odin:14:1-16:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u64"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "cast",
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "u64",
+              "span": "scalars.odin:15:15-15:16"
+            },
+            "type": "u8",
+            "span": "scalars.odin:15:12-15:17"
+          },
+          "span": "scalars.odin:15:5-15:17"
+        }
+      ]
+    },
+    {
+      "name": "reinterpret",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "scalars.odin:18:1-20:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "cast",
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "x",
+              "type": "i32",
+              "span": "scalars.odin:19:16-19:17"
+            },
+            "type": "u32",
+            "span": "scalars.odin:19:12-19:18"
+          },
+          "span": "scalars.odin:19:5-19:18"
+        }
+      ]
+    },
+    {
+      "name": "mix",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "scalars.odin:22:1-24:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "i32"
+        }
+      ],
+      "result": "i64",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 0,
+                "name": "a",
+                "type": "u32",
+                "span": "scalars.odin:23:16-23:17"
+              },
+              "type": "i64",
+              "span": "scalars.odin:23:12-23:18"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "local",
+                "id": 1,
+                "name": "b",
+                "type": "i32",
+                "span": "scalars.odin:23:25-23:26"
+              },
+              "type": "i64",
+              "span": "scalars.odin:23:21-23:27"
+            },
+            "type": "i64",
+            "span": "scalars.odin:23:12-23:27"
+          },
+          "span": "scalars.odin:23:5-23:27"
+        }
+      ]
+    },
+    {
+      "name": "limits",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "scalars.odin:26:1-28:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "i8"
+        },
+        {
+          "id": 2,
+          "name": "c",
+          "type": "u64"
+        },
+        {
+          "id": 3,
+          "name": "d",
+          "type": "i64"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Or",
+            "left": {
+              "expr": "binary",
+              "op": "Or",
+              "left": {
+                "expr": "binary",
+                "op": "Or",
+                "left": {
+                  "expr": "binary",
+                  "op": "Eq",
+                  "left": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "a",
+                    "type": "u8",
+                    "span": "scalars.odin:27:12-27:13"
+                  },
+                  "right": {
+                    "expr": "const",
+                    "name": "U8_MAX",
+                    "value": 255,
+                    "type": "u8",
+                    "span": "scalars.odin:27:17-27:23"
+                  },
+                  "type": "bool",
+                  "span": "scalars.odin:27:12-27:23"
+                },
+                "right": {
+                  "expr": "binary",
+                  "op": "Eq",
+                  "left": {
+                    "expr": "local",
+                    "id": 1,
+                    "name": "b",
+                    "type": "i8",
+                    "span": "scalars.odin:27:27-27:28"
+                  },
+                  "right": {
+                    "expr": "const",
+                    "name": "I8_MIN",
+                    "value": -128,
+                    "type": "i8",
+                    "span": "scalars.odin:27:32-27:38"
+                  },
+                  "type": "bool",
+                  "span": "scalars.odin:27:27-27:38"
+                },
+                "type": "bool",
+                "span": "scalars.odin:27:12-27:38"
+              },
+              "right": {
+                "expr": "binary",
+                "op": "Eq",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "c",
+                  "type": "u64",
+                  "span": "scalars.odin:27:42-27:43"
+                },
+                "right": {
+                  "expr": "const",
+                  "name": "BIG",
+                  "value": 18446744073709551615,
+                  "type": "u64",
+                  "span": "scalars.odin:27:47-27:50"
+                },
+                "type": "bool",
+                "span": "scalars.odin:27:42-27:50"
+              },
+              "type": "bool",
+              "span": "scalars.odin:27:12-27:50"
+            },
+            "right": {
+              "expr": "binary",
+              "op": "Eq",
+              "left": {
+                "expr": "local",
+                "id": 3,
+                "name": "d",
+                "type": "i64",
+                "span": "scalars.odin:27:54-27:55"
+              },
+              "right": {
+                "expr": "const",
+                "name": "LOW",
+                "value": -9223372036854775808,
+                "type": "i64",
+                "span": "scalars.odin:27:59-27:62"
+              },
+              "type": "bool",
+              "span": "scalars.odin:27:54-27:62"
+            },
+            "type": "bool",
+            "span": "scalars.odin:27:12-27:62"
+          },
+          "span": "scalars.odin:27:5-27:62"
+        }
+      ]
+    },
+    {
+      "name": "hex_literals",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "scalars.odin:30:1-32:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Bit_Or",
+            "left": {
+              "expr": "binary",
+              "op": "Bit_Or",
+              "left": {
+                "expr": "binary",
+                "op": "Bit_And",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "x",
+                  "type": "u32",
+                  "span": "scalars.odin:31:12-31:13"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 4278255360,
+                  "type": "u32",
+                  "span": "scalars.odin:31:16-31:27"
+                },
+                "type": "u32",
+                "span": "scalars.odin:31:12-31:27"
+              },
+              "right": {
+                "expr": "int",
+                "value": 10,
+                "type": "u32",
+                "span": "scalars.odin:31:30-31:36"
+              },
+              "type": "u32",
+              "span": "scalars.odin:31:12-31:36"
+            },
+            "right": {
+              "expr": "int",
+              "value": 15,
+              "type": "u32",
+              "span": "scalars.odin:31:39-31:43"
+            },
+            "type": "u32",
+            "span": "scalars.odin:31:12-31:43"
+          },
+          "span": "scalars.odin:31:5-31:43"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

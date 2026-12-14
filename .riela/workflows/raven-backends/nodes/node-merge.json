@@ -1,0 +1,9 @@
+{
+  "id": "merge",
+  "description": "Integrate advanced frontend and core backend CLI. Make ir/cmd compile by explicitly refusing unsupported constructs in emitters and vectors pending la",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/merge.md",
+  "variables": {}
+}

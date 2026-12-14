@@ -1,0 +1,1 @@
+{"kind": "finding", "id": "F1", "severity": "HIGH", "title": "the upper bound of a range loop is frozen; Odin re-evaluates it every iteration"}

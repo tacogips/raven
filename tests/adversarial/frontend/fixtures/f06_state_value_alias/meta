@@ -1,0 +1,3 @@
+severity=HIGH
+controls=flip_state rot outer_copy
+title=`call(s, s^)` is accepted; natively the by-value struct argument aliases the state, the IR copies it

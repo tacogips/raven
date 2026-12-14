@@ -1,0 +1,22 @@
+{
+  "workflowId": "raven-lean-repair",
+  "description": "Read AGENTS.md. Concurrent work on examples and advanced backend elsewhere. User prohibits Bash, JS, Perl, use Odin and Pytho",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "remedy",
+  "nodes": [
+    {
+      "id": "remedy",
+      "nodeFile": "nodes/node-remedy.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "remedy",
+      "nodeId": "remedy",
+      "role": "worker"
+    }
+  ]
+}

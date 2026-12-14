@@ -1,0 +1,1143 @@
+{
+  "format": "raven-ir/1",
+  "package": "borrowed_writeback",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "borrowed_writeback.odin",
+      "sha256": "387e2848012892fae5925dca6b70b0c1d6e059b575be2071d719f6ebc31bb2b3"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Slot",
+      "span": "borrowed_writeback.odin:7:1-10:2",
+      "fields": [
+        {
+          "name": "hits",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:8:5-8:9"
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "span": "borrowed_writeback.odin:9:5-9:11"
+        }
+      ]
+    },
+    {
+      "name": "Table",
+      "span": "borrowed_writeback.odin:12:1-14:2",
+      "fields": [
+        {
+          "name": "slots",
+          "type": "[4]Slot",
+          "span": "borrowed_writeback.odin:13:5-13:10"
+        }
+      ]
+    },
+    {
+      "name": "Org",
+      "span": "borrowed_writeback.odin:16:1-19:2",
+      "fields": [
+        {
+          "name": "tables",
+          "type": "[2]Table",
+          "span": "borrowed_writeback.odin:17:5-17:11"
+        },
+        {
+          "name": "total",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:18:5-18:10"
+        }
+      ]
+    },
+    {
+      "name": "Pair",
+      "span": "borrowed_writeback.odin:21:1-24:2",
+      "fields": [
+        {
+          "name": "left",
+          "type": "Slot",
+          "span": "borrowed_writeback.odin:22:5-22:9"
+        },
+        {
+          "name": "right",
+          "type": "Slot",
+          "span": "borrowed_writeback.odin:23:5-23:10"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "bump_or_abort",
+      "kind": "State_Update",
+      "state_type": "Table",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrowed_writeback.odin:27:1-35:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "lim",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "borrows": [
+        {
+          "local": 3,
+          "written_back": true,
+          "source": {
+            "root": "state",
+            "path": [
+              "slots",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:28:22-28:23"
+                },
+                "span": "borrowed_writeback.odin:28:14-28:24"
+              }
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:28:5-28:24"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "_idx",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "slot",
+          "type": "Slot"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Slot",
+          "span": "borrowed_writeback.odin:28:5-28:24"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:29:5-29:19"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 0,
+            "name": "i",
+            "type": "u32",
+            "span": "borrowed_writeback.odin:28:22-28:23"
+          },
+          "span": "borrowed_writeback.odin:28:5-28:24"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "index",
+            "guards": [
+              "Index_Bounds"
+            ],
+            "base": {
+              "expr": "field",
+              "field": "slots",
+              "base": {
+                "expr": "state",
+                "type": "Table",
+                "span": "borrowed_writeback.odin:28:5-28:24"
+              },
+              "type": "[4]Slot",
+              "span": "borrowed_writeback.odin:28:5-28:24"
+            },
+            "index": {
+              "expr": "local",
+              "id": 2,
+              "name": "_idx",
+              "type": "u32",
+              "span": "borrowed_writeback.odin:28:22-28:23"
+            },
+            "type": "Slot",
+            "span": "borrowed_writeback.odin:28:5-28:24"
+          },
+          "span": "borrowed_writeback.odin:28:5-28:24"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "hits"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "slot",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:29:5-29:14"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:29:5-29:14"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "borrowed_writeback.odin:29:18-29:19"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:29:5-29:19"
+          },
+          "span": "borrowed_writeback.odin:29:5-29:19"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Gt",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "slot",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:30:8-30:12"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:30:8-30:17"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "lim",
+              "type": "u32",
+              "span": "borrowed_writeback.odin:30:20-30:23"
+            },
+            "type": "bool",
+            "span": "borrowed_writeback.odin:30:8-30:23"
+          },
+          "then": [
+            {
+              "stmt": "borrow_writeback",
+              "local": 3,
+              "target": {
+                "root": "state",
+                "path": [
+                  "slots",
+                  {
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "index": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "_idx",
+                      "type": "u32",
+                      "span": "borrowed_writeback.odin:28:22-28:23"
+                    },
+                    "span": "borrowed_writeback.odin:28:14-28:24"
+                  }
+                ],
+                "type": "Slot"
+              },
+              "span": "borrowed_writeback.odin:31:9-31:21"
+            },
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "borrowed_writeback.odin:31:16-31:21"
+              },
+              "span": "borrowed_writeback.odin:31:9-31:21"
+            }
+          ],
+          "else": [],
+          "span": "borrowed_writeback.odin:30:5-32:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "active"
+            ],
+            "type": "bool"
+          },
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "borrowed_writeback.odin:33:19-33:23"
+          },
+          "span": "borrowed_writeback.odin:33:5-33:23"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 3,
+          "target": {
+            "root": "state",
+            "path": [
+              "slots",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:28:22-28:23"
+                },
+                "span": "borrowed_writeback.odin:28:14-28:24"
+              }
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:34:5-34:16"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "borrowed_writeback.odin:34:12-34:16"
+          },
+          "span": "borrowed_writeback.odin:34:5-34:16"
+        }
+      ]
+    },
+    {
+      "name": "nested_bump",
+      "kind": "State_Update",
+      "state_type": "Org",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrowed_writeback.odin:38:1-44:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "g",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "borrows": [
+        {
+          "local": 3,
+          "written_back": true,
+          "source": {
+            "root": "state",
+            "path": [
+              "tables",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:39:20-39:21"
+                },
+                "span": "borrowed_writeback.odin:39:11-39:22"
+              }
+            ],
+            "type": "Table"
+          },
+          "span": "borrowed_writeback.odin:39:5-39:22"
+        },
+        {
+          "local": 5,
+          "written_back": true,
+          "source": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "slots",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 4,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:40:22-40:23"
+                },
+                "span": "borrowed_writeback.odin:40:14-40:24"
+              }
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:40:5-40:24"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "_idx",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "t",
+          "type": "Table"
+        },
+        {
+          "id": 4,
+          "name": "_idx",
+          "type": "u32"
+        },
+        {
+          "id": 5,
+          "name": "slot",
+          "type": "Slot"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Table",
+          "span": "borrowed_writeback.odin:39:5-39:22"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Slot",
+          "span": "borrowed_writeback.odin:40:5-40:24"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:41:5-41:19"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:43:5-43:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 0,
+            "name": "g",
+            "type": "u32",
+            "span": "borrowed_writeback.odin:39:20-39:21"
+          },
+          "span": "borrowed_writeback.odin:39:5-39:22"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "index",
+            "guards": [
+              "Index_Bounds"
+            ],
+            "base": {
+              "expr": "field",
+              "field": "tables",
+              "base": {
+                "expr": "state",
+                "type": "Org",
+                "span": "borrowed_writeback.odin:39:5-39:22"
+              },
+              "type": "[2]Table",
+              "span": "borrowed_writeback.odin:39:5-39:22"
+            },
+            "index": {
+              "expr": "local",
+              "id": 2,
+              "name": "_idx",
+              "type": "u32",
+              "span": "borrowed_writeback.odin:39:20-39:21"
+            },
+            "type": "Table",
+            "span": "borrowed_writeback.odin:39:5-39:22"
+          },
+          "span": "borrowed_writeback.odin:39:5-39:22"
+        },
+        {
+          "stmt": "local",
+          "local": 4,
+          "init": {
+            "expr": "local",
+            "id": 1,
+            "name": "i",
+            "type": "u32",
+            "span": "borrowed_writeback.odin:40:22-40:23"
+          },
+          "span": "borrowed_writeback.odin:40:5-40:24"
+        },
+        {
+          "stmt": "local",
+          "local": 5,
+          "init": {
+            "expr": "index",
+            "guards": [
+              "Index_Bounds"
+            ],
+            "base": {
+              "expr": "field",
+              "field": "slots",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "t",
+                "type": "Table",
+                "span": "borrowed_writeback.odin:40:5-40:24"
+              },
+              "type": "[4]Slot",
+              "span": "borrowed_writeback.odin:40:5-40:24"
+            },
+            "index": {
+              "expr": "local",
+              "id": 4,
+              "name": "_idx",
+              "type": "u32",
+              "span": "borrowed_writeback.odin:40:22-40:23"
+            },
+            "type": "Slot",
+            "span": "borrowed_writeback.odin:40:5-40:24"
+          },
+          "span": "borrowed_writeback.odin:40:5-40:24"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 5,
+            "path": [
+              "hits"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 5,
+                "name": "slot",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:41:5-41:14"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:41:5-41:14"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "borrowed_writeback.odin:41:18-41:19"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:41:5-41:19"
+          },
+          "span": "borrowed_writeback.odin:41:5-41:19"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 5,
+            "path": [
+              "active"
+            ],
+            "type": "bool"
+          },
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "borrowed_writeback.odin:42:19-42:23"
+          },
+          "span": "borrowed_writeback.odin:42:5-42:23"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "total"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "total",
+              "base": {
+                "expr": "state",
+                "type": "Org",
+                "span": "borrowed_writeback.odin:43:5-43:12"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:43:5-43:12"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "borrowed_writeback.odin:43:16-43:17"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:43:5-43:17"
+          },
+          "span": "borrowed_writeback.odin:43:5-43:17"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 5,
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "slots",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 4,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:40:22-40:23"
+                },
+                "span": "borrowed_writeback.odin:40:14-40:24"
+              }
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:43:5-43:17"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 3,
+          "target": {
+            "root": "state",
+            "path": [
+              "tables",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:39:20-39:21"
+                },
+                "span": "borrowed_writeback.odin:39:11-39:22"
+              }
+            ],
+            "type": "Table"
+          },
+          "span": "borrowed_writeback.odin:43:5-43:17"
+        }
+      ]
+    },
+    {
+      "name": "sibling_update",
+      "kind": "State_Update",
+      "state_type": "Pair",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrowed_writeback.odin:47:1-53:2",
+      "params": [],
+      "borrows": [
+        {
+          "local": 0,
+          "written_back": true,
+          "source": {
+            "root": "state",
+            "path": [
+              "left"
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:48:5-48:17"
+        },
+        {
+          "local": 1,
+          "written_back": true,
+          "source": {
+            "root": "state",
+            "path": [
+              "right"
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:49:5-49:18"
+        }
+      ],
+      "locals": [
+        {
+          "id": 0,
+          "name": "l",
+          "type": "Slot"
+        },
+        {
+          "id": 1,
+          "name": "r",
+          "type": "Slot"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:50:5-50:16"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:51:5-51:21"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 0,
+          "init": {
+            "expr": "field",
+            "field": "left",
+            "base": {
+              "expr": "state",
+              "type": "Pair",
+              "span": "borrowed_writeback.odin:48:5-48:17"
+            },
+            "type": "Slot",
+            "span": "borrowed_writeback.odin:48:5-48:17"
+          },
+          "span": "borrowed_writeback.odin:48:5-48:17"
+        },
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "field",
+            "field": "right",
+            "base": {
+              "expr": "state",
+              "type": "Pair",
+              "span": "borrowed_writeback.odin:49:5-49:18"
+            },
+            "type": "Slot",
+            "span": "borrowed_writeback.odin:49:5-49:18"
+          },
+          "span": "borrowed_writeback.odin:49:5-49:18"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 0,
+            "path": [
+              "hits"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "l",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:50:5-50:11"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:50:5-50:11"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "borrowed_writeback.odin:50:15-50:16"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:50:5-50:16"
+          },
+          "span": "borrowed_writeback.odin:50:5-50:16"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 1,
+            "path": [
+              "hits"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 1,
+                "name": "r",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:51:5-51:11"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:51:5-51:11"
+            },
+            "right": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "l",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:51:15-51:16"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:51:15-51:21"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:51:5-51:21"
+          },
+          "span": "borrowed_writeback.odin:51:5-51:21"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 1,
+            "path": [
+              "active"
+            ],
+            "type": "bool"
+          },
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "borrowed_writeback.odin:52:16-52:20"
+          },
+          "span": "borrowed_writeback.odin:52:5-52:20"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 1,
+          "target": {
+            "root": "state",
+            "path": [
+              "right"
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:52:5-52:20"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 0,
+          "target": {
+            "root": "state",
+            "path": [
+              "left"
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:52:5-52:20"
+        }
+      ]
+    },
+    {
+      "name": "fault_mid_borrow",
+      "kind": "State_Update",
+      "state_type": "Table",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrowed_writeback.odin:57:1-61:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "d",
+          "type": "u32"
+        }
+      ],
+      "borrows": [
+        {
+          "local": 3,
+          "written_back": true,
+          "source": {
+            "root": "state",
+            "path": [
+              "slots",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:58:22-58:23"
+                },
+                "span": "borrowed_writeback.odin:58:14-58:24"
+              }
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:58:5-58:24"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "_idx",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "slot",
+          "type": "Slot"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Slot",
+          "span": "borrowed_writeback.odin:58:5-58:24"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:59:5-59:19"
+        },
+        {
+          "kind": "Div_Nonzero",
+          "type": "u32",
+          "span": "borrowed_writeback.odin:60:17-60:25"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 0,
+            "name": "i",
+            "type": "u32",
+            "span": "borrowed_writeback.odin:58:22-58:23"
+          },
+          "span": "borrowed_writeback.odin:58:5-58:24"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "index",
+            "guards": [
+              "Index_Bounds"
+            ],
+            "base": {
+              "expr": "field",
+              "field": "slots",
+              "base": {
+                "expr": "state",
+                "type": "Table",
+                "span": "borrowed_writeback.odin:58:5-58:24"
+              },
+              "type": "[4]Slot",
+              "span": "borrowed_writeback.odin:58:5-58:24"
+            },
+            "index": {
+              "expr": "local",
+              "id": 2,
+              "name": "_idx",
+              "type": "u32",
+              "span": "borrowed_writeback.odin:58:22-58:23"
+            },
+            "type": "Slot",
+            "span": "borrowed_writeback.odin:58:5-58:24"
+          },
+          "span": "borrowed_writeback.odin:58:5-58:24"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "hits"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "slot",
+                "type": "Slot",
+                "span": "borrowed_writeback.odin:59:5-59:14"
+              },
+              "type": "u32",
+              "span": "borrowed_writeback.odin:59:5-59:14"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "borrowed_writeback.odin:59:18-59:19"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:59:5-59:19"
+          },
+          "span": "borrowed_writeback.odin:59:5-59:19"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "hits"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Div",
+            "guards": [
+              "Div_By_Zero"
+            ],
+            "left": {
+              "expr": "int",
+              "value": 1000,
+              "type": "u32",
+              "span": "borrowed_writeback.odin:60:17-60:21"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "d",
+              "type": "u32",
+              "span": "borrowed_writeback.odin:60:24-60:25"
+            },
+            "type": "u32",
+            "span": "borrowed_writeback.odin:60:17-60:25"
+          },
+          "span": "borrowed_writeback.odin:60:5-60:25"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 3,
+          "target": {
+            "root": "state",
+            "path": [
+              "slots",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "borrowed_writeback.odin:58:22-58:23"
+                },
+                "span": "borrowed_writeback.odin:58:14-58:24"
+              }
+            ],
+            "type": "Slot"
+          },
+          "span": "borrowed_writeback.odin:60:5-60:25"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

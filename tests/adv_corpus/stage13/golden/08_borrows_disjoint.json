@@ -1,0 +1,1017 @@
+{
+  "format": "raven-ir/1",
+  "package": "borrows_disjoint",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "borrows_disjoint.odin",
+      "sha256": "1aa533c414c1e7ea36fa6c8403ae3d2c1397a942b1d7637ee3d9d6df0ba08eba"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Pair_Arr",
+      "span": "borrows_disjoint.odin:9:1-13:2",
+      "fields": [
+        {
+          "name": "arr",
+          "type": "[4]u32",
+          "span": "borrows_disjoint.odin:10:5-10:8"
+        },
+        {
+          "name": "a",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:11:5-11:6"
+        },
+        {
+          "name": "b",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:12:5-12:6"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "swap_u32",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "borrows_disjoint.odin:16:1-18:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u32"
+        }
+      ],
+      "param_modes": [
+        "Mut_Ptr",
+        "Mut_Ptr"
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "_par",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "_par",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 1,
+            "name": "b",
+            "type": "u32",
+            "span": "borrows_disjoint.odin:17:14-17:15"
+          },
+          "span": "borrows_disjoint.odin:17:5-17:20"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "local",
+            "id": 0,
+            "name": "a",
+            "type": "u32",
+            "span": "borrows_disjoint.odin:17:18-17:19"
+          },
+          "span": "borrows_disjoint.odin:17:5-17:20"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 0,
+            "path": [],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "_par",
+            "type": "u32",
+            "span": "borrows_disjoint.odin:17:5-17:20"
+          },
+          "span": "borrows_disjoint.odin:17:5-17:20"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 1,
+            "path": [],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "local",
+            "id": 3,
+            "name": "_par",
+            "type": "u32",
+            "span": "borrows_disjoint.odin:17:5-17:20"
+          },
+          "span": "borrows_disjoint.odin:17:5-17:20"
+        }
+      ]
+    },
+    {
+      "name": "checksum",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "borrows_disjoint.odin:21:1-27:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "s",
+          "type": "Pair_Arr"
+        }
+      ],
+      "result": "u64",
+      "locals": [
+        {
+          "id": 1,
+          "name": "acc",
+          "type": "u64"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u64",
+          "span": "borrows_disjoint.odin:22:16-22:35"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u64",
+          "span": "borrows_disjoint.odin:24:9-24:29"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:24:20-24:28"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "cast",
+              "operand": {
+                "expr": "field",
+                "field": "a",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "s",
+                  "type": "Pair_Arr",
+                  "span": "borrows_disjoint.odin:22:20-22:21"
+                },
+                "type": "u32",
+                "span": "borrows_disjoint.odin:22:20-22:23"
+              },
+              "type": "u64",
+              "span": "borrows_disjoint.odin:22:16-22:24"
+            },
+            "right": {
+              "expr": "cast",
+              "operand": {
+                "expr": "field",
+                "field": "b",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "s",
+                  "type": "Pair_Arr",
+                  "span": "borrows_disjoint.odin:22:31-22:32"
+                },
+                "type": "u32",
+                "span": "borrows_disjoint.odin:22:31-22:34"
+              },
+              "type": "u64",
+              "span": "borrows_disjoint.odin:22:27-22:35"
+            },
+            "type": "u64",
+            "span": "borrows_disjoint.odin:22:16-22:35"
+          },
+          "span": "borrows_disjoint.odin:22:5-22:35"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "borrows_disjoint.odin:23:18-23:19"
+          },
+          "span": "borrows_disjoint.odin:23:5-25:6"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 4,
+            "type": "u32",
+            "span": "borrows_disjoint.odin:23:25-23:26"
+          },
+          "span": "borrows_disjoint.odin:23:5-25:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:23:5-25:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:23:5-25:6"
+            },
+            "type": "bool",
+            "span": "borrows_disjoint.odin:23:5-25:6"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "_hi",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:23:5-25:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:23:5-25:6"
+            },
+            "type": "u32",
+            "span": "borrows_disjoint.odin:23:5-25:6"
+          },
+          "static_trips": 4,
+          "body": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "u64"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "acc",
+                  "type": "u64",
+                  "span": "borrows_disjoint.odin:24:9-24:12"
+                },
+                "right": {
+                  "expr": "cast",
+                  "operand": {
+                    "expr": "index",
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "base": {
+                      "expr": "field",
+                      "field": "arr",
+                      "base": {
+                        "expr": "local",
+                        "id": 0,
+                        "name": "s",
+                        "type": "Pair_Arr",
+                        "span": "borrows_disjoint.odin:24:20-24:21"
+                      },
+                      "type": "[4]u32",
+                      "span": "borrows_disjoint.odin:24:20-24:25"
+                    },
+                    "index": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "i",
+                      "type": "u32",
+                      "span": "borrows_disjoint.odin:24:26-24:27"
+                    },
+                    "type": "u32",
+                    "span": "borrows_disjoint.odin:24:20-24:28"
+                  },
+                  "type": "u64",
+                  "span": "borrows_disjoint.odin:24:16-24:29"
+                },
+                "type": "u64",
+                "span": "borrows_disjoint.odin:24:9-24:29"
+              },
+              "span": "borrows_disjoint.odin:24:9-24:29"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "borrows_disjoint.odin:23:5-25:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "borrows_disjoint.odin:23:5-25:6"
+                },
+                "type": "u32",
+                "span": "borrows_disjoint.odin:23:5-25:6"
+              },
+              "span": "borrows_disjoint.odin:23:5-25:6"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "borrows_disjoint.odin:23:5-25:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "acc",
+            "type": "u64",
+            "span": "borrows_disjoint.odin:26:12-26:15"
+          },
+          "span": "borrows_disjoint.odin:26:5-26:15"
+        }
+      ]
+    },
+    {
+      "name": "swap_fields",
+      "kind": "State_Update",
+      "state_type": "Pair_Arr",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrows_disjoint.odin:31:1-33:2",
+      "params": [],
+      "locals": [],
+      "calls": [
+        {
+          "callee": "swap_u32",
+          "span": "borrows_disjoint.odin:32:5-32:25"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "borrow_call",
+          "callee": "swap_u32",
+          "dest": -1,
+          "args": [
+            {
+              "kind": "borrow",
+              "place": {
+                "root": "state",
+                "path": [
+                  "a"
+                ],
+                "type": "u32"
+              },
+              "span": "borrows_disjoint.odin:32:14-32:18"
+            },
+            {
+              "kind": "borrow",
+              "place": {
+                "root": "state",
+                "path": [
+                  "b"
+                ],
+                "type": "u32"
+              },
+              "span": "borrows_disjoint.odin:32:20-32:24"
+            }
+          ],
+          "span": "borrows_disjoint.odin:32:5-32:25"
+        }
+      ]
+    },
+    {
+      "name": "swap_guarded",
+      "kind": "State_Update",
+      "state_type": "Pair_Arr",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrows_disjoint.odin:37:1-43:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "j",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "swap_u32",
+          "span": "borrows_disjoint.odin:39:9-39:39"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:39:19-39:27"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:39:30-39:38"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ne",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "i",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:38:8-38:9"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "j",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:38:13-38:14"
+            },
+            "type": "bool",
+            "span": "borrows_disjoint.odin:38:8-38:14"
+          },
+          "then": [
+            {
+              "stmt": "borrow_call",
+              "callee": "swap_u32",
+              "dest": -1,
+              "args": [
+                {
+                  "kind": "borrow",
+                  "place": {
+                    "root": "state",
+                    "path": [
+                      "arr",
+                      {
+                        "guards": [
+                          "Index_Bounds"
+                        ],
+                        "index": {
+                          "expr": "local",
+                          "id": 0,
+                          "name": "i",
+                          "type": "u32",
+                          "span": "borrows_disjoint.odin:39:25-39:26"
+                        },
+                        "span": "borrows_disjoint.odin:39:19-39:27"
+                      }
+                    ],
+                    "type": "u32"
+                  },
+                  "span": "borrows_disjoint.odin:39:18-39:27"
+                },
+                {
+                  "kind": "borrow",
+                  "place": {
+                    "root": "state",
+                    "path": [
+                      "arr",
+                      {
+                        "guards": [
+                          "Index_Bounds"
+                        ],
+                        "index": {
+                          "expr": "local",
+                          "id": 1,
+                          "name": "j",
+                          "type": "u32",
+                          "span": "borrows_disjoint.odin:39:36-39:37"
+                        },
+                        "span": "borrows_disjoint.odin:39:30-39:38"
+                      }
+                    ],
+                    "type": "u32"
+                  },
+                  "span": "borrows_disjoint.odin:39:29-39:38"
+                }
+              ],
+              "span": "borrows_disjoint.odin:39:9-39:39"
+            },
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": true,
+                "type": "bool",
+                "span": "borrows_disjoint.odin:40:16-40:20"
+              },
+              "span": "borrows_disjoint.odin:40:9-40:20"
+            }
+          ],
+          "else": [],
+          "span": "borrows_disjoint.odin:38:5-41:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": false,
+            "type": "bool",
+            "span": "borrows_disjoint.odin:42:12-42:17"
+          },
+          "span": "borrows_disjoint.odin:42:5-42:17"
+        }
+      ]
+    },
+    {
+      "name": "accumulate",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "borrows_disjoint.odin:46:1-57:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "dst",
+          "type": "[]u32",
+          "mutates": true
+        },
+        {
+          "id": 1,
+          "name": "src",
+          "type": "[]u32"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "n",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "m",
+          "type": "u32"
+        },
+        {
+          "id": 4,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Len_In_Range",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:47:10-47:23"
+        },
+        {
+          "kind": "Len_In_Range",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:48:10-48:23"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:51:24-51:29"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:53:13-53:29"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:53:13-53:19"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:53:23-53:29"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:55:9-55:15"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "borrows_disjoint.odin:53:13-53:19"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "len",
+            "guards": [
+              "Len_Range"
+            ],
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "dst",
+              "type": "[]u32",
+              "span": "borrows_disjoint.odin:47:18-47:21"
+            },
+            "type": "u32",
+            "span": "borrows_disjoint.odin:47:10-47:23"
+          },
+          "span": "borrows_disjoint.odin:47:5-47:23"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "len",
+            "guards": [
+              "Len_Range"
+            ],
+            "operand": {
+              "expr": "local",
+              "id": 1,
+              "name": "src",
+              "type": "[]u32",
+              "span": "borrows_disjoint.odin:48:18-48:21"
+            },
+            "type": "u32",
+            "span": "borrows_disjoint.odin:48:10-48:23"
+          },
+          "span": "borrows_disjoint.odin:48:5-48:23"
+        },
+        {
+          "stmt": "local",
+          "local": 4,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "borrows_disjoint.odin:49:14-49:15"
+          },
+          "span": "borrows_disjoint.odin:49:5-49:15"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 4,
+              "name": "i",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:50:9-50:10"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "n",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:50:13-50:14"
+            },
+            "type": "bool",
+            "span": "borrows_disjoint.odin:50:9-50:14"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "n",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:51:24-51:25"
+            },
+            "right": {
+              "expr": "local",
+              "id": 4,
+              "name": "i",
+              "type": "u32",
+              "span": "borrows_disjoint.odin:51:28-51:29"
+            },
+            "type": "u32",
+            "span": "borrows_disjoint.odin:51:24-51:29"
+          },
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Lt",
+                "left": {
+                  "expr": "local",
+                  "id": 4,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "borrows_disjoint.odin:52:12-52:13"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "m",
+                  "type": "u32",
+                  "span": "borrows_disjoint.odin:52:16-52:17"
+                },
+                "type": "bool",
+                "span": "borrows_disjoint.odin:52:12-52:17"
+              },
+              "then": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 0,
+                    "path": [
+                      {
+                        "guards": [
+                          "Index_Bounds"
+                        ],
+                        "index": {
+                          "expr": "local",
+                          "id": 4,
+                          "name": "i",
+                          "type": "u32",
+                          "span": "borrows_disjoint.odin:53:17-53:18"
+                        },
+                        "span": "borrows_disjoint.odin:53:13-53:19"
+                      }
+                    ],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "binary",
+                    "op": "Add",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "index",
+                      "guards": [
+                        "Index_Bounds"
+                      ],
+                      "base": {
+                        "expr": "local",
+                        "id": 0,
+                        "name": "dst",
+                        "type": "[]u32",
+                        "span": "borrows_disjoint.odin:53:13-53:19"
+                      },
+                      "index": {
+                        "expr": "local",
+                        "id": 4,
+                        "name": "i",
+                        "type": "u32",
+                        "span": "borrows_disjoint.odin:53:17-53:18"
+                      },
+                      "type": "u32",
+                      "span": "borrows_disjoint.odin:53:13-53:19"
+                    },
+                    "right": {
+                      "expr": "index",
+                      "guards": [
+                        "Index_Bounds"
+                      ],
+                      "base": {
+                        "expr": "local",
+                        "id": 1,
+                        "name": "src",
+                        "type": "[]u32",
+                        "span": "borrows_disjoint.odin:53:23-53:26"
+                      },
+                      "index": {
+                        "expr": "local",
+                        "id": 4,
+                        "name": "i",
+                        "type": "u32",
+                        "span": "borrows_disjoint.odin:53:27-53:28"
+                      },
+                      "type": "u32",
+                      "span": "borrows_disjoint.odin:53:23-53:29"
+                    },
+                    "type": "u32",
+                    "span": "borrows_disjoint.odin:53:13-53:29"
+                  },
+                  "span": "borrows_disjoint.odin:53:13-53:29"
+                }
+              ],
+              "else": [],
+              "span": "borrows_disjoint.odin:52:9-54:10"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 4,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 4,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "borrows_disjoint.odin:55:9-55:10"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "borrows_disjoint.odin:55:14-55:15"
+                },
+                "type": "u32",
+                "span": "borrows_disjoint.odin:55:9-55:15"
+              },
+              "span": "borrows_disjoint.odin:55:9-55:15"
+            }
+          ],
+          "state_locals": [
+            4
+          ],
+          "mut_borrows": [
+            0
+          ],
+          "span": "borrows_disjoint.odin:50:5-56:6"
+        }
+      ]
+    },
+    {
+      "name": "add_halves",
+      "kind": "State_Update",
+      "state_type": "Pair_Arr",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "borrows_disjoint.odin:61:1-63:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "mid",
+          "type": "u32"
+        }
+      ],
+      "locals": [],
+      "calls": [
+        {
+          "callee": "accumulate",
+          "span": "borrows_disjoint.odin:62:5-62:41"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "Slice_In_Bounds",
+          "type": "[]u32",
+          "span": "borrows_disjoint.odin:62:16-62:27"
+        },
+        {
+          "kind": "Slice_In_Bounds",
+          "type": "[]u32",
+          "span": "borrows_disjoint.odin:62:29-62:40"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "call",
+          "callee": "accumulate",
+          "args": [
+            {
+              "expr": "slice",
+              "guards": [
+                "Slice_Bounds"
+              ],
+              "base": {
+                "expr": "field",
+                "field": "arr",
+                "base": {
+                  "expr": "state",
+                  "type": "Pair_Arr",
+                  "span": "borrows_disjoint.odin:62:16-62:17"
+                },
+                "type": "[4]u32",
+                "span": "borrows_disjoint.odin:62:16-62:21"
+              },
+              "high": {
+                "expr": "local",
+                "id": 0,
+                "name": "mid",
+                "type": "u32",
+                "span": "borrows_disjoint.odin:62:23-62:26"
+              },
+              "type": "[]u32",
+              "span": "borrows_disjoint.odin:62:16-62:27"
+            },
+            {
+              "expr": "slice",
+              "guards": [
+                "Slice_Bounds"
+              ],
+              "base": {
+                "expr": "field",
+                "field": "arr",
+                "base": {
+                  "expr": "state",
+                  "type": "Pair_Arr",
+                  "span": "borrows_disjoint.odin:62:29-62:30"
+                },
+                "type": "[4]u32",
+                "span": "borrows_disjoint.odin:62:29-62:34"
+              },
+              "low": {
+                "expr": "local",
+                "id": 0,
+                "name": "mid",
+                "type": "u32",
+                "span": "borrows_disjoint.odin:62:35-62:38"
+              },
+              "type": "[]u32",
+              "span": "borrows_disjoint.odin:62:29-62:40"
+            }
+          ],
+          "span": "borrows_disjoint.odin:62:5-62:41"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

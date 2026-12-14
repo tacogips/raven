@@ -1,0 +1,7 @@
+{
+  "spec": "specs/bounded_layout_spec.qnt",
+  "module": "bounded_layout_spec",
+  "package": "main",
+  "prefix": "layout",
+  "action": { "var": "last" }
+}

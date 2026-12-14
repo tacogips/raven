@@ -1,0 +1,5 @@
+outer outer 1 2 3 4 5 6
+outer_set outer_set 1 2 3 4 5 6
+flip_state flip_state 1 2 3 4 5 6
+rot rot 1 2 3 4 5 6
+outer_copy outer_copy 1 2 3 4 5 6

@@ -1,0 +1,12 @@
+{
+  "calls": [
+    {"proc": "inc", "args": [{"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[], [4294967295], [1, 2]]}}]},
+    {"proc": "prefix_sum", "void": true, "args": [{"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[], [5], [1, 2, 3, 4], [7, 0, 0, 1, 1]]}}]},
+    {"proc": "struct_slice", "args": [{"$": "slice", "t": "p.Ctr", "mut": true, "v": {"$": "any", "of": [[], [{"n": 1, "log": [1, 2, 3, 4]}, {"n": 2, "log": [5, 6, 7, 8]}]]}}]},
+    {"proc": "sub_reread", "args": [{"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[3], [1, 2], [1, 2, 3]]}}]},
+    {"proc": "len_reread", "args": [{"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[], [1, 2], [1, 2, 3]]}}]},
+    {"proc": "ptr_reread", "args": [{"$": "any", "of": [0, 3]}, {"$": "ptr", "t": "p.Ctr", "v": {"n": 4, "log": [1, 2, 3, 4]}}]},
+    {"proc": "state_and_ptr", "args": [{"$": "ptr", "t": "p.Ctr", "v": {"n": 4, "log": [1, 2, 3, 4]}}, {"$": "ptr", "t": "u32", "v": 7}]},
+    {"proc": "two_ptr", "args": [{"$": "ptr", "t": "u32", "v": {"$": "any", "of": [0, 6]}}, {"$": "ptr", "t": "u32", "v": 10}]}
+  ]
+}

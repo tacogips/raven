@@ -1,0 +1,18 @@
+import Extracted
+class Unwrap (α : Type) (β : outParam Type) where get : α → Option β
+instance (priority := high) : Unwrap (Option α) α := ⟨id⟩
+instance : Unwrap α α := ⟨some⟩
+def flat (s : String) : String := String.intercalate " " (s.splitOn "\n")
+def chk {α β : Type} [Unwrap α β] [DecidableEq β] [Repr β] (n : Nat) (got : α) (want : β) : IO Unit :=
+  match Unwrap.get got with
+  | some v => if v = want then pure () else IO.println s!"DIFF\t{n}\t{flat (reprStr v)}"
+  | none => IO.println s!"DIFF\t{n}\tfault"
+def chkFault {α β : Type} [Unwrap α β] [Repr β] (n : Nat) (got : α) : IO Unit :=
+  match Unwrap.get got with
+  | some v => IO.println s!"DIFF\t{n}\t{flat (reprStr v)}"
+  | none => pure ()
+def chkNoFault {α β : Type} [Unwrap α β] (n : Nat) (got : α) : IO Unit :=
+  match Unwrap.get got with
+  | some _ => pure ()
+  | none => IO.println s!"DIFF\t{n}\tfault"
+-- END OF HEADER

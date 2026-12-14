@@ -1,0 +1,4 @@
+swapped lit_swapped [1,5]
+local lit_local [1,5]
+c_decl lit_decl [1,5]
+c_pos lit_pos [1,5]

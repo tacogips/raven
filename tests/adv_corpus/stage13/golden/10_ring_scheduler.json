@@ -1,0 +1,2027 @@
+{
+  "format": "raven-ir/1",
+  "package": "ring_scheduler",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "ring_scheduler.odin",
+      "sha256": "df362facb9fe76563d5c15f517a9a99e8b98ec759545096a1a2290411663afa6"
+    }
+  ],
+  "enums": [],
+  "structs": [
+    {
+      "name": "Task",
+      "span": "ring_scheduler.odin:15:1-20:2",
+      "fields": [
+        {
+          "name": "id",
+          "type": "u32",
+          "span": "ring_scheduler.odin:16:5-16:7"
+        },
+        {
+          "name": "prio",
+          "type": "u32",
+          "span": "ring_scheduler.odin:17:5-17:9"
+        },
+        {
+          "name": "runs",
+          "type": "u32",
+          "span": "ring_scheduler.odin:18:5-18:9"
+        },
+        {
+          "name": "active",
+          "type": "bool",
+          "span": "ring_scheduler.odin:19:5-19:11"
+        }
+      ]
+    },
+    {
+      "name": "Policy",
+      "span": "ring_scheduler.odin:22:1-25:2",
+      "fields": [
+        {
+          "name": "max_runs",
+          "type": "u32",
+          "span": "ring_scheduler.odin:23:5-23:13"
+        },
+        {
+          "name": "quantum",
+          "type": "u32",
+          "span": "ring_scheduler.odin:24:5-24:12"
+        }
+      ]
+    },
+    {
+      "name": "Slot_Table__Task__4",
+      "span": "ring_scheduler.odin:10:1-13:2",
+      "generic_origin": "Slot_Table",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "Task",
+        "4"
+      ],
+      "instantiated_at": "ring_scheduler.odin:27:15-27:34",
+      "fields": [
+        {
+          "name": "items",
+          "type": "[4]Task",
+          "span": "ring_scheduler.odin:11:5-11:10"
+        },
+        {
+          "name": "count",
+          "type": "u32",
+          "span": "ring_scheduler.odin:12:5-12:10"
+        }
+      ]
+    },
+    {
+      "name": "Sched",
+      "span": "ring_scheduler.odin:29:1-33:2",
+      "fields": [
+        {
+          "name": "tasks",
+          "type": "Slot_Table__Task__4",
+          "span": "ring_scheduler.odin:30:5-30:10"
+        },
+        {
+          "name": "ticks",
+          "type": "u32",
+          "span": "ring_scheduler.odin:31:5-31:10"
+        },
+        {
+          "name": "active_count",
+          "type": "u32",
+          "span": "ring_scheduler.odin:32:5-32:17"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "sched_admit",
+      "kind": "State_Update",
+      "state_type": "Sched",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:46:1-52:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "id",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "prio",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "locals": [
+        {
+          "id": 2,
+          "name": "_call",
+          "type": "bool"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "table_push__Task__4",
+          "span": "ring_scheduler.odin:47:9-47:82"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:50:5-50:24"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "borrow_call",
+          "callee": "table_push__Task__4",
+          "dest": 2,
+          "state": {
+            "root": "state",
+            "path": [
+              "tasks"
+            ],
+            "type": "Slot_Table__Task__4"
+          },
+          "args": [
+            {
+              "kind": "value",
+              "value": {
+                "expr": "struct",
+                "fields": [
+                  {
+                    "name": "id",
+                    "value": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "id",
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:47:40-47:42"
+                    }
+                  },
+                  {
+                    "name": "prio",
+                    "value": {
+                      "expr": "local",
+                      "id": 1,
+                      "name": "prio",
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:47:51-47:55"
+                    }
+                  },
+                  {
+                    "name": "runs",
+                    "value": {
+                      "expr": "int",
+                      "value": 0,
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:47:64-47:65"
+                    }
+                  },
+                  {
+                    "name": "active",
+                    "value": {
+                      "expr": "bool",
+                      "value": true,
+                      "type": "bool",
+                      "span": "ring_scheduler.odin:47:76-47:80"
+                    }
+                  }
+                ],
+                "type": "Task",
+                "span": "ring_scheduler.odin:47:30-47:81"
+              },
+              "span": "ring_scheduler.odin:47:30-47:81"
+            }
+          ],
+          "span": "ring_scheduler.odin:47:9-47:82"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "unary",
+            "op": "Not",
+            "operand": {
+              "expr": "local",
+              "id": 2,
+              "name": "_call",
+              "type": "bool",
+              "span": "ring_scheduler.odin:47:8-47:82"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:47:8-47:82"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "ring_scheduler.odin:48:16-48:21"
+              },
+              "span": "ring_scheduler.odin:48:9-48:21"
+            }
+          ],
+          "else": [],
+          "span": "ring_scheduler.odin:47:5-49:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "active_count"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "active_count",
+              "base": {
+                "expr": "state",
+                "type": "Sched",
+                "span": "ring_scheduler.odin:50:5-50:19"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:50:5-50:19"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "ring_scheduler.odin:50:23-50:24"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:50:5-50:24"
+          },
+          "span": "ring_scheduler.odin:50:5-50:24"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "ring_scheduler.odin:51:12-51:16"
+          },
+          "span": "ring_scheduler.odin:51:5-51:16"
+        }
+      ]
+    },
+    {
+      "name": "sched_run",
+      "kind": "State_Update",
+      "state_type": "Sched",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:56:1-69:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "policy",
+          "type": "Policy"
+        },
+        {
+          "id": 1,
+          "name": "idx",
+          "type": "u32"
+        }
+      ],
+      "result": "bool",
+      "borrows": [
+        {
+          "local": 3,
+          "written_back": true,
+          "source": {
+            "root": "state",
+            "path": [
+              "tasks",
+              "items",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:57:25-57:28"
+                },
+                "span": "ring_scheduler.odin:57:11-57:29"
+              }
+            ],
+            "type": "Task"
+          },
+          "span": "ring_scheduler.odin:57:5-57:29"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "_idx",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "t",
+          "type": "Task"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Task",
+          "span": "ring_scheduler.odin:57:5-57:29"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:61:5-61:29"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:64:9-64:28"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:67:5-67:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 1,
+            "name": "idx",
+            "type": "u32",
+            "span": "ring_scheduler.odin:57:25-57:28"
+          },
+          "span": "ring_scheduler.odin:57:5-57:29"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "index",
+            "guards": [
+              "Index_Bounds"
+            ],
+            "base": {
+              "expr": "field",
+              "field": "items",
+              "base": {
+                "expr": "field",
+                "field": "tasks",
+                "base": {
+                  "expr": "state",
+                  "type": "Sched",
+                  "span": "ring_scheduler.odin:57:5-57:29"
+                },
+                "type": "Slot_Table__Task__4",
+                "span": "ring_scheduler.odin:57:5-57:29"
+              },
+              "type": "[4]Task",
+              "span": "ring_scheduler.odin:57:5-57:29"
+            },
+            "index": {
+              "expr": "local",
+              "id": 2,
+              "name": "_idx",
+              "type": "u32",
+              "span": "ring_scheduler.odin:57:25-57:28"
+            },
+            "type": "Task",
+            "span": "ring_scheduler.odin:57:5-57:29"
+          },
+          "span": "ring_scheduler.odin:57:5-57:29"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "unary",
+            "op": "Not",
+            "operand": {
+              "expr": "field",
+              "field": "active",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "t",
+                "type": "Task",
+                "span": "ring_scheduler.odin:58:9-58:10"
+              },
+              "type": "bool",
+              "span": "ring_scheduler.odin:58:9-58:17"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:58:8-58:17"
+          },
+          "then": [
+            {
+              "stmt": "borrow_writeback",
+              "local": 3,
+              "target": {
+                "root": "state",
+                "path": [
+                  "tasks",
+                  "items",
+                  {
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "index": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "_idx",
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:57:25-57:28"
+                    },
+                    "span": "ring_scheduler.odin:57:11-57:29"
+                  }
+                ],
+                "type": "Task"
+              },
+              "span": "ring_scheduler.odin:59:9-59:21"
+            },
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "ring_scheduler.odin:59:16-59:21"
+              },
+              "span": "ring_scheduler.odin:59:9-59:21"
+            }
+          ],
+          "else": [],
+          "span": "ring_scheduler.odin:58:5-60:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [
+              "runs"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "runs",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "t",
+                "type": "Task",
+                "span": "ring_scheduler.odin:61:5-61:11"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:61:5-61:11"
+            },
+            "right": {
+              "expr": "field",
+              "field": "quantum",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "policy",
+                "type": "Policy",
+                "span": "ring_scheduler.odin:61:15-61:21"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:61:15-61:29"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:61:5-61:29"
+          },
+          "span": "ring_scheduler.odin:61:5-61:29"
+        },
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ge",
+            "left": {
+              "expr": "field",
+              "field": "runs",
+              "base": {
+                "expr": "local",
+                "id": 3,
+                "name": "t",
+                "type": "Task",
+                "span": "ring_scheduler.odin:62:8-62:9"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:62:8-62:14"
+            },
+            "right": {
+              "expr": "field",
+              "field": "max_runs",
+              "base": {
+                "expr": "local",
+                "id": 0,
+                "name": "policy",
+                "type": "Policy",
+                "span": "ring_scheduler.odin:62:18-62:24"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:62:18-62:33"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:62:8-62:33"
+          },
+          "then": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 3,
+                "path": [
+                  "active"
+                ],
+                "type": "bool"
+              },
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "ring_scheduler.odin:63:20-63:25"
+              },
+              "span": "ring_scheduler.odin:63:9-63:25"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "state",
+                "path": [
+                  "active_count"
+                ],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Sub",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "field",
+                  "field": "active_count",
+                  "base": {
+                    "expr": "state",
+                    "type": "Sched",
+                    "span": "ring_scheduler.odin:64:9-64:23"
+                  },
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:64:9-64:23"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:64:27-64:28"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:64:9-64:28"
+              },
+              "span": "ring_scheduler.odin:64:9-64:28"
+            },
+            {
+              "stmt": "borrow_writeback",
+              "local": 3,
+              "target": {
+                "root": "state",
+                "path": [
+                  "tasks",
+                  "items",
+                  {
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "index": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "_idx",
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:57:25-57:28"
+                    },
+                    "span": "ring_scheduler.odin:57:11-57:29"
+                  }
+                ],
+                "type": "Task"
+              },
+              "span": "ring_scheduler.odin:65:9-65:21"
+            },
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "ring_scheduler.odin:65:16-65:21"
+              },
+              "span": "ring_scheduler.odin:65:9-65:21"
+            }
+          ],
+          "else": [],
+          "span": "ring_scheduler.odin:62:5-66:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "ticks"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "ticks",
+              "base": {
+                "expr": "state",
+                "type": "Sched",
+                "span": "ring_scheduler.odin:67:5-67:12"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:67:5-67:12"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "ring_scheduler.odin:67:16-67:17"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:67:5-67:17"
+          },
+          "span": "ring_scheduler.odin:67:5-67:17"
+        },
+        {
+          "stmt": "borrow_writeback",
+          "local": 3,
+          "target": {
+            "root": "state",
+            "path": [
+              "tasks",
+              "items",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "_idx",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:57:25-57:28"
+                },
+                "span": "ring_scheduler.odin:57:11-57:29"
+              }
+            ],
+            "type": "Task"
+          },
+          "span": "ring_scheduler.odin:68:5-68:16"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "ring_scheduler.odin:68:12-68:16"
+          },
+          "span": "ring_scheduler.odin:68:5-68:16"
+        }
+      ]
+    },
+    {
+      "name": "sched_run_all",
+      "kind": "State_Update",
+      "state_type": "Sched",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:72:1-79:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "policy",
+          "type": "Policy"
+        }
+      ],
+      "locals": [
+        {
+          "id": 1,
+          "name": "i",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "_hi",
+          "type": "u32"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "sched_run",
+          "span": "ring_scheduler.odin:77:13-77:36"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "ring_scheduler.odin:73:18-73:19"
+          },
+          "span": "ring_scheduler.odin:73:5-78:6"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 4,
+            "type": "u32",
+            "span": "ring_scheduler.odin:73:25-73:26"
+          },
+          "span": "ring_scheduler.odin:73:5-78:6"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "i",
+              "type": "u32",
+              "span": "ring_scheduler.odin:73:5-78:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "_hi",
+              "type": "u32",
+              "span": "ring_scheduler.odin:73:5-78:6"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:73:5-78:6"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "_hi",
+              "type": "u32",
+              "span": "ring_scheduler.odin:73:5-78:6"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "i",
+              "type": "u32",
+              "span": "ring_scheduler.odin:73:5-78:6"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:73:5-78:6"
+          },
+          "static_trips": 4,
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Ge",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:74:12-74:13"
+                },
+                "right": {
+                  "expr": "field",
+                  "field": "count",
+                  "base": {
+                    "expr": "field",
+                    "field": "tasks",
+                    "base": {
+                      "expr": "state",
+                      "type": "Sched",
+                      "span": "ring_scheduler.odin:74:17-74:18"
+                    },
+                    "type": "Slot_Table__Task__4",
+                    "span": "ring_scheduler.odin:74:17-74:24"
+                  },
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:74:17-74:30"
+                },
+                "type": "bool",
+                "span": "ring_scheduler.odin:74:12-74:30"
+              },
+              "then": [
+                {
+                  "stmt": "break",
+                  "span": "ring_scheduler.odin:75:13-75:13"
+                }
+              ],
+              "else": [],
+              "span": "ring_scheduler.odin:74:9-76:10"
+            },
+            {
+              "stmt": "update_call",
+              "callee": "sched_run",
+              "dest": -1,
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "policy",
+                  "type": "Policy",
+                  "span": "ring_scheduler.odin:77:26-77:32"
+                },
+                {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:77:34-77:35"
+                }
+              ],
+              "span": "ring_scheduler.odin:77:13-77:36"
+            }
+          ],
+          "post": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 1,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:73:5-78:6"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:73:5-78:6"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:73:5-78:6"
+              },
+              "span": "ring_scheduler.odin:73:5-78:6"
+            }
+          ],
+          "state_locals": [
+            1
+          ],
+          "mutates_state": true,
+          "has_break": true,
+          "span": "ring_scheduler.odin:73:5-78:6"
+        }
+      ]
+    },
+    {
+      "name": "sched_drain",
+      "kind": "State_Update",
+      "state_type": "Sched",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:83:1-92:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "policy",
+          "type": "Policy"
+        },
+        {
+          "id": 1,
+          "name": "rounds",
+          "type": "u32"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "r",
+          "type": "u32"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "sched_run_all",
+          "span": "ring_scheduler.odin:89:9-89:33"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:90:9-90:15"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "local",
+            "id": 1,
+            "name": "rounds",
+            "type": "u32",
+            "span": "ring_scheduler.odin:84:10-84:16"
+          },
+          "span": "ring_scheduler.odin:84:5-84:16"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "And",
+            "left": {
+              "expr": "binary",
+              "op": "Gt",
+              "left": {
+                "expr": "local",
+                "id": 2,
+                "name": "r",
+                "type": "u32",
+                "span": "ring_scheduler.odin:85:9-85:10"
+              },
+              "right": {
+                "expr": "int",
+                "value": 0,
+                "type": "u32",
+                "span": "ring_scheduler.odin:85:13-85:14"
+              },
+              "type": "bool",
+              "span": "ring_scheduler.odin:85:9-85:14"
+            },
+            "right": {
+              "expr": "binary",
+              "op": "Gt",
+              "left": {
+                "expr": "field",
+                "field": "active_count",
+                "base": {
+                  "expr": "state",
+                  "type": "Sched",
+                  "span": "ring_scheduler.odin:85:18-85:19"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:85:18-85:32"
+              },
+              "right": {
+                "expr": "int",
+                "value": 0,
+                "type": "u32",
+                "span": "ring_scheduler.odin:85:35-85:36"
+              },
+              "type": "bool",
+              "span": "ring_scheduler.odin:85:18-85:36"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:85:9-85:36"
+          },
+          "invariants": [
+            {
+              "expr": "binary",
+              "op": "Le",
+              "left": {
+                "expr": "field",
+                "field": "active_count",
+                "base": {
+                  "expr": "state",
+                  "type": "Sched",
+                  "span": "ring_scheduler.odin:86:24-86:25"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:86:24-86:38"
+              },
+              "right": {
+                "expr": "int",
+                "value": 4,
+                "type": "u32",
+                "span": "ring_scheduler.odin:86:42-86:43"
+              },
+              "type": "bool",
+              "span": "ring_scheduler.odin:86:24-86:43"
+            }
+          ],
+          "decreases": {
+            "expr": "local",
+            "id": 2,
+            "name": "r",
+            "type": "u32",
+            "span": "ring_scheduler.odin:87:24-87:25"
+          },
+          "bound": 8,
+          "body": [
+            {
+              "stmt": "update_call",
+              "callee": "sched_run_all",
+              "dest": -1,
+              "args": [
+                {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "policy",
+                  "type": "Policy",
+                  "span": "ring_scheduler.odin:89:26-89:32"
+                }
+              ],
+              "span": "ring_scheduler.odin:89:9-89:33"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Sub",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "r",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:90:9-90:10"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:90:14-90:15"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:90:9-90:15"
+              },
+              "span": "ring_scheduler.odin:90:9-90:15"
+            }
+          ],
+          "state_locals": [
+            2
+          ],
+          "mutates_state": true,
+          "span": "ring_scheduler.odin:85:5-91:6"
+        }
+      ]
+    },
+    {
+      "name": "deactivate_range",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:95:1-108:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "xs",
+          "type": "[]Task",
+          "mutates": true
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 1,
+          "name": "n",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "killed",
+          "type": "u32"
+        },
+        {
+          "id": 3,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Len_In_Range",
+          "type": "u32",
+          "span": "ring_scheduler.odin:96:10-96:22"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:100:24-100:29"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Task",
+          "span": "ring_scheduler.odin:101:12-101:17"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:103:13-103:24"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:105:9-105:15"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "ring_scheduler.odin:102:13-102:18"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "len",
+            "guards": [
+              "Len_Range"
+            ],
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "xs",
+              "type": "[]Task",
+              "span": "ring_scheduler.odin:96:18-96:20"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:96:10-96:22"
+          },
+          "span": "ring_scheduler.odin:96:5-96:22"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "ring_scheduler.odin:97:19-97:20"
+          },
+          "span": "ring_scheduler.odin:97:5-97:20"
+        },
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "ring_scheduler.odin:98:14-98:15"
+          },
+          "span": "ring_scheduler.odin:98:5-98:15"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "ring_scheduler.odin:99:9-99:10"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "n",
+              "type": "u32",
+              "span": "ring_scheduler.odin:99:13-99:14"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:99:9-99:14"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "n",
+              "type": "u32",
+              "span": "ring_scheduler.odin:100:24-100:25"
+            },
+            "right": {
+              "expr": "local",
+              "id": 3,
+              "name": "i",
+              "type": "u32",
+              "span": "ring_scheduler.odin:100:28-100:29"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:100:24-100:29"
+          },
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "field",
+                "field": "active",
+                "base": {
+                  "expr": "index",
+                  "guards": [
+                    "Index_Bounds"
+                  ],
+                  "base": {
+                    "expr": "local",
+                    "id": 0,
+                    "name": "xs",
+                    "type": "[]Task",
+                    "span": "ring_scheduler.odin:101:12-101:14"
+                  },
+                  "index": {
+                    "expr": "local",
+                    "id": 3,
+                    "name": "i",
+                    "type": "u32",
+                    "span": "ring_scheduler.odin:101:15-101:16"
+                  },
+                  "type": "Task",
+                  "span": "ring_scheduler.odin:101:12-101:17"
+                },
+                "type": "bool",
+                "span": "ring_scheduler.odin:101:12-101:24"
+              },
+              "then": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 0,
+                    "path": [
+                      {
+                        "guards": [
+                          "Index_Bounds"
+                        ],
+                        "index": {
+                          "expr": "local",
+                          "id": 3,
+                          "name": "i",
+                          "type": "u32",
+                          "span": "ring_scheduler.odin:102:16-102:17"
+                        },
+                        "span": "ring_scheduler.odin:102:13-102:18"
+                      },
+                      "active"
+                    ],
+                    "type": "bool"
+                  },
+                  "value": {
+                    "expr": "bool",
+                    "value": false,
+                    "type": "bool",
+                    "span": "ring_scheduler.odin:102:28-102:33"
+                  },
+                  "span": "ring_scheduler.odin:102:13-102:33"
+                },
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 2,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "binary",
+                    "op": "Add",
+                    "overflow": "Checked",
+                    "left": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "killed",
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:103:13-103:19"
+                    },
+                    "right": {
+                      "expr": "int",
+                      "value": 1,
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:103:23-103:24"
+                    },
+                    "type": "u32",
+                    "span": "ring_scheduler.odin:103:13-103:24"
+                  },
+                  "span": "ring_scheduler.odin:103:13-103:24"
+                }
+              ],
+              "else": [],
+              "span": "ring_scheduler.odin:101:9-104:10"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 3,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 3,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:105:9-105:10"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:105:14-105:15"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:105:9-105:15"
+              },
+              "span": "ring_scheduler.odin:105:9-105:15"
+            }
+          ],
+          "state_locals": [
+            2,
+            3
+          ],
+          "mut_borrows": [
+            0
+          ],
+          "span": "ring_scheduler.odin:99:5-106:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "killed",
+            "type": "u32",
+            "span": "ring_scheduler.odin:107:12-107:18"
+          },
+          "span": "ring_scheduler.odin:107:5-107:18"
+        }
+      ]
+    },
+    {
+      "name": "sched_compact",
+      "kind": "State_Update",
+      "state_type": "Sched",
+      "state_param": "s",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:111:1-114:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "lo",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "hi",
+          "type": "u32"
+        }
+      ],
+      "locals": [
+        {
+          "id": 2,
+          "name": "n",
+          "type": "u32"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "deactivate_range",
+          "span": "ring_scheduler.odin:112:10-112:48"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "Slice_In_Bounds",
+          "type": "[]Task",
+          "span": "ring_scheduler.odin:112:27-112:47"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:113:5-113:24"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "call",
+            "callee": "deactivate_range",
+            "args": [
+              {
+                "expr": "slice",
+                "guards": [
+                  "Slice_Bounds"
+                ],
+                "base": {
+                  "expr": "field",
+                  "field": "items",
+                  "base": {
+                    "expr": "field",
+                    "field": "tasks",
+                    "base": {
+                      "expr": "state",
+                      "type": "Sched",
+                      "span": "ring_scheduler.odin:112:27-112:28"
+                    },
+                    "type": "Slot_Table__Task__4",
+                    "span": "ring_scheduler.odin:112:27-112:34"
+                  },
+                  "type": "[4]Task",
+                  "span": "ring_scheduler.odin:112:27-112:40"
+                },
+                "low": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "lo",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:112:41-112:43"
+                },
+                "high": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "hi",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:112:44-112:46"
+                },
+                "type": "[]Task",
+                "span": "ring_scheduler.odin:112:27-112:47"
+              }
+            ],
+            "type": "u32",
+            "span": "ring_scheduler.odin:112:10-112:48"
+          },
+          "span": "ring_scheduler.odin:112:5-112:48"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "active_count"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "active_count",
+              "base": {
+                "expr": "state",
+                "type": "Sched",
+                "span": "ring_scheduler.odin:113:5-113:19"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:113:5-113:19"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "n",
+              "type": "u32",
+              "span": "ring_scheduler.odin:113:23-113:24"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:113:5-113:24"
+          },
+          "span": "ring_scheduler.odin:113:5-113:24"
+        }
+      ]
+    },
+    {
+      "name": "sched_max_prio",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:117:1-129:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "s",
+          "type": "Sched"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 1,
+          "name": "best",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "i",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:121:24-121:41"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Task",
+          "span": "ring_scheduler.odin:123:12-123:28"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "Task",
+          "span": "ring_scheduler.odin:124:20-124:36"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:126:9-126:15"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 1,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "ring_scheduler.odin:118:17-118:18"
+          },
+          "span": "ring_scheduler.odin:118:5-118:18"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u32",
+            "span": "ring_scheduler.odin:119:14-119:15"
+          },
+          "span": "ring_scheduler.odin:119:5-119:15"
+        },
+        {
+          "stmt": "for",
+          "cond": {
+            "expr": "binary",
+            "op": "Lt",
+            "left": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "ring_scheduler.odin:120:9-120:10"
+            },
+            "right": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "field",
+                "field": "tasks",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "s",
+                  "type": "Sched",
+                  "span": "ring_scheduler.odin:120:13-120:14"
+                },
+                "type": "Slot_Table__Task__4",
+                "span": "ring_scheduler.odin:120:13-120:20"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:120:13-120:26"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:120:9-120:26"
+          },
+          "invariants": [],
+          "decreases": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "field",
+                "field": "tasks",
+                "base": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "s",
+                  "type": "Sched",
+                  "span": "ring_scheduler.odin:121:24-121:25"
+                },
+                "type": "Slot_Table__Task__4",
+                "span": "ring_scheduler.odin:121:24-121:31"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:121:24-121:37"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "i",
+              "type": "u32",
+              "span": "ring_scheduler.odin:121:40-121:41"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:121:24-121:41"
+          },
+          "bound": 4,
+          "body": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Gt",
+                "left": {
+                  "expr": "field",
+                  "field": "prio",
+                  "base": {
+                    "expr": "index",
+                    "guards": [
+                      "Index_Bounds"
+                    ],
+                    "base": {
+                      "expr": "field",
+                      "field": "items",
+                      "base": {
+                        "expr": "field",
+                        "field": "tasks",
+                        "base": {
+                          "expr": "local",
+                          "id": 0,
+                          "name": "s",
+                          "type": "Sched",
+                          "span": "ring_scheduler.odin:123:12-123:13"
+                        },
+                        "type": "Slot_Table__Task__4",
+                        "span": "ring_scheduler.odin:123:12-123:19"
+                      },
+                      "type": "[4]Task",
+                      "span": "ring_scheduler.odin:123:12-123:25"
+                    },
+                    "index": {
+                      "expr": "local",
+                      "id": 2,
+                      "name": "i",
+                      "type": "u32",
+                      "span": "ring_scheduler.odin:123:26-123:27"
+                    },
+                    "type": "Task",
+                    "span": "ring_scheduler.odin:123:12-123:28"
+                  },
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:123:12-123:33"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "best",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:123:36-123:40"
+                },
+                "type": "bool",
+                "span": "ring_scheduler.odin:123:12-123:40"
+              },
+              "then": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "local",
+                    "local": 1,
+                    "path": [],
+                    "type": "u32"
+                  },
+                  "value": {
+                    "expr": "field",
+                    "field": "prio",
+                    "base": {
+                      "expr": "index",
+                      "guards": [
+                        "Index_Bounds"
+                      ],
+                      "base": {
+                        "expr": "field",
+                        "field": "items",
+                        "base": {
+                          "expr": "field",
+                          "field": "tasks",
+                          "base": {
+                            "expr": "local",
+                            "id": 0,
+                            "name": "s",
+                            "type": "Sched",
+                            "span": "ring_scheduler.odin:124:20-124:21"
+                          },
+                          "type": "Slot_Table__Task__4",
+                          "span": "ring_scheduler.odin:124:20-124:27"
+                        },
+                        "type": "[4]Task",
+                        "span": "ring_scheduler.odin:124:20-124:33"
+                      },
+                      "index": {
+                        "expr": "local",
+                        "id": 2,
+                        "name": "i",
+                        "type": "u32",
+                        "span": "ring_scheduler.odin:124:34-124:35"
+                      },
+                      "type": "Task",
+                      "span": "ring_scheduler.odin:124:20-124:36"
+                    },
+                    "type": "u32",
+                    "span": "ring_scheduler.odin:124:20-124:41"
+                  },
+                  "span": "ring_scheduler.odin:124:13-124:41"
+                }
+              ],
+              "else": [],
+              "span": "ring_scheduler.odin:123:9-125:10"
+            },
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "local",
+                "local": 2,
+                "path": [],
+                "type": "u32"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Checked",
+                "left": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "i",
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:126:9-126:10"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 1,
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:126:14-126:15"
+                },
+                "type": "u32",
+                "span": "ring_scheduler.odin:126:9-126:15"
+              },
+              "span": "ring_scheduler.odin:126:9-126:15"
+            }
+          ],
+          "state_locals": [
+            1,
+            2
+          ],
+          "span": "ring_scheduler.odin:120:5-127:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 1,
+            "name": "best",
+            "type": "u32",
+            "span": "ring_scheduler.odin:128:12-128:16"
+          },
+          "span": "ring_scheduler.odin:128:5-128:16"
+        }
+      ]
+    },
+    {
+      "name": "table_push__Task__4",
+      "kind": "State_Update",
+      "state_type": "Slot_Table__Task__4",
+      "state_param": "t",
+      "overflow": "Checked",
+      "span": "ring_scheduler.odin:36:1-43:2",
+      "generic_origin": "table_push",
+      "mono_params": [
+        "T",
+        "N"
+      ],
+      "mono_args": [
+        "Task",
+        "4"
+      ],
+      "instantiated_at": "ring_scheduler.odin:47:9-47:82",
+      "params": [
+        {
+          "id": 0,
+          "name": "v",
+          "type": "Task"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "ring_scheduler.odin:41:5-41:17"
+        },
+        {
+          "kind": "Index_In_Bounds",
+          "type": "u32",
+          "span": "ring_scheduler.odin:40:5-40:21"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ge",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "state",
+                "type": "Slot_Table__Task__4",
+                "span": "ring_scheduler.odin:37:8-37:9"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:37:8-37:15"
+            },
+            "right": {
+              "expr": "int",
+              "value": 4,
+              "type": "u32",
+              "span": "ring_scheduler.odin:37:19-37:20"
+            },
+            "type": "bool",
+            "span": "ring_scheduler.odin:37:8-37:20"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "bool",
+                "value": false,
+                "type": "bool",
+                "span": "ring_scheduler.odin:38:16-38:21"
+              },
+              "span": "ring_scheduler.odin:38:9-38:21"
+            }
+          ],
+          "else": [],
+          "span": "ring_scheduler.odin:37:5-39:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "items",
+              {
+                "guards": [
+                  "Index_Bounds"
+                ],
+                "index": {
+                  "expr": "field",
+                  "field": "count",
+                  "base": {
+                    "expr": "state",
+                    "type": "Slot_Table__Task__4",
+                    "span": "ring_scheduler.odin:40:13-40:14"
+                  },
+                  "type": "u32",
+                  "span": "ring_scheduler.odin:40:13-40:20"
+                },
+                "span": "ring_scheduler.odin:40:5-40:21"
+              }
+            ],
+            "type": "Task"
+          },
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "v",
+            "type": "Task",
+            "span": "ring_scheduler.odin:40:24-40:25"
+          },
+          "span": "ring_scheduler.odin:40:5-40:25"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "count"
+            ],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "field",
+              "field": "count",
+              "base": {
+                "expr": "state",
+                "type": "Slot_Table__Task__4",
+                "span": "ring_scheduler.odin:41:5-41:12"
+              },
+              "type": "u32",
+              "span": "ring_scheduler.odin:41:5-41:12"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u32",
+              "span": "ring_scheduler.odin:41:16-41:17"
+            },
+            "type": "u32",
+            "span": "ring_scheduler.odin:41:5-41:17"
+          },
+          "span": "ring_scheduler.odin:41:5-41:17"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "bool",
+            "value": true,
+            "type": "bool",
+            "span": "ring_scheduler.odin:42:12-42:16"
+          },
+          "span": "ring_scheduler.odin:42:5-42:16"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

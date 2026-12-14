@@ -1,0 +1,9 @@
+{
+  "id": "design",
+  "description": "Design stage 10+ for practical Aeneas-level extraction. Write impl-plans/advanced.md. Inspect IR and plan exact lowering, diagnostic & differential ac",
+  "executionBackend": "antigravity-agent",
+  "model": "gemini-4-neon",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/design.md",
+  "variables": {}
+}

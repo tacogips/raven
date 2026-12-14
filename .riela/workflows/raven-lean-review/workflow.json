@@ -1,0 +1,22 @@
+{
+  "workflowId": "raven-lean-review",
+  "description": "Read AGENTS.md, impl-plans/parity.md and fable-quint.md. Fable 5.2 review of Lean extraction. Sonnet owns production, isolate",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "audit",
+  "nodes": [
+    {
+      "id": "audit",
+      "nodeFile": "nodes/node-audit.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "audit",
+      "nodeId": "audit",
+      "role": "worker"
+    }
+  ]
+}

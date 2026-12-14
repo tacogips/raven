@@ -1,0 +1,16 @@
+# Mutants of examples/gate_controller/gate_controller.odin for the `proofs` section.
+# Columns (TAB separated):
+#   id       name of the mutant
+#   kind     intent  = violates the intended behaviour written at the top of
+#                      proofs/GateControllerProofs.lean; the proofs must not survive it
+#            control = a mutant the proofs are known to kill (the method works)
+#   pattern, replacement   Python re.sub, one substitution on the source
+#   witness  Lean Bool over the re-extracted mutant; true on the mutant, false on the original.
+#            `run evs s` folds `step` over the events; `fresh` is `init default 100`.
+#   what     description
+early_open	intent	(s\.mode = \.Arming\n\s+s\.arm_ticks = )0	\g<1>2	(run [.Request_Open, .Tick] fresh).map (·.mode) == some Mode.Open	the gate opens after one tick instead of a full arming period of three
+never_open	intent	(safe_to_open\(s\.pressure, s\.threshold\) \{\n\s+s\.mode = )\.Open	\g<1>.Arming	(run [.Request_Open, .Tick, .Tick, .Tick] fresh).map (·.mode) == some Mode.Arming	the gate never opens (every theorem about Open states becomes vacuous)
+stuck_open	intent	(case \.Open:\n\s+switch ev \{\n\s+case \.Request_Close:\n\s+s\.mode = )\.Closed	\g<1>.Open	(run [.Request_Open, .Tick, .Tick, .Tick, .Request_Close] fresh).map (·.mode) == some Mode.Open	an open gate ignores Request_Close
+no_fault_count	intent	s\.faults = saturating_incr\(s\.faults\)	s.faults = s.faults	(update fresh .Tick 65000).map (fun r => r.fst.faults) == some 0	the fault counter no longer counts entries into Fault
+strict_compare	control	i32\(pressure\) <= threshold	i32(pressure) < threshold	safe_to_open 5 5 == false	safe_to_open is strict
+open_unsafe	control	 && safe_to_open\(s\.pressure, s\.threshold\) \{	 {	((sense fresh 500).bind (run [.Request_Open, .Tick, .Tick, .Tick])).map (·.mode) == some Mode.Open	the gate opens above the threshold

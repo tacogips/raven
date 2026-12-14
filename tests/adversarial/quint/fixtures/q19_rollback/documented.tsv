@@ -1,0 +1,7 @@
+# Expected: the state of a faulted call is the state before the call
+# (rollback, ir/eval.odin). The `ctl` lines are non-faulting calls.
+risky({ x: 1, y: 8 }, 0).fault	true	ctl
+risky({ x: 1, y: 8 }, 2)	{ fault: false, ret: 4, st: { x: 7, y: 4 } }	ctl
+outer({ x: 1, y: 8 }, 2)	{ fault: false, ret: 4, st: { x: 11, y: 4 } }	ctl
+risky({ x: 1, y: 8 }, 0).st	{ x: 1, y: 8 }
+outer({ x: 5, y: 8 }, 0).st	{ x: 5, y: 8 }

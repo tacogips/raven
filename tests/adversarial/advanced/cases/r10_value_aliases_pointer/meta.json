@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R10", "code": "E_ALIAS_OVERLAP", "title": "a by-value aggregate argument (passed by reference natively) next to a pointer to it"}

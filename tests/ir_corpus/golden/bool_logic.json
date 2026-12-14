@@ -1,0 +1,584 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "bool_logic.odin",
+      "sha256": "23cd317d9e420b5be526a637670e7be0cbea97dd3ee0417829e66e042a4d5568"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [],
+  "procs": [
+    {
+      "name": "in_range",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:5:1-7:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "x",
+          "type": "i16"
+        },
+        {
+          "id": 1,
+          "name": "lo",
+          "type": "i16"
+        },
+        {
+          "id": 2,
+          "name": "hi",
+          "type": "i16"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "And",
+            "left": {
+              "expr": "binary",
+              "op": "Ge",
+              "left": {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i16",
+                "span": "bool_logic.odin:6:12-6:13"
+              },
+              "right": {
+                "expr": "local",
+                "id": 1,
+                "name": "lo",
+                "type": "i16",
+                "span": "bool_logic.odin:6:17-6:19"
+              },
+              "type": "bool",
+              "span": "bool_logic.odin:6:12-6:19"
+            },
+            "right": {
+              "expr": "binary",
+              "op": "Le",
+              "left": {
+                "expr": "local",
+                "id": 0,
+                "name": "x",
+                "type": "i16",
+                "span": "bool_logic.odin:6:23-6:24"
+              },
+              "right": {
+                "expr": "local",
+                "id": 2,
+                "name": "hi",
+                "type": "i16",
+                "span": "bool_logic.odin:6:28-6:30"
+              },
+              "type": "bool",
+              "span": "bool_logic.odin:6:23-6:30"
+            },
+            "type": "bool",
+            "span": "bool_logic.odin:6:12-6:30"
+          },
+          "span": "bool_logic.odin:6:5-6:30"
+        }
+      ]
+    },
+    {
+      "name": "differs",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:9:1-11:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "bool"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "bool"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Ne",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "bool",
+              "span": "bool_logic.odin:10:12-10:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "bool",
+              "span": "bool_logic.odin:10:17-10:18"
+            },
+            "type": "bool",
+            "span": "bool_logic.odin:10:12-10:18"
+          },
+          "span": "bool_logic.odin:10:5-10:18"
+        }
+      ]
+    },
+    {
+      "name": "majority",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:13:1-15:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "bool"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "bool"
+        },
+        {
+          "id": 2,
+          "name": "c",
+          "type": "bool"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Or",
+            "left": {
+              "expr": "binary",
+              "op": "Or",
+              "left": {
+                "expr": "binary",
+                "op": "And",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "a",
+                  "type": "bool",
+                  "span": "bool_logic.odin:14:13-14:14"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "bool",
+                  "span": "bool_logic.odin:14:18-14:19"
+                },
+                "type": "bool",
+                "span": "bool_logic.odin:14:13-14:19"
+              },
+              "right": {
+                "expr": "binary",
+                "op": "And",
+                "left": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "bool",
+                  "span": "bool_logic.odin:14:25-14:26"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 2,
+                  "name": "c",
+                  "type": "bool",
+                  "span": "bool_logic.odin:14:30-14:31"
+                },
+                "type": "bool",
+                "span": "bool_logic.odin:14:25-14:31"
+              },
+              "type": "bool",
+              "span": "bool_logic.odin:14:12-14:32"
+            },
+            "right": {
+              "expr": "binary",
+              "op": "And",
+              "left": {
+                "expr": "local",
+                "id": 0,
+                "name": "a",
+                "type": "bool",
+                "span": "bool_logic.odin:14:37-14:38"
+              },
+              "right": {
+                "expr": "local",
+                "id": 2,
+                "name": "c",
+                "type": "bool",
+                "span": "bool_logic.odin:14:42-14:43"
+              },
+              "type": "bool",
+              "span": "bool_logic.odin:14:37-14:43"
+            },
+            "type": "bool",
+            "span": "bool_logic.odin:14:12-14:44"
+          },
+          "span": "bool_logic.odin:14:5-14:44"
+        }
+      ]
+    },
+    {
+      "name": "negate",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:17:1-19:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "bool"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "unary",
+            "op": "Not",
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "bool",
+              "span": "bool_logic.odin:18:13-18:14"
+            },
+            "type": "bool",
+            "span": "bool_logic.odin:18:12-18:14"
+          },
+          "span": "bool_logic.odin:18:5-18:14"
+        }
+      ]
+    },
+    {
+      "name": "pick",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:21:1-27:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "c",
+          "type": "bool"
+        },
+        {
+          "id": 1,
+          "name": "a",
+          "type": "u8"
+        },
+        {
+          "id": 2,
+          "name": "b",
+          "type": "u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "local",
+            "id": 0,
+            "name": "c",
+            "type": "bool",
+            "span": "bool_logic.odin:22:8-22:9"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 1,
+                "name": "a",
+                "type": "u8",
+                "span": "bool_logic.odin:23:16-23:17"
+              },
+              "span": "bool_logic.odin:23:9-23:17"
+            }
+          ],
+          "else": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 2,
+                "name": "b",
+                "type": "u8",
+                "span": "bool_logic.odin:25:16-25:17"
+              },
+              "span": "bool_logic.odin:25:9-25:17"
+            }
+          ],
+          "span": "bool_logic.odin:22:5-26:6"
+        }
+      ]
+    },
+    {
+      "name": "grade",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:29:1-38:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "score",
+          "type": "u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Ge",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "score",
+              "type": "u8",
+              "span": "bool_logic.odin:30:8-30:13"
+            },
+            "right": {
+              "expr": "int",
+              "value": 90,
+              "type": "u8",
+              "span": "bool_logic.odin:30:17-30:19"
+            },
+            "type": "bool",
+            "span": "bool_logic.odin:30:8-30:19"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "int",
+                "value": 4,
+                "type": "u8",
+                "span": "bool_logic.odin:31:16-31:17"
+              },
+              "span": "bool_logic.odin:31:9-31:17"
+            }
+          ],
+          "else": [
+            {
+              "stmt": "if",
+              "cond": {
+                "expr": "binary",
+                "op": "Ge",
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "score",
+                  "type": "u8",
+                  "span": "bool_logic.odin:32:15-32:20"
+                },
+                "right": {
+                  "expr": "int",
+                  "value": 75,
+                  "type": "u8",
+                  "span": "bool_logic.odin:32:24-32:26"
+                },
+                "type": "bool",
+                "span": "bool_logic.odin:32:15-32:26"
+              },
+              "then": [
+                {
+                  "stmt": "return",
+                  "value": {
+                    "expr": "int",
+                    "value": 3,
+                    "type": "u8",
+                    "span": "bool_logic.odin:33:16-33:17"
+                  },
+                  "span": "bool_logic.odin:33:9-33:17"
+                }
+              ],
+              "else": [
+                {
+                  "stmt": "if",
+                  "cond": {
+                    "expr": "binary",
+                    "op": "Ge",
+                    "left": {
+                      "expr": "local",
+                      "id": 0,
+                      "name": "score",
+                      "type": "u8",
+                      "span": "bool_logic.odin:34:15-34:20"
+                    },
+                    "right": {
+                      "expr": "int",
+                      "value": 50,
+                      "type": "u8",
+                      "span": "bool_logic.odin:34:24-34:26"
+                    },
+                    "type": "bool",
+                    "span": "bool_logic.odin:34:15-34:26"
+                  },
+                  "then": [
+                    {
+                      "stmt": "return",
+                      "value": {
+                        "expr": "int",
+                        "value": 2,
+                        "type": "u8",
+                        "span": "bool_logic.odin:35:16-35:17"
+                      },
+                      "span": "bool_logic.odin:35:9-35:17"
+                    }
+                  ],
+                  "else": [],
+                  "span": "bool_logic.odin:34:12-36:6"
+                }
+              ],
+              "span": "bool_logic.odin:32:12-36:6"
+            }
+          ],
+          "span": "bool_logic.odin:30:5-36:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "int",
+            "value": 0,
+            "type": "u8",
+            "span": "bool_logic.odin:37:12-37:13"
+          },
+          "span": "bool_logic.odin:37:5-37:13"
+        }
+      ]
+    },
+    {
+      "name": "guarded_div",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "bool_logic.odin:40:1-42:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u16"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u16"
+        }
+      ],
+      "result": "bool",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "Div_Nonzero",
+          "type": "u16",
+          "span": "bool_logic.odin:41:22-41:27"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "And",
+            "left": {
+              "expr": "binary",
+              "op": "Ne",
+              "left": {
+                "expr": "local",
+                "id": 1,
+                "name": "b",
+                "type": "u16",
+                "span": "bool_logic.odin:41:12-41:13"
+              },
+              "right": {
+                "expr": "int",
+                "value": 0,
+                "type": "u16",
+                "span": "bool_logic.odin:41:17-41:18"
+              },
+              "type": "bool",
+              "span": "bool_logic.odin:41:12-41:18"
+            },
+            "right": {
+              "expr": "binary",
+              "op": "Ge",
+              "left": {
+                "expr": "binary",
+                "op": "Div",
+                "guards": [
+                  "Div_By_Zero"
+                ],
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "a",
+                  "type": "u16",
+                  "span": "bool_logic.odin:41:22-41:23"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "u16",
+                  "span": "bool_logic.odin:41:26-41:27"
+                },
+                "type": "u16",
+                "span": "bool_logic.odin:41:22-41:27"
+              },
+              "right": {
+                "expr": "int",
+                "value": 2,
+                "type": "u16",
+                "span": "bool_logic.odin:41:31-41:32"
+              },
+              "type": "bool",
+              "span": "bool_logic.odin:41:22-41:32"
+            },
+            "type": "bool",
+            "span": "bool_logic.odin:41:12-41:32"
+          },
+          "span": "bool_logic.odin:41:5-41:32"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

@@ -1,0 +1,3 @@
+severity=HIGH
+controls=fr
+title=enum member initialiser `B = A + 1` resolves A to a package constant instead of the member A

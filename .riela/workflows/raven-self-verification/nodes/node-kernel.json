@@ -1,0 +1,9 @@
+{
+  "id": "kernel",
+  "description": "Implement the self.md plan for actual production Odin semantics. Factor real decisions from ir/eval.odin and/or ir/lower.odin into ir/kernel/*.odin (s",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/kernel.md",
+  "variables": {}
+}

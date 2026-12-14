@@ -1,0 +1,9 @@
+{
+  "id": "repair",
+  "description": "Resolve every finding in impl-plans/review.md. Audit all roadmap gates, finish missing work, run full tests and document results.",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/repair.md",
+  "variables": {}
+}

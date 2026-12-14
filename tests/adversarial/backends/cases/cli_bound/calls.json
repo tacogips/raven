@@ -1,0 +1,11 @@
+{
+  "quint_flags": ["--quint-bound", "two_loops=3"],
+  "calls": [
+    {"proc": "two_loops", "quint_fault": "Bound_Exceeded", "args": [{"$": "slice", "t": "u32", "mut": true, "v": [1, 2]}, 4]},
+    {"proc": "two_loops", "quint_fault": "Bound_Exceeded", "args": [{"$": "slice", "t": "u32", "mut": true, "v": [1, 2, 3, 4]}, 1]},
+    {"proc": "two_loops", "args": [{"$": "slice", "t": "u32", "mut": true, "v": {"$": "any", "of": [[], [7], [7, 8, 9]]}}, {"$": "any", "of": [0, 1, 3]}]}
+  ],
+  "mutants": [
+    {"name": "inner_value", "find": "xs[k] = acc + j", "replace": "xs[k] = acc + k"}
+  ]
+}

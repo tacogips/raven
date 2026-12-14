@@ -1,0 +1,17 @@
+{
+  "calls": [
+    {"proc": "place_vs_value", "void": true, "args": [{"$": "ptr", "t": "p.Box", "v": {"a": [1, 2, 3, 9], "n": 0}}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 5]}], "zero_probe": "u32_div"},
+    {"proc": "compound_pv", "void": true, "args": [{"$": "ptr", "t": "p.Box", "v": {"a": [1, 2, 3, 9], "n": 0}}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 5]}], "zero_probe": "u32_div"},
+    {"proc": "two_operands", "args": [{"a": [1, 2, 3, 9], "n": 0}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 5]}], "zero_probe": "u32_div"},
+    {"proc": "two_operands_rev", "args": [{"a": [1, 2, 3, 9], "n": 0}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 5]}], "zero_probe": "u32_div"},
+    {"proc": "nested_idx", "args": [{"a": [1, 2, 3, 9], "n": 0}, {"$": "any", "of": [0, 3, 4]}, {"$": "any", "of": [0, 1, 3]}], "zero_probe": "u32_div"},
+    {"proc": "call_args", "args": [{"a": [1, 2, 3, 9], "n": 0}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 5]}], "zero_probe": "u32_div"},
+    {"proc": "idx_slice", "args": [{"$": "ptr", "t": "p.Box", "v": {"a": [1, 2, 3, 9], "n": 0}}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 4, 5]}]},
+    {"proc": "slice_div", "args": [{"$": "ptr", "t": "p.Box", "v": {"a": [1, 2, 3, 9], "n": 0}}, {"$": "any", "of": [0, 4, 5]}, {"$": "any", "of": [0, 2]}], "zero_probe": "u32_div"},
+    {"proc": "local_then", "args": [{"$": "ptr", "t": "p.Box", "v": {"a": [1, 2, 3, 9], "n": 0}}, {"$": "any", "of": [0, 4]}, {"$": "any", "of": [0, 5]}], "zero_probe": "u32_div"}
+  ],
+  "mutants": [
+    {"name": "operand_order", "find": "return b.a[i] + 100 / d", "replace": "return 100 / d + b.a[i]", "proc": "two_operands", "swap_faults": ["Index_OOB", "Div_By_Zero"]},
+    {"name": "place_first", "find": "    b.n = 100 / d\n    b.a[i] = b.n\n", "replace": "    b.a[i] = b.n\n    b.n = 100 / d\n", "proc": "local_then", "swap_faults": ["Div_By_Zero", "Index_OOB"]}
+  ]
+}

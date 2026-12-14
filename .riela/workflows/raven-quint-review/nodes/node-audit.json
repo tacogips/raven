@@ -1,0 +1,9 @@
+{
+  "id": "audit",
+  "description": "Probe ir/emit_quint.odin via your own builds of ir/cmd into mktemp directory under .raven. Search for silent differences between actual Odin, IR and g",
+  "executionBackend": "claude-code-agent",
+  "model": "claude-fable-5-2",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/audit.md",
+  "variables": {}
+}

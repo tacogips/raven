@@ -1,0 +1,38 @@
+prec1 prec 7 -3 5
+prec2 prec 2147483647 2147483647 -9
+prec3 prec -2147483648 13 3
+logic1 logic 1 2 0
+logic2 logic 2 2 1
+logic3 logic 5 3 1
+logic4 logic 1 2 1
+neg1 neg -128
+neg2 neg 127
+neg3 neg 43
+unary_u1 unary_u 0
+unary_u2 unary_u 200
+cast1a cast1 -9223372036854775808
+cast1b cast1 9223372036854775807
+cast1c cast1 70000
+cast2a cast2 -1
+cast2b cast2 -128
+shifts1 shifts 18446744073709551615 63
+shifts2 shifts 9223372036854775809 1
+shifts3 shifts 12345 0
+sar1 sar -2147483648 31
+sar2 sar -9 1
+mul64a mul64 18446744073709551615 18446744073709551615
+mul64b mul64 4294967297 4294967299
+smul1 smul -9223372036854775808 -1
+smul2 smul 3037000500 3037000500
+divrem1 divrem -7 2
+divrem2 divrem 7 -2
+divrem3 divrem -32768 3
+mm1 mm -128 127
+mm2 mm 100 -100
+consts1 consts 65535
+consts2 consts 4660
+fold fold
+big big
+compound1 compound 200 100
+compound2 compound 0 255
+compound3 compound 77 3

@@ -1,0 +1,22 @@
+{
+  "workflowId": "raven-fix-quint",
+  "description": "Sonnet remediates independent Fable review",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "fix",
+  "nodes": [
+    {
+      "id": "fix",
+      "nodeFile": "nodes/node-fix.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "fix",
+      "nodeId": "fix",
+      "role": "worker"
+    }
+  ]
+}

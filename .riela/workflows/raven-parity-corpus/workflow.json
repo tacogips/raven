@@ -1,0 +1,36 @@
+{
+  "workflowId": "raven-parity-corpus",
+  "description": "Read AGENTS.md, impl-plans/parity.md and roadmap.md. Independent planning and test inputs for Odin -> Quint/Lean parity. Conc",
+  "defaults": {
+    "maxLoopIterations": 3,
+    "nodeTimeoutMs": 5400000
+  },
+  "entryStepId": "design",
+  "nodes": [
+    {
+      "id": "design",
+      "nodeFile": "nodes/node-design.json"
+    },
+    {
+      "id": "corpus",
+      "nodeFile": "nodes/node-corpus.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "design",
+      "nodeId": "design",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "corpus"
+        }
+      ]
+    },
+    {
+      "id": "corpus",
+      "nodeId": "corpus",
+      "role": "worker"
+    }
+  ]
+}

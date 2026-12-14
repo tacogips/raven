@@ -1,0 +1,4 @@
+neq stale [1,2,3,4] 0 2
+lt stale_lt [1,2,3,4] 0 2
+c_fresh fresh [1,2,3,4] 0 2
+c_same fresh [1,2,3,4] 2 2

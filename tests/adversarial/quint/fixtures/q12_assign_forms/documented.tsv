@@ -1,0 +1,2 @@
+# native Odin traps; the value is the documented fault semantics of ir/eval.odin
+discard(6, 0).fault	true

@@ -1,0 +1,450 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "overflow_modes.odin",
+      "sha256": "a15c87165fae2efc7fe48594e6c02e8aa7aaad3e907d34c3f91d245a4f8a8634"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [],
+  "procs": [
+    {
+      "name": "wrap_add",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "overflow_modes.odin:6:1-8:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "u8",
+              "span": "overflow_modes.odin:7:12-7:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u8",
+              "span": "overflow_modes.odin:7:16-7:17"
+            },
+            "type": "u8",
+            "span": "overflow_modes.odin:7:12-7:17"
+          },
+          "span": "overflow_modes.odin:7:5-7:17"
+        }
+      ]
+    },
+    {
+      "name": "checked_add",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "overflow_modes.odin:11:1-13:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u8"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u8"
+        }
+      ],
+      "result": "u8",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u8",
+          "span": "overflow_modes.odin:12:12-12:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "u8",
+              "span": "overflow_modes.odin:12:12-12:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u8",
+              "span": "overflow_modes.odin:12:16-12:17"
+            },
+            "type": "u8",
+            "span": "overflow_modes.odin:12:12-12:17"
+          },
+          "span": "overflow_modes.odin:12:5-12:17"
+        }
+      ]
+    },
+    {
+      "name": "checked_sub",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "overflow_modes.odin:16:1-18:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "i32"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "i32"
+        }
+      ],
+      "result": "i32",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i32",
+          "span": "overflow_modes.odin:17:12-17:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Sub",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "i32",
+              "span": "overflow_modes.odin:17:12-17:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "i32",
+              "span": "overflow_modes.odin:17:16-17:17"
+            },
+            "type": "i32",
+            "span": "overflow_modes.odin:17:12-17:17"
+          },
+          "span": "overflow_modes.odin:17:5-17:17"
+        }
+      ]
+    },
+    {
+      "name": "checked_mul",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "overflow_modes.odin:21:1-23:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u16"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u16",
+          "span": "overflow_modes.odin:22:12-22:17"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Mul",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "u16",
+              "span": "overflow_modes.odin:22:12-22:13"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u16",
+              "span": "overflow_modes.odin:22:16-22:17"
+            },
+            "type": "u16",
+            "span": "overflow_modes.odin:22:12-22:17"
+          },
+          "span": "overflow_modes.odin:22:5-22:17"
+        }
+      ]
+    },
+    {
+      "name": "checked_neg",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "overflow_modes.odin:26:1-28:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "i16"
+        }
+      ],
+      "result": "i16",
+      "locals": [],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "i16",
+          "span": "overflow_modes.odin:27:12-27:14"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "unary",
+            "op": "Neg",
+            "overflow": "Checked",
+            "operand": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "i16",
+              "span": "overflow_modes.odin:27:13-27:14"
+            },
+            "type": "i16",
+            "span": "overflow_modes.odin:27:12-27:14"
+          },
+          "span": "overflow_modes.odin:27:5-27:14"
+        }
+      ]
+    },
+    {
+      "name": "explicit_wrap",
+      "kind": "Pure",
+      "overflow": "Wrap",
+      "span": "overflow_modes.odin:31:1-33:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u64"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u64"
+        }
+      ],
+      "result": "u64",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "binary",
+              "op": "Mul",
+              "overflow": "Wrap",
+              "left": {
+                "expr": "local",
+                "id": 0,
+                "name": "a",
+                "type": "u64",
+                "span": "overflow_modes.odin:32:12-32:13"
+              },
+              "right": {
+                "expr": "local",
+                "id": 1,
+                "name": "b",
+                "type": "u64",
+                "span": "overflow_modes.odin:32:16-32:17"
+              },
+              "type": "u64",
+              "span": "overflow_modes.odin:32:12-32:17"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u64",
+              "span": "overflow_modes.odin:32:20-32:21"
+            },
+            "type": "u64",
+            "span": "overflow_modes.odin:32:12-32:21"
+          },
+          "span": "overflow_modes.odin:32:5-32:21"
+        }
+      ]
+    },
+    {
+      "name": "accumulate",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "overflow_modes.odin:36:1-40:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u32"
+        },
+        {
+          "id": 2,
+          "name": "c",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [
+        {
+          "id": 3,
+          "name": "total",
+          "type": "u32"
+        }
+      ],
+      "calls": [],
+      "obligations": [
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "overflow_modes.odin:37:14-37:19"
+        },
+        {
+          "kind": "No_Overflow",
+          "type": "u32",
+          "span": "overflow_modes.odin:38:5-38:15"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 3,
+          "init": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 0,
+              "name": "a",
+              "type": "u32",
+              "span": "overflow_modes.odin:37:14-37:15"
+            },
+            "right": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u32",
+              "span": "overflow_modes.odin:37:18-37:19"
+            },
+            "type": "u32",
+            "span": "overflow_modes.odin:37:14-37:19"
+          },
+          "span": "overflow_modes.odin:37:5-37:19"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "local",
+            "local": 3,
+            "path": [],
+            "type": "u32"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Checked",
+            "left": {
+              "expr": "local",
+              "id": 3,
+              "name": "total",
+              "type": "u32",
+              "span": "overflow_modes.odin:38:5-38:10"
+            },
+            "right": {
+              "expr": "local",
+              "id": 2,
+              "name": "c",
+              "type": "u32",
+              "span": "overflow_modes.odin:38:14-38:15"
+            },
+            "type": "u32",
+            "span": "overflow_modes.odin:38:5-38:15"
+          },
+          "span": "overflow_modes.odin:38:5-38:15"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 3,
+            "name": "total",
+            "type": "u32",
+            "span": "overflow_modes.odin:39:12-39:17"
+          },
+          "span": "overflow_modes.odin:39:5-39:17"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

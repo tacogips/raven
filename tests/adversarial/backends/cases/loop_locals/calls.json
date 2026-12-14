@@ -1,0 +1,13 @@
+{
+  "calls": [
+    {"proc": "fresh_local", "args": [[1, 2, 3, 4]]},
+    {"proc": "fresh_array", "args": [{"$": "any", "of": [0, 5]}]},
+    {"proc": "shadow", "args": [{"$": "any", "of": [0, 3]}]},
+    {"proc": "shadow_loop", "args": [{"$": "any", "of": [0, 4]}]},
+    {"proc": "while_fresh", "args": [{"$": "any", "of": [0, 1, 5]}]}
+  ],
+  "mutants": [
+    {"name": "stale_local", "find": "        acc: u32\n", "replace": "        acc: u32 = 1\n"},
+    {"name": "seen_reset", "find": "        seen = true\n", "replace": "        seen = false\n        total += 1\n"}
+  ]
+}

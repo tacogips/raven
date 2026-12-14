@@ -1,0 +1,5 @@
+grow range_grow 2
+shrink range_shrink 6
+elem range_elem [4,0]
+c_plain range_plain 5
+c_empty range_plain 0

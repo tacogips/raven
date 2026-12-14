@@ -1,0 +1,9 @@
+{
+  "id": "frontend",
+  "description": "Implement stage 6 fully, including typed parser, IR semantics, tests, and common nontrivial example to use for both extractors.",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/frontend.md",
+  "variables": {}
+}

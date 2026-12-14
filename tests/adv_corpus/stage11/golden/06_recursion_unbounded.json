@@ -1,0 +1,141 @@
+{
+  "format": "raven-ir/1",
+  "package": "recursion_unbounded",
+  "default_overflow": "Wrap",
+  "fragment": "advanced",
+  "files": [
+    {
+      "name": "recursion_unbounded.odin",
+      "sha256": "26db97a25f6272342dffbf3c6877401932020eb3137701daef72f0f13372571c"
+    }
+  ],
+  "enums": [],
+  "structs": [],
+  "consts": [],
+  "procs": [
+    {
+      "name": "gcd_unbounded",
+      "kind": "Pure",
+      "overflow": "Checked",
+      "span": "recursion_unbounded.odin:10:1-16:2",
+      "recursive": true,
+      "scc": 0,
+      "decreases": {
+        "expr": "local",
+        "id": 1,
+        "name": "b",
+        "type": "u32",
+        "span": "recursion_unbounded.odin:11:20-11:21"
+      },
+      "params": [
+        {
+          "id": 0,
+          "name": "a",
+          "type": "u32"
+        },
+        {
+          "id": 1,
+          "name": "b",
+          "type": "u32"
+        }
+      ],
+      "result": "u32",
+      "locals": [],
+      "calls": [
+        {
+          "callee": "gcd_unbounded",
+          "span": "recursion_unbounded.odin:15:12-15:35"
+        }
+      ],
+      "obligations": [
+        {
+          "kind": "Div_Nonzero",
+          "type": "u32",
+          "span": "recursion_unbounded.odin:15:29-15:34"
+        }
+      ],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "local",
+              "id": 1,
+              "name": "b",
+              "type": "u32",
+              "span": "recursion_unbounded.odin:12:8-12:9"
+            },
+            "right": {
+              "expr": "int",
+              "value": 0,
+              "type": "u32",
+              "span": "recursion_unbounded.odin:12:13-12:14"
+            },
+            "type": "bool",
+            "span": "recursion_unbounded.odin:12:8-12:14"
+          },
+          "then": [
+            {
+              "stmt": "return",
+              "value": {
+                "expr": "local",
+                "id": 0,
+                "name": "a",
+                "type": "u32",
+                "span": "recursion_unbounded.odin:13:16-13:17"
+              },
+              "span": "recursion_unbounded.odin:13:9-13:17"
+            }
+          ],
+          "else": [],
+          "span": "recursion_unbounded.odin:12:5-14:6"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "call",
+            "callee": "gcd_unbounded",
+            "args": [
+              {
+                "expr": "local",
+                "id": 1,
+                "name": "b",
+                "type": "u32",
+                "span": "recursion_unbounded.odin:15:26-15:27"
+              },
+              {
+                "expr": "binary",
+                "op": "Rem",
+                "guards": [
+                  "Div_By_Zero"
+                ],
+                "left": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "a",
+                  "type": "u32",
+                  "span": "recursion_unbounded.odin:15:29-15:30"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 1,
+                  "name": "b",
+                  "type": "u32",
+                  "span": "recursion_unbounded.odin:15:33-15:34"
+                },
+                "type": "u32",
+                "span": "recursion_unbounded.odin:15:29-15:34"
+              }
+            ],
+            "type": "u32",
+            "span": "recursion_unbounded.odin:15:12-15:35"
+          },
+          "span": "recursion_unbounded.odin:15:5-15:35"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

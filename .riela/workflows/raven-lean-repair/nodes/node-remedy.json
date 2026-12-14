@@ -1,0 +1,9 @@
+{
+  "id": "remedy",
+  "description": "Fix ALL findings in impl-plans/fable-lean.md in production including GateControllerProofs.lean. Verify with targeted native Odin, Lean, and Python pro",
+  "executionBackend": "claude-code-agent",
+  "model": "sonnet",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/remedy.md",
+  "variables": {}
+}

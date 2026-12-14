@@ -1,0 +1,9 @@
+{
+  "id": "itf",
+  "description": "Independent adversarial review and regression tests",
+  "executionBackend": "claude-code-agent",
+  "model": "claude-fable-5-2",
+  "agentSandbox": "workspace-write",
+  "promptTemplateFile": "prompts/itf.md",
+  "variables": {}
+}

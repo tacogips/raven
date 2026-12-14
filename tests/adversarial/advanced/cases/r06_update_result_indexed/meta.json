@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R6", "code": "E_STATE_CALL_POSITION", "title": "the result of a state-update call stored into an indexed place the call changes"}

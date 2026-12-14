@@ -1,0 +1,5 @@
+both both 200 100
+both_rev both_rev 200 100
+negated negated 200 100
+checked checked 200 100
+wrap wrap 200 100

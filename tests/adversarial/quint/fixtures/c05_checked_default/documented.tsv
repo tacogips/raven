@@ -1,0 +1,8 @@
+# Overflow under --checked: documented fault (ir/eval.odin), native Odin wraps.
+add(255, 1).fault	true
+add(128, 128).fault	true
+mix(255, 255).fault	true
+neg(-2147483648).fault	true
+scale({ t: 182 }, 181).fault	true
+scale({ t: -32768 }, -1).fault	true
+scale({ t: 200 }, 200).fault	true

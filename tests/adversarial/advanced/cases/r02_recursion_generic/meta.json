@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R2", "code": "E_RECURSION_NO_MEASURE", "title": "recursion inside a generic instance needs a measure"}

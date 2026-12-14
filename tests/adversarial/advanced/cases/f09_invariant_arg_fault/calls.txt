@@ -1,0 +1,4 @@
+trap_div inv_div 3 0
+trap_index inv_index [1,2,3]
+c_div inv_div 3 4
+c_zero_trips inv_div 0 0

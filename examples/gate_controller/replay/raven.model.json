@@ -1,0 +1,7 @@
+{
+  "spec": "specs/gate_controller_spec.qnt",
+  "module": "gate_controller_spec",
+  "package": "main",
+  "prefix": "gate",
+  "action": { "var": "last" }
+}

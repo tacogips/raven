@@ -1,0 +1,5 @@
+opts inv
+trap_add inv_add 255
+sub inv_sub 1 2
+c_add inv_add 7
+trap_c_sub inv_sub 2 2

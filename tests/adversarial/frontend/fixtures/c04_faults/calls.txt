@@ -1,0 +1,13 @@
+risky_ok risky 1 8 4
+risky_fault risky 1 8 0
+guard guard 9 0
+guard_on guard 9 3
+shl_ok shl 1 7
+shl_fault shl 1 8
+sdiv_fault sdiv -128 -1
+sdiv_zero sdiv 5 0
+cadd_ok cadd 100 27
+cadd_fault cadd 100 28
+cneg_zero cneg 0
+cneg_fault cneg 1
+wadd wadd 100 28

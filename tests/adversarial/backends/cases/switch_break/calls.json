@@ -1,0 +1,5 @@
+{
+  "note": "fail-closed control: `break` in a switch case inside a loop is refused",
+  "refuse": {"quint": "E_BRANCH", "lean": "E_BRANCH"},
+  "calls": []
+}

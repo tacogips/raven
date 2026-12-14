@@ -1,0 +1,1 @@
+{"kind": "reject", "id": "R7", "code": "E_BORROW_ALIAS", "title": "slicing a pointer local without dereferencing it"}

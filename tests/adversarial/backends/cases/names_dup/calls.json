@@ -1,0 +1,6 @@
+{
+  "calls": [
+    {"proc": "dup3", "args": [{"$": "any", "of": [0, 7]}]}
+  ],
+  "mutants": [{"name": "skip_accumulation", "find": "x_3 += x", "replace": "x_3 += x + 1"}]
+}

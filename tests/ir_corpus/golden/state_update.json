@@ -1,0 +1,635 @@
+{
+  "format": "raven-ir/1",
+  "package": "corpus",
+  "default_overflow": "Wrap",
+  "files": [
+    {
+      "name": "state_update.odin",
+      "sha256": "a5ea6190852495c37e6d15d0845361c89923f3ac559095716d8862797a372dce"
+    }
+  ],
+  "enums": [
+    {
+      "name": "Dir",
+      "backing": "u8",
+      "span": "state_update.odin:7:1-10:2",
+      "members": [
+        {
+          "name": "Up",
+          "value": 0,
+          "span": "state_update.odin:8:5-8:7"
+        },
+        {
+          "name": "Down",
+          "value": 1,
+          "span": "state_update.odin:9:5-9:9"
+        }
+      ]
+    }
+  ],
+  "structs": [
+    {
+      "name": "Counter",
+      "span": "state_update.odin:12:1-16:2",
+      "fields": [
+        {
+          "name": "n",
+          "type": "u16",
+          "span": "state_update.odin:13:5-13:6"
+        },
+        {
+          "name": "hits",
+          "type": "u16",
+          "span": "state_update.odin:14:5-14:9"
+        },
+        {
+          "name": "dir",
+          "type": "Dir",
+          "span": "state_update.odin:15:5-15:8"
+        }
+      ]
+    }
+  ],
+  "consts": [],
+  "procs": [
+    {
+      "name": "reset",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:18:1-20:2",
+      "params": [],
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [],
+            "type": "Counter"
+          },
+          "value": {
+            "expr": "struct",
+            "fields": [
+              {
+                "name": "n",
+                "value": {
+                  "expr": "int",
+                  "value": 0,
+                  "type": "u16",
+                  "span": "state_update.odin:19:10-19:19"
+                }
+              },
+              {
+                "name": "hits",
+                "value": {
+                  "expr": "int",
+                  "value": 0,
+                  "type": "u16",
+                  "span": "state_update.odin:19:10-19:19"
+                }
+              },
+              {
+                "name": "dir",
+                "value": {
+                  "expr": "enum",
+                  "enum": "Dir",
+                  "member": "Up",
+                  "value": 0,
+                  "type": "Dir",
+                  "span": "state_update.odin:19:10-19:19"
+                }
+              }
+            ],
+            "type": "Counter",
+            "span": "state_update.odin:19:10-19:19"
+          },
+          "span": "state_update.odin:19:5-19:19"
+        }
+      ]
+    },
+    {
+      "name": "flip",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:22:1-29:2",
+      "params": [],
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "switch",
+          "subject": {
+            "expr": "field",
+            "field": "dir",
+            "base": {
+              "expr": "state",
+              "type": "Counter",
+              "span": "state_update.odin:23:12-23:13"
+            },
+            "type": "Dir",
+            "span": "state_update.odin:23:12-23:17"
+          },
+          "cases": [
+            {
+              "default": false,
+              "values": [
+                0
+              ],
+              "labels": [
+                "Up"
+              ],
+              "span": "state_update.odin:24:5-25:23",
+              "body": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "state",
+                    "path": [
+                      "dir"
+                    ],
+                    "type": "Dir"
+                  },
+                  "value": {
+                    "expr": "enum",
+                    "enum": "Dir",
+                    "member": "Down",
+                    "value": 1,
+                    "type": "Dir",
+                    "span": "state_update.odin:25:17-25:22"
+                  },
+                  "span": "state_update.odin:25:9-25:22"
+                }
+              ]
+            },
+            {
+              "default": false,
+              "values": [
+                1
+              ],
+              "labels": [
+                "Down"
+              ],
+              "span": "state_update.odin:26:5-27:21",
+              "body": [
+                {
+                  "stmt": "assign",
+                  "target": {
+                    "root": "state",
+                    "path": [
+                      "dir"
+                    ],
+                    "type": "Dir"
+                  },
+                  "value": {
+                    "expr": "enum",
+                    "enum": "Dir",
+                    "member": "Up",
+                    "value": 0,
+                    "type": "Dir",
+                    "span": "state_update.odin:27:17-27:20"
+                  },
+                  "span": "state_update.odin:27:9-27:20"
+                }
+              ]
+            }
+          ],
+          "span": "state_update.odin:23:5-28:6"
+        }
+      ]
+    },
+    {
+      "name": "bump",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:31:1-39:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "by",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "if",
+          "cond": {
+            "expr": "binary",
+            "op": "Eq",
+            "left": {
+              "expr": "field",
+              "field": "dir",
+              "base": {
+                "expr": "state",
+                "type": "Counter",
+                "span": "state_update.odin:32:8-32:9"
+              },
+              "type": "Dir",
+              "span": "state_update.odin:32:8-32:13"
+            },
+            "right": {
+              "expr": "enum",
+              "enum": "Dir",
+              "member": "Up",
+              "value": 0,
+              "type": "Dir",
+              "span": "state_update.odin:32:17-32:20"
+            },
+            "type": "bool",
+            "span": "state_update.odin:32:8-32:20"
+          },
+          "then": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "state",
+                "path": [
+                  "n"
+                ],
+                "type": "u16"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Add",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "field",
+                  "field": "n",
+                  "base": {
+                    "expr": "state",
+                    "type": "Counter",
+                    "span": "state_update.odin:33:9-33:12"
+                  },
+                  "type": "u16",
+                  "span": "state_update.odin:33:9-33:12"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "by",
+                  "type": "u16",
+                  "span": "state_update.odin:33:16-33:18"
+                },
+                "type": "u16",
+                "span": "state_update.odin:33:9-33:18"
+              },
+              "span": "state_update.odin:33:9-33:18"
+            }
+          ],
+          "else": [
+            {
+              "stmt": "assign",
+              "target": {
+                "root": "state",
+                "path": [
+                  "n"
+                ],
+                "type": "u16"
+              },
+              "value": {
+                "expr": "binary",
+                "op": "Sub",
+                "overflow": "Wrap",
+                "left": {
+                  "expr": "field",
+                  "field": "n",
+                  "base": {
+                    "expr": "state",
+                    "type": "Counter",
+                    "span": "state_update.odin:35:9-35:12"
+                  },
+                  "type": "u16",
+                  "span": "state_update.odin:35:9-35:12"
+                },
+                "right": {
+                  "expr": "local",
+                  "id": 0,
+                  "name": "by",
+                  "type": "u16",
+                  "span": "state_update.odin:35:16-35:18"
+                },
+                "type": "u16",
+                "span": "state_update.odin:35:9-35:18"
+              },
+              "span": "state_update.odin:35:9-35:18"
+            }
+          ],
+          "span": "state_update.odin:32:5-36:6"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "hits"
+            ],
+            "type": "u16"
+          },
+          "value": {
+            "expr": "binary",
+            "op": "Add",
+            "overflow": "Wrap",
+            "left": {
+              "expr": "field",
+              "field": "hits",
+              "base": {
+                "expr": "state",
+                "type": "Counter",
+                "span": "state_update.odin:37:5-37:11"
+              },
+              "type": "u16",
+              "span": "state_update.odin:37:5-37:11"
+            },
+            "right": {
+              "expr": "int",
+              "value": 1,
+              "type": "u16",
+              "span": "state_update.odin:37:15-37:16"
+            },
+            "type": "u16",
+            "span": "state_update.odin:37:5-37:16"
+          },
+          "span": "state_update.odin:37:5-37:16"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "field",
+            "field": "n",
+            "base": {
+              "expr": "state",
+              "type": "Counter",
+              "span": "state_update.odin:38:12-38:13"
+            },
+            "type": "u16",
+            "span": "state_update.odin:38:12-38:15"
+          },
+          "span": "state_update.odin:38:5-38:15"
+        }
+      ]
+    },
+    {
+      "name": "double_bump",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:41:1-47:2",
+      "params": [
+        {
+          "id": 0,
+          "name": "by",
+          "type": "u16"
+        }
+      ],
+      "result": "u16",
+      "locals": [
+        {
+          "id": 1,
+          "name": "first",
+          "type": "u16"
+        },
+        {
+          "id": 2,
+          "name": "second",
+          "type": "u16"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "bump",
+          "span": "state_update.odin:42:14-42:25"
+        },
+        {
+          "callee": "bump",
+          "span": "state_update.odin:44:14-44:28"
+        },
+        {
+          "callee": "flip",
+          "span": "state_update.odin:45:5-45:12"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "bump",
+          "dest": 1,
+          "args": [
+            {
+              "expr": "local",
+              "id": 0,
+              "name": "by",
+              "type": "u16",
+              "span": "state_update.odin:42:22-42:24"
+            }
+          ],
+          "span": "state_update.odin:42:14-42:25"
+        },
+        {
+          "stmt": "local",
+          "local": 2,
+          "init": {
+            "expr": "int",
+            "value": 0,
+            "type": "u16",
+            "span": "state_update.odin:43:19-43:20"
+          },
+          "span": "state_update.odin:43:5-43:20"
+        },
+        {
+          "stmt": "update_call",
+          "callee": "bump",
+          "dest": 2,
+          "args": [
+            {
+              "expr": "local",
+              "id": 1,
+              "name": "first",
+              "type": "u16",
+              "span": "state_update.odin:44:22-44:27"
+            }
+          ],
+          "span": "state_update.odin:44:14-44:28"
+        },
+        {
+          "stmt": "update_call",
+          "callee": "flip",
+          "dest": -1,
+          "args": [],
+          "span": "state_update.odin:45:5-45:12"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 2,
+            "name": "second",
+            "type": "u16",
+            "span": "state_update.odin:46:12-46:18"
+          },
+          "span": "state_update.odin:46:5-46:18"
+        }
+      ]
+    },
+    {
+      "name": "bump_and_report",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:49:1-51:2",
+      "params": [],
+      "result": "u16",
+      "locals": [
+        {
+          "id": 0,
+          "name": "_ret",
+          "type": "u16"
+        }
+      ],
+      "calls": [
+        {
+          "callee": "bump",
+          "span": "state_update.odin:50:12-50:22"
+        }
+      ],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "update_call",
+          "callee": "bump",
+          "dest": 0,
+          "args": [
+            {
+              "expr": "int",
+              "value": 1,
+              "type": "u16",
+              "span": "state_update.odin:50:20-50:21"
+            }
+          ],
+          "span": "state_update.odin:50:12-50:22"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "local",
+            "id": 0,
+            "name": "_ret",
+            "type": "u16",
+            "span": "state_update.odin:50:5-50:22"
+          },
+          "span": "state_update.odin:50:5-50:22"
+        }
+      ]
+    },
+    {
+      "name": "snapshot_hits",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:53:1-57:2",
+      "params": [],
+      "result": "u16",
+      "locals": [
+        {
+          "id": 0,
+          "name": "before",
+          "type": "Counter"
+        }
+      ],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "local",
+          "local": 0,
+          "init": {
+            "expr": "state",
+            "type": "Counter",
+            "span": "state_update.odin:54:15-54:17"
+          },
+          "span": "state_update.odin:54:5-54:17"
+        },
+        {
+          "stmt": "assign",
+          "target": {
+            "root": "state",
+            "path": [
+              "hits"
+            ],
+            "type": "u16"
+          },
+          "value": {
+            "expr": "int",
+            "value": 0,
+            "type": "u16",
+            "span": "state_update.odin:55:14-55:15"
+          },
+          "span": "state_update.odin:55:5-55:15"
+        },
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "field",
+            "field": "hits",
+            "base": {
+              "expr": "local",
+              "id": 0,
+              "name": "before",
+              "type": "Counter",
+              "span": "state_update.odin:56:12-56:18"
+            },
+            "type": "u16",
+            "span": "state_update.odin:56:12-56:23"
+          },
+          "span": "state_update.odin:56:5-56:23"
+        }
+      ]
+    },
+    {
+      "name": "peek",
+      "kind": "State_Update",
+      "state_type": "Counter",
+      "state_param": "s",
+      "overflow": "Wrap",
+      "span": "state_update.odin:59:1-61:2",
+      "params": [],
+      "result": "u16",
+      "locals": [],
+      "calls": [],
+      "obligations": [],
+      "body": [
+        {
+          "stmt": "return",
+          "value": {
+            "expr": "field",
+            "field": "n",
+            "base": {
+              "expr": "state",
+              "type": "Counter",
+              "span": "state_update.odin:60:12-60:13"
+            },
+            "type": "u16",
+            "span": "state_update.odin:60:12-60:15"
+          },
+          "span": "state_update.odin:60:5-60:15"
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}
