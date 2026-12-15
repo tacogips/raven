@@ -11,8 +11,9 @@ trace under tests when it becomes a regression test.
 Implement commands in Odin. Write orchestration and test drivers in Python
 3.13 via mise, using only the standard library and subprocess argument arrays.
 Keep executable aliases under ignored bin/ and scratch data under .raven/.
-Do not add Bash, JavaScript, TypeScript or Perl scripts. Node is installed
-solely for Quint. Run `mise run build:cli` before using `raven` directly.
+Do not add Bash, JavaScript, TypeScript or Perl scripts. Quint uses the
+standalone CLI and the Rust simulation backend. Run `mise run build:cli`
+before using `raven` directly.
 
 Use `raven-ir check` and `raven-ir obligations` on the actual Odin package.
 Keep independent Quint drivers and Lean theorems separate from generated

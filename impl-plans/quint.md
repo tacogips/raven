@@ -80,3 +80,16 @@ call after Stage 7 was added; Stages 1, 2, 4, 5 are untouched and were not rerun
   native Odin (replay, mutants), not proven. The harness invariants are written by hand; vacuity is
   guarded only by the three witnesses above.
 - Skills and README were not updated (Stage 9).
+
+## Standalone Quint 0.35.0 and Rust simulation
+
+The CLI must produce the requested number of ITF traces for a successful
+simulation. A successful replay must agree with the Odin runner on every state.
+Raven pins the official standalone Quint binary and selects the Rust evaluator
+for simulation. The binary bundles Deno for parsing and type checking.
+
+On macOS arm64, Quint typechecked the counter and produced 10 Rust ITF traces
+with Node absent from PATH. With seed 42 and a bound of 30 steps, all 10 traces
+replayed through the native Odin runner. A fresh odin-v1 checkout also replayed
+10 traces. The asset mappings for the other platforms match the release
+filenames. Those binaries were not executed during this check.

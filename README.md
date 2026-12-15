@@ -71,10 +71,11 @@ raven-quint simulate specs/counter.qnt safe 10 30 42
 raven-quint test specs/counter.qnt safe 10 30 42
 ```
 
-The last three arguments select trace count, step bound and seed. Each run
-prints a fresh directory. Use `raven-quint replay PATH.itf.json` to repeat a
-trace or `raven-quint shrink PATH.itf.json NEW.itf.json` to save the shortest
-failing prefix of a deterministic step mismatch. The original stays intact.
+The standalone Quint CLI ships with its runtime. Simulation and test use the
+Rust evaluator. The last three arguments select trace count, step bound and
+seed. Each run prints a fresh directory. Use `raven-quint replay PATH.itf.json`
+to repeat a trace or `raven-quint shrink PATH.itf.json NEW.itf.json` to save
+the shortest failing prefix of a deterministic step mismatch.
 
 The counter saturates at ten and resets to zero. In replay/main.odin, register
 callbacks in a quint-odin Model parameterized by your state type. The selector
@@ -366,9 +367,9 @@ aliasing, effects, globals and unsupported types are rejected, never assumed
 away.
 
 Trusted: the host, the C compiler, the Odin compiler, Lean's kernel and
-compiler, Node, Quint, Apalache and TLC, `runtime.c` and the FFI, and the
-translators `ir/frontend`, `ir/lower`, `ir/emit_quint`, `ir/emit_lean`,
-`quint-odin/codegen.py` and `lean-odin/bindings.py`. The translators are
+compiler, Quint (with its Deno runtime and Rust evaluator), Apalache and TLC,
+`runtime.c` and the FFI, and the translators `ir/frontend`, `ir/lower`,
+`ir/emit_quint`, `ir/emit_lean`, `quint-odin/codegen.py` and `lean-odin/bindings.py`. The translators are
 corroborated by differential vectors, by replay of real traces on native code
 and by mutants, not proved. Model checking covers the bounded state space of
 the harness. Theorems are about the extracted Lean text and the independent

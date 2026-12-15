@@ -368,7 +368,7 @@ test_inputs :: proc() {
 	if len(lines) >= 3 {
 		check(lines[0] == "fake-quint\ttypecheck\tspecs/counter.qnt", "verify step 1", lines[0])
 		check(lines[1] == "fake-quint\tverify\tspecs/counter.qnt\t--backend\ttlc\t--invariant\tsafe", "verify step 2", lines[1])
-		check(strings.has_prefix(lines[2], "fake-quint\trun\tspecs/counter.qnt\t--backend\ttypescript\t--invariant\tsafe\t--max-samples\t10\t--n-traces\t10\t--max-steps\t30\t--seed\t42\t--out-itf\t.raven/traces."), "verify step 3", lines[2])
+		check(strings.has_prefix(lines[2], "fake-quint\trun\tspecs/counter.qnt\t--backend\trust\t--invariant\tsafe\t--max-samples\t10\t--n-traces\t10\t--max-steps\t30\t--seed\t42\t--out-itf\t.raven/traces."), "verify step 3", lines[2])
 		check(strings.has_suffix(lines[2], "/{seq}.itf.json\t--verbosity\t1"), "trace file pattern", lines[2])
 	}
 	// verify stops at the first failing step with its exit code.
