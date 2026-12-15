@@ -88,10 +88,14 @@ destroy_failure :: proc(f: ^Failure) {
     f^ = {}
 }
 
+// Keep the allocator type resolved even in applications that use Model alone.
+@(private = "file")
+Step_Allocator :: mem.Allocator
+
 Driver :: struct($State, $Expected, $Action: typeid) {
     name:            string,
-    decode_action:   proc(row: Record, a: mem.Allocator) -> (Action, Decode_Error),
-    decode_expected: proc(row: Record, a: mem.Allocator) -> (Expected, Decode_Error),
+    decode_action:   proc(row: Record, a: Step_Allocator) -> (Action, Decode_Error),
+    decode_expected: proc(row: Record, a: Step_Allocator) -> (Expected, Decode_Error),
     apply_init:      proc(state: ^State, action: Action) -> bool,
     apply_step:      proc(state: ^State, action: Action) -> bool,
     compare:         proc(state: ^State, expected: Expected, diffs: ^[dynamic]Field_Diff) -> bool,

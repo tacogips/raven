@@ -253,5 +253,6 @@ deps=.agents/skills/odin-package-design/scripts/deps.py
 python "$deps" ir/kernel --forbid cli --forbid quint-odin
 python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
 python "$deps" replay --require counter --require quint-odin --forbid cli --forbid-tests-under quint-odin
+odin check replay -vet
 python "$deps" quint-odin --forbid ir --forbid cli
 '''
