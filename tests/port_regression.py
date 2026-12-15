@@ -23,6 +23,7 @@ import importlib.util
 import io
 import json
 import os
+from unittest.mock import patch
 import shutil
 import subprocess
 import sys
@@ -648,15 +649,22 @@ def t_audit_static(tmp: Path) -> None:
         compile_argv, lean_path = seen[0]
         run_dir = Path(compile_argv[-1]).parent
         check("audit run: warnings are errors, the file is compiled alone as RavenAudited",
-              compile_argv[:2] == ["lean", "-DwarningAsError=true"] and compile_argv[2] == "--root=" + str(run_dir)
+              compile_argv[:2] == [os.getenv("RAVEN_TOOL_LEAN") or "lean", "-DwarningAsError=true"] and compile_argv[2] == "--root=" + str(run_dir)
               and Path(compile_argv[-1]).name == "RavenAudited.lean" and compile_argv[3] == "-o", compile_argv)
         check("audit run: the run directory is first on LEAN_PATH", lean_path.split(os.pathsep)[0] == str(run_dir), lean_path)
         audit_argv = seen[1][0]
         check("audit run: the audit program runs over the olean with a result file",
-              audit_argv[:2] == ["lean", "--run"] and Path(audit_argv[2]) == run_dir / "Audit.lean"
+              audit_argv[:2] == [os.getenv("RAVEN_TOOL_LEAN") or "lean", "--run"] and Path(audit_argv[2]) == run_dir / "Audit.lean"
               and audit_argv[3:] == ["axioms", str(run_dir / "RavenAudited.olean"), "RavenAudited", str(run_dir / "result.json")], audit_argv)
         check("audit run: FILE is untouched and the run directory is removed",
               source.read_text() == "theorem t : True := trivial\n" and not run_dir.exists() and list((work / ".raven/audit").iterdir()) == [])
+
+        compiler = "/pinned toolchain/bin/lean"
+        fake, seen = lean_stub(0, True, 0, json.dumps(clean))
+        with patch.dict(os.environ, RAVEN_TOOL_LEAN=compiler), patch.object(a, "subprocess", types.SimpleNamespace(run=fake)):
+            code, out, err = call(a.main, ["axioms", "Input.lean"])
+        check("audit run: compile and audit honor the same explicit tool",
+              code == 0 and [args[0] for args, _ in seen] == [compiler, compiler], (seen, err))
 
 
 def t_audit_lean() -> None:
@@ -667,6 +675,10 @@ def t_audit_lean() -> None:
         return
     env = dict(os.environ, PATH=os.path.dirname(lean) + os.pathsep + os.environ.get("PATH", ""))
     script = ROOT / "lean-odin/audit_axioms.py"
+    isolated = dict(env, PATH="/no-implicit-lean", RAVEN_TOOL_LEAN=str(Path(lean).resolve()))
+    code, out, err = run([PY, script, "axioms", "tests/adversarial/bridge/fixtures/Clean.lean"], env=isolated)
+    check("audit --lean: explicit compiler works without lean on PATH",
+          code == 0 and "axiom audit ok:" in out, (code, out, err))
     cases = [
         ("axioms", "tests/adversarial/bridge/fixtures/Clean.lean", 0, ["axiom audit ok:", "(2 declarations, 1 theorems,"]),
         ("defs", "tests/adversarial/bridge/fixtures/Clean.lean", 0, ["definition audit ok:"]),

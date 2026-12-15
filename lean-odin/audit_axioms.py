@@ -56,14 +56,19 @@ def run_audit(file, mode):
         shutil.copyfile(AUDIT_SOURCE, audit_file)
         env = dict(os.environ)
         env["LEAN_PATH"] = os.pathsep.join(p for p in [directory, os.environ.get("LEAN_PATH")] if p)
+        # Use the same compiler as raven-lean prove, including isolated HOME runs.
+        lean = env.get("RAVEN_TOOL_LEAN") or "lean"
+        # Lean.findSysroot can invoke lean --print-prefix inside the audit.
+        if os.path.dirname(lean):
+            env["PATH"] = os.path.dirname(lean) + os.pathsep + env.get("PATH", os.defpath)
         compiled = subprocess.run(
-            ["lean", "-DwarningAsError=true", "--root=" + directory, "-o", olean, src],
+            [lean, "-DwarningAsError=true", "--root=" + directory, "-o", olean, src],
             capture_output=True, text=True, env=env,
         )
         if compiled.returncode != 0 or not os.path.exists(olean):
             fail("Lean failed while compiling " + file + ":\n" + (compiled.stdout or "") + (compiled.stderr or ""))
         ran = subprocess.run(
-            ["lean", "--run", audit_file, mode, olean, module, result],
+            [lean, "--run", audit_file, mode, olean, module, result],
             capture_output=True, text=True, env=env,
         )
         if ran.returncode != 0 or not os.path.exists(result):
