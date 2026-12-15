@@ -123,7 +123,7 @@ def run() -> None:
         print("== real Quint traces: QUINT == LEAN == ODIN on every step ==", flush=True)
         h.run(
             [
-                "quint", "run", "specs/rate_limiter.qnt", "--backend", "typescript", "--invariant", "safe",
+                "quint", "run", "specs/rate_limiter.qnt", "--backend", "rust", "--invariant", "safe",
                 "--max-samples", "40", "--n-traces", "40", "--max-steps", "25", "--seed", "7",
                 "--out-itf", f"{d}/t_{{seq}}.itf.json", "--verbosity", "1",
             ]

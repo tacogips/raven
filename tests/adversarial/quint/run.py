@@ -13,7 +13,7 @@ Method per fixture (tests/adversarial/quint/fixtures/<name>/):
   3. `raven-ir extract-quint case.odin` with a raven-ir built for this run
   4. `quint typecheck` of the generated module
   5. every expression is evaluated by `quint repl` against the generated module
-     with both evaluators (rust, typescript); printed values are compared
+     with Rust (set RAVEN_COMPARE_TYPESCRIPT=1 for a second evaluator); printed values are compared
      textually with the native column
   6. `raven-ir quint-vectors` + `quint test`: IR reference evaluator vs Quint
 documented.tsv holds calls whose native behaviour is a trap; the expected value
@@ -66,7 +66,9 @@ BROKEN_IDS: set[str] = set()
 SKIP_IDS: set[str] = set()
 _logf = open(LOG, "w", encoding="utf-8")
 
-BACKENDS = ["rust", "typescript"]
+BACKENDS = ["rust"]
+if os.environ.get("RAVEN_COMPARE_TYPESCRIPT") == "1":
+    BACKENDS.append("typescript")
 BATCH = 40
 FILTERS: list[str] = sys.argv[1:]
 
@@ -491,7 +493,7 @@ def fixture(i: str, name: str) -> None:
             total += D_N
     lines = nlines(base + ".exprs")
     if total == 0:
-        pass_(i, f"{name}: Quint (rust and typescript evaluators) equals native Odin on {P_NATIVE} calls, "
+        pass_(i, f"{name}: Quint ({', '.join(BACKENDS)}) equals native Odin on {P_NATIVE} calls, "
                  f"documented faults on {lines - P_NATIVE}")
     else:
         # a diverging line marked `ctl` means the harness or a control is wrong
@@ -507,7 +509,7 @@ def fixture(i: str, name: str) -> None:
         else:
             defect(i, f"{name}: generated Quint differs from native Odin on{bad} of {lines} calls")
         indent_lines([ln[:260] for ln in rdlines(base + ".rust.diff")[:12]])
-        if Path(base + ".rust.diff").stat().st_size == 0:
+        if "typescript" in BACKENDS and Path(base + ".rust.diff").stat().st_size == 0:
             indent_lines([ln[:260] for ln in rdlines(base + ".typescript.diff")[:12]])
     if kind == "control" or meta(d, "vectors") == "1":
         vectors(i + ".vec", d, base)
@@ -558,7 +560,7 @@ def quint_run(i: str, name: str, want: str, expr: str = "") -> None:
             return
     else:
         Path(f"{d}/fx.qnt").write_text(src, encoding="utf-8")
-    for b in ("rust", "typescript"):
+    for b in BACKENDS:
         st = run(["quint", "run", f"{d}/driver.qnt", "--main", "driver", "--invariant", "in_range",
                   "--max-steps", "30", "--max-samples", "300", "--seed", "0x2a", "--backend", b],
                  out=f"{d}/{b}.log")

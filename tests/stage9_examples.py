@@ -374,7 +374,7 @@ def run() -> None:
                 [
                     "quint", "run", ex.spec, "--main", ex.spec_main, "--invariant", invariant,
                     "--max-samples", "40000", "--n-traces", "2", "--max-steps", str(ex.max_steps), "--seed", "5",
-                    "--backend", "typescript", "--out-itf", f"{traces_dir}/{ex.name}_{prefix}{{seq}}.itf.json",
+                    "--backend", "rust", "--out-itf", f"{traces_dir}/{ex.name}_{prefix}{{seq}}.itf.json",
                     "--verbosity", "1",
                 ],
                 log,
@@ -438,7 +438,7 @@ def run() -> None:
                     [
                         "quint", "run", ex.spec, "--main", ex.spec_main, "--invariant", "safe",
                         "--max-samples", str(ex.random_traces), "--n-traces", str(ex.random_traces),
-                        "--max-steps", str(ex.random_steps), "--seed", "11", "--backend", "typescript",
+                        "--max-steps", str(ex.random_steps), "--seed", "11", "--backend", "rust",
                         "--out-itf", f"{traces_dir}/{ex.name}_rand_{{seq}}.itf.json", "--verbosity", "1",
                     ]
                 )  # fmt: skip

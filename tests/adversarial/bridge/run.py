@@ -488,7 +488,7 @@ def section_contract() -> None:
         return
     run(
         "quint.rl",
-        ["quint", "run", "specs/rate_limiter.qnt", "--backend", "typescript", "--invariant", "safe",
+        ["quint", "run", "specs/rate_limiter.qnt", "--backend", "rust", "--invariant", "safe",
          "--max-samples", "40", "--n-traces", "40", "--max-steps", "25", "--seed", "7",
          "--out-itf", f"{TMP}/traces/t_{{seq}}.itf.json", "--verbosity", "1"],
     )
