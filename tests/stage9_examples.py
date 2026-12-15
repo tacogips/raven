@@ -36,7 +36,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _port_base_common import sed_first
+from _port_base_common import checker_endpoint, sed_first
 from _port_extract_common import (
     ATTR,
     RAVEN_IR,
@@ -359,7 +359,7 @@ def run() -> None:
         def verify_cmd(spec: str, ex: Example, invariants: list[str], steps: int) -> list[str]:
             actions = ["--init", "gapInit", "--step", "gapStep"] if ex == LAYOUT else []
             return [
-                "quint", "verify", spec, "--main", ex.spec_main, *actions, "--invariants", *invariants,
+                "quint", "verify", spec, *checker_endpoint(), "--main", ex.spec_main, *actions, "--invariants", *invariants,
                 "--max-steps", str(steps), "--verbosity", "1",
             ]  # fmt: skip
 

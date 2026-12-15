@@ -12,6 +12,7 @@ from _port_base_common import (
     SKIP_MODEL_CHECK,
     Harness,
     TestFailure,
+    checker_endpoint,
     eprint,
     load_states,
     main,
@@ -68,7 +69,7 @@ def run() -> None:
         else:
             tlc_log = h.path("tlc.log")
             if h.run_to_log(
-                [QUINT, "verify", h.path("rate_limiter_small.qnt"), "--backend", "tlc", "--invariant", "safe"],
+                [QUINT, "verify", *checker_endpoint(), h.path("rate_limiter_small.qnt"), "--backend", "tlc", "--invariant", "safe"],
                 log=tlc_log,
             ):
                 eprint(read_text(tlc_log))
@@ -78,7 +79,7 @@ def run() -> None:
                 raise TestFailure("TLC log lacks 'states generated|No violation found'")
             apalache_log = h.path("apalache.log")
             if h.run_to_log(
-                [QUINT, "verify", "specs/rate_limiter.qnt", "--invariant", "safe", "--max-steps", "6"],
+                [QUINT, "verify", *checker_endpoint(), "specs/rate_limiter.qnt", "--invariant", "safe", "--max-steps", "6"],
                 log=apalache_log,
             ):
                 eprint("\n".join(read_text(apalache_log).splitlines()[-30:]))
@@ -88,7 +89,7 @@ def run() -> None:
             # the invariant is not vacuous: a false claim about the same model is refuted
             h.expect_failure(
                 "Invariant violated|violated|Found an issue",
-                [QUINT, "verify", h.path("refute.qnt"), "--main", "refute", "--invariant", "never_rejects", "--max-steps", "6"],
+                [QUINT, "verify", *checker_endpoint(), h.path("refute.qnt"), "--main", "refute", "--invariant", "never_rejects", "--max-steps", "6"],
             )  # fmt: skip
 
         print("== Lean semantics: universal proofs, zero sorry/custom axioms ==", flush=True)

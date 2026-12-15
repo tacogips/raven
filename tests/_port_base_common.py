@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,14 @@ SKIP_MODEL_CHECK = os.environ.get("RAVEN_PY_SKIP_MODEL_CHECK") == "1"
 
 
 CMD_TIMEOUT = int(os.environ.get("RAVEN_PY_CMD_TIMEOUT", "900"))
+
+
+def checker_endpoint() -> list[str]:
+    """Give each Quint verification its own local Apalache port, including TLC translation."""
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+    return ["--server-endpoint", f"localhost:{port}"]
 
 
 class TestFailure(Exception):
