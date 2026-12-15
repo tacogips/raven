@@ -18,3 +18,13 @@ a separate proof file. State the mathematical contract independently, include
 failure and state preservation cases, and run `raven-lean prove proofs/Contract.lean`.
 Repeat the check after changing the Odin source. Document the extraction and
 compiler assumptions separately from the proved Lean statements.
+
+For mutation tests, prove the fresh, unmodified extraction first in the same
+run. Require exit 0 and a successful axiom audit. A missing, skipped or failed
+baseline invalidates the comparison. Re-extract the mutated Odin into a
+separate directory and reuse the identical proof text. Require exit 1 and
+check the Lean diagnostic against the expected proof file, named theorem and
+reason for failure. Reject unrelated diagnostics, build or import errors,
+timeouts and crashes. Keep both logs. Test the verdict with both proofs
+failing, the wrong theorem failing, and a surviving mutant. Only the intended
+failure after a clean pass demonstrates detection.
