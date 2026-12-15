@@ -131,6 +131,25 @@ def run() -> None:
         traces = sorted(str(p) for p in Path(d).glob("t_*.itf.json"))
         if len(traces) != 40:
             raise TestFailure("Incomplete trace set")
+        # Cover the u32 boundary independently of random sampling and simulator version.
+        edge = h.path("boundary.itf.json")
+        h.run([
+            "quint", "run", "tests/rate_limit_boundary.qnt", "--backend", "rust",
+            "--init", "start", "--step", "advance", "--invariant", "safe",
+            "--max-samples", "1", "--n-traces", "1", "--max-steps", "4",
+            "--out-itf", edge, "--verbosity", "1",
+        ])
+        observed = [(s["last_kind"], big(s["last_arg"]), big(s["consumed"]), big(s["rejected"]))
+                    for s in load_states(edge)]
+        if observed != [
+            ("init", U32_MAX, 0, 0),
+            ("consume", 1, 1, 0),
+            ("refill", 1, 1, 0),
+            ("consume", U32_MAX, U32_MAX, 0),
+            ("consume", 1, U32_MAX, 1),
+        ]:
+            raise TestFailure(f"unexpected saturation trace: {observed}")
+        traces.append(edge)
         h.run([verify, *traces])
 
         # the traces reach counter saturation at the u32 maximum, not just small values
@@ -201,9 +220,7 @@ def run() -> None:
         )  # fmt: skip
 
         print("== mutant: Quint-only (perturbed recorded trace) ==", flush=True)
-        source_trace = next((t for t in traces if '"last_kind":"consume"' in read_text(t)), None)
-        if source_trace is None:
-            raise TestFailure("no trace contains a consume step")
+        source_trace = edge
         quint_mutant = h.path("quint_mutant.json")
         h.run(["python", "tests/rl_mutate.py", "quint", source_trace, quint_mutant])
         h.run([verify, source_trace])

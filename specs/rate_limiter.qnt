@@ -40,19 +40,21 @@ module rate_limiter {
 
   action init = {
     nondet cap = CAPS.oneOf()
-    all {
-      tokens' = cap,
-      capacity' = cap,
-      consumed' = 0,
-      rejected' = 0,
-      budget_used' = 0,
-      prev_tokens' = 0,
-      prev_consumed' = 0,
-      prev_rejected' = 0,
-      last_kind' = "init",
-      last_arg' = cap,
-      last' = Init(cap),
-    }
+    init_at(cap)
+  }
+
+  action init_at(cap: int): bool = all {
+    tokens' = cap,
+    capacity' = cap,
+    consumed' = 0,
+    rejected' = 0,
+    budget_used' = 0,
+    prev_tokens' = 0,
+    prev_consumed' = 0,
+    prev_rejected' = 0,
+    last_kind' = "init",
+    last_arg' = cap,
+    last' = Init(cap),
   }
 
   action do_refill(amount: int): bool = all {
