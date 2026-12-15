@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _port_base_common import sed_first
+from _port_base_common import checker_endpoint, sed_first
 from _port_extract_common import (
     ATTR,
     RAVEN_IR,
@@ -237,6 +237,7 @@ def run() -> None:
                 [
                     "quint",
                     "verify",
+                    *checker_endpoint(),
                     SPEC,
                     "--main",
                     "gate_controller_spec",
@@ -256,6 +257,7 @@ def run() -> None:
                     [
                         "quint",
                         "verify",
+                        *checker_endpoint(),
                         f"{d}/{name}/specs/gate_controller_spec.qnt",
                         "--main",
                         "gate_controller_spec",
@@ -281,6 +283,7 @@ def run() -> None:
                 [
                     "quint",
                     "verify",
+                    *checker_endpoint(),
                     "specs/lamp_timer_spec.qnt",
                     "--main",
                     "lamp_timer_spec",
@@ -323,6 +326,7 @@ def run() -> None:
                 [
                     "quint",
                     "verify",
+                    *checker_endpoint(),
                     str(lamp / "specs" / "lamp_timer_spec.qnt"),
                     "--main",
                     "lamp_timer_spec",
@@ -342,6 +346,7 @@ def run() -> None:
                 [
                     "quint",
                     "verify",
+                    *checker_endpoint(),
                     SPEC,
                     "--main",
                     "gate_controller_spec",
