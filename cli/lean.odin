@@ -250,14 +250,17 @@ cmd_lean :: proc(args: []string) -> int {
 
 	switch command {
 	case "olean":
-		if code := lean_build_imports(&ctx, file); code != 0 {
-			return code
-		}
-		rel := strings.trim_prefix(strings.trim_prefix(file, fmt.aprintf("%s/", ctx.src_root)), "./")
-		if is_absolute(rel) || strings.contains(join_path("/", rel), "/../") || !strings.has_suffix(rel, ".lean") || !os.is_file(join_path(ctx.src_root, rel)) {
+		// Resolve both paths before stripping the root. A relative CLI argument
+		// can name a file under an absolute root, including a linked .raven.
+		// Never reinterpret an outside file as a same-named local module.
+		root, root_err := os.get_absolute_path(ctx.src_root, context.allocator)
+		source, file_err := os.get_absolute_path(file, context.allocator)
+		prefix := join_path(root, "")
+		if root_err != nil || file_err != nil || !strings.has_prefix(source, prefix) || !strings.has_suffix(source, ".lean") {
 			fmt.eprintfln("%s is not under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
 			return EXIT_USAGE
 		}
+		rel := strings.trim_prefix(source, prefix)
 		if code := lean_build_module(&ctx, rel); code != 0 {
 			return code
 		}

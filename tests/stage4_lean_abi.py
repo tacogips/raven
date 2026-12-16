@@ -37,6 +37,26 @@ def run() -> None:
         build_env = {"RAVEN_LEAN_OUT": build}
         neg_env = {"RAVEN_LEAN_OUT": d}  # failing fixtures must not clobber the good build products
 
+        print("== olean resolves the input before checking the source root ==", flush=True)
+        source = Path(h.path("src root"))
+        output = Path(h.path("compiled"))
+        module = source / "sub" / "Entry.lean"
+        module.parent.mkdir(parents=True)
+        module.write_text("def localNumber : Nat := 7\n")
+        env = {"RAVEN_LEAN_SRC": str(source.resolve()), "RAVEN_LEAN_OLEAN": str(output)}
+        h.run([LEAN, "olean", str(module)], env=env)
+        if not (output / "sub" / "Entry.olean").is_file():
+            raise TestFailure("missing nested olean for relative input and absolute root")
+        outside = Path(h.path("src root sibling/Other.lean"))
+        outside.parent.mkdir()
+        outside.write_text("def outsideNumber : Nat := 1\n")
+        # An unrelated valid file at root / relative_argument must not authorize it.
+        shadow = source / outside
+        shadow.parent.mkdir(parents=True)
+        shadow.write_text("def shadowNumber : Nat := 2\n")
+        if h.run_to_log([LEAN, "olean", str(outside)], env=env) != 2:
+            raise TestFailure("accepted a sibling as a local module")
+
         print("== proofs: warnings as errors + axiom audit ==", flush=True)
         h.run([LEAN, "prove", "proofs/Verified.lean"])
         verified = read_text("proofs/Verified.lean")
