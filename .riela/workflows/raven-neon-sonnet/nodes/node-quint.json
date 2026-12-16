@@ -1,8 +1,8 @@
 {
   "id": "quint",
   "description": "Implement stage 7 fully, exercising the stage 6 IR, real verification and mutation tests.",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/quint.md",
   "variables": {}

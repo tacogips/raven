@@ -1,8 +1,8 @@
 {
   "id": "bridge",
   "description": "Implement stages 4 and 5 fully, including real executable Lean comparison and mutation gates.",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/bridge.md",
   "variables": {}

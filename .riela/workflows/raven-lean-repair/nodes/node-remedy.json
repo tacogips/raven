@@ -1,8 +1,8 @@
 {
   "id": "remedy",
   "description": "Fix ALL findings in impl-plans/fable-lean.md in production including GateControllerProofs.lean. Verify with targeted native Odin, Lean, and Python pro",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/remedy.md",
   "variables": {}

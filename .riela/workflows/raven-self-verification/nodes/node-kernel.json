@@ -1,8 +1,8 @@
 {
   "id": "kernel",
   "description": "Implement the self.md plan for actual production Odin semantics. Factor real decisions from ir/eval.odin and/or ir/lower.odin into ir/kernel/*.odin (s",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/kernel.md",
   "variables": {}

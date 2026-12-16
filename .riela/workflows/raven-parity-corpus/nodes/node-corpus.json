@@ -1,8 +1,8 @@
 {
   "id": "corpus",
   "description": "Implement the advanced.md parity corpus as native Odin source packages and tests under tests/parity_native/ only. Include run.py that checks native ou",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/corpus.md",
   "variables": {}

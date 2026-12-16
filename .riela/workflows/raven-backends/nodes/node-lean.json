@@ -1,8 +1,8 @@
 {
   "id": "lean",
   "description": "Implement advanced IR -> Lean in ir/emit_lean.odin or additional backend files and vectors_lean.odin per advanced.md. Implement real translations cove",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/lean.md",
   "variables": {}

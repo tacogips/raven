@@ -1,8 +1,8 @@
 {
   "id": "quint",
   "description": "Implement advanced IR -> executable Quint in ir/emit_quint.odin or separate backend files and vectors_quint.odin per advanced.md. Implement real trans",
-  "executionBackend": "claude-code-agent",
-  "model": "sonnet",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.1-terra",
   "agentSandbox": "workspace-write",
   "promptTemplateFile": "prompts/quint.md",
   "variables": {}
