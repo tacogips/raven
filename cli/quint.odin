@@ -15,6 +15,20 @@ raven-quint codegen MANIFEST...        generate typed Odin decoders from the typ
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
 RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)`
 
+// Resolve only the helper. Manifest, trace, runner and output paths belong
+// to the caller and must keep their original working directory.
+quint_helper :: proc(name: string) -> string {
+	local := join_path("quint-odin", name)
+	if os.exists(local) {
+		return local
+	}
+	vendored := join_path("vendor/raven", local)
+	if os.exists(vendored) {
+		return vendored
+	}
+	return local
+}
+
 // Builds the runner package and runs the consumer synchronously. The default package keeps
 // its Stage 1 output path .raven/replay. Any other package builds into a directory made by
 // os.make_directory_temp, so concurrent invocations (even of the same package) never share
@@ -51,7 +65,7 @@ build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> 
 	}
 	argv := make([dynamic]string)
 	if shrinking {
-		append(&argv, "python", "quint-odin/shrink.py")
+		append(&argv, "python", quint_helper("shrink.py"))
 		append(&argv, ..args)
 		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin)})
 	}
@@ -87,7 +101,7 @@ cmd_quint :: proc(args: []string) -> int {
 		}
 		mode := "generate" if cmd == "codegen" else "check"
 		for manifest in rest {
-			if code := run({"python", "quint-odin/codegen.py", mode, manifest}); code != 0 {
+			if code := run({"python", quint_helper("codegen.py"), mode, manifest}); code != 0 {
 				return code
 			}
 		}
@@ -99,7 +113,7 @@ cmd_quint :: proc(args: []string) -> int {
 		}
 		if slice.contains(rest, "--runner") {
 			argv := make([dynamic]string)
-			append(&argv, "python", "quint-odin/shrink.py")
+			append(&argv, "python", quint_helper("shrink.py"))
 			append(&argv, ..rest)
 			return run(argv[:])
 		}

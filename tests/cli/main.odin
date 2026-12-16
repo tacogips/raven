@@ -334,6 +334,25 @@ test_inputs :: proc() {
 		check(got == w, fmt.tprintf("invocation %d", i), fmt.tprintf("(got %q, want %q)", got, w))
 	}
 
+	// A consumer builds raven from its submodule and runs in the app root.
+	os.remove(log)
+	for helper in ([]string{"codegen.py", "shrink.py"}) {
+		write(fmt.aprintf("%s/vendor/raven/quint-odin/%s", dir, helper), "")
+	}
+	r = run({tool("raven-quint"), "check-codegen", "my spec.json"}, env, dir)
+	check_int(r.code, 0, "vendored check-codegen")
+	r = run({tool("raven-quint"), "shrink", "bad trace", "min trace", "--runner", "bin/my exe"}, env, dir)
+	check_int(r.code, 0, "vendored explicit runner")
+	r = run({tool("raven-quint"), "shrink", "bad trace", "min trace"}, env, dir)
+	check_int(r.code, 0, "vendored built runner")
+	check_contains(read(log), "fake-python\tvendor/raven/quint-odin/codegen.py\tcheck\tmy spec.json", "vendored codegen path")
+	check_contains(read(log), "fake-python\tvendor/raven/quint-odin/shrink.py\tbad trace\tmin trace\t--runner\tbin/my exe", "preserve app paths")
+	check_contains(read(log), "fake-python\tvendor/raven/quint-odin/shrink.py\tbad trace\tmin trace\n", "vendored implicit runner path")
+	os.remove(log)
+	write(fmt.aprintf("%s/quint-odin/codegen.py", dir), "")
+	r = run({tool("raven-quint"), "codegen", "local.json"}, env, dir)
+	check_contains(read(log), "fake-python\tquint-odin/codegen.py\tgenerate\tlocal.json", "prefer local helper")
+
 	// A failing codegen step stops the loop and propagates its code.
 	os.remove(log)
 	r = run({tool("raven-quint"), "codegen", "a.json", "b.json"}, {env[1], env[4], "RAVEN_FAKE_EXIT=4"}, dir)
