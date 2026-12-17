@@ -24,6 +24,25 @@ clones and worktrees have distinct paths. Switching branches in place
 reuses the same directory. Set `RAVEN_BUILD_ROOT` before the first run to
 choose another parent. The CLI binaries stay in ignored `bin/`.
 
+Set the user policy in `~/.config/raven/config.toml` or, if set,
+`$XDG_CONFIG_HOME/raven/config.toml`. For example,
+
+```toml
+[build]
+build-dir = "~/.builds/raven/{workspace-name}-{workspace-path-hash}"
+```
+
+A plain absolute parent directory also works. Raven adds the checkout
+name and path hash automatically. Custom leaf patterns must include
+`{workspace-path-hash}`. The environment override `RAVEN_BUILD_ROOT`
+takes precedence. Use `raven builds path` to inspect the configured path,
+`raven builds prepare` to create links and `raven builds migrate` to move
+existing outputs while idle. The native CLI embeds the same setup script
+used by mise and invokes it with isolated Python 3.11+ on first use.
+For a vendored checkout, run
+`python -B vendor/raven/cli/build_paths.py --project .` before writing
+any verification artifacts.
+
 Existing directories and custom links are preserved during normal builds.
 Stop verification jobs before using `mise run builds:migrate` to move
 existing local output. Migration refuses to combine two nonempty output

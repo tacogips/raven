@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cli"))
-from build_paths import checkout_dir, prepare
+from build_paths import checkout_dir, configured_dir, prepare
 
 
 class BuildPaths(unittest.TestCase):
@@ -42,6 +42,8 @@ class BuildPaths(unittest.TestCase):
             p.mkdir()
             (p / "old").write_text(name)
             (p / "ref").symlink_to("old")
+            if hasattr(os, "mkfifo"):
+                os.mkfifo(p / "fifo")
         prepare(self.project, self.root)
         self.assertFalse(self.local.is_symlink())
         prepare(self.project, self.root, migrate=True)
@@ -51,6 +53,38 @@ class BuildPaths(unittest.TestCase):
             self.assertTrue(p.is_symlink())
             self.assertTrue((p / "ref").is_symlink())
             self.assertEqual((p / "ref").read_text(), name)
+            if hasattr(os, "mkfifo"):
+                self.assertTrue((p / "fifo").is_fifo())
+
+    def test_user_build_dir(self):
+        config = self.root / "config/raven/config.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text('[build]\nbuild-dir = "~/external volume/{workspace-name}-{workspace-path-hash}"\n')
+        with patch.dict(os.environ, {"HOME": str(self.root.parent),
+                                      "XDG_CONFIG_HOME": str(config.parent.parent),
+                                      "RAVEN_BUILD_ROOT": ""}):
+            self.assertEqual(configured_dir(self.project), self.target)
+            other = self.project.parent.parent / "other/same"
+            other.mkdir(parents=True)
+            prepare(other)
+            prepare(self.project)
+            self.assertEqual(self.local.resolve(), self.target)
+            self.assertNotEqual((other / ".raven").resolve(), self.target)
+            config.write_text('[build]\nbuild-dir = "~/another root"\n')
+            self.assertEqual(configured_dir(other), checkout_dir(other, self.root.parent / "another root"))
+            with patch.dict(os.environ, {"RAVEN_BUILD_ROOT": str(self.root)}):
+                self.assertEqual(configured_dir(other), checkout_dir(other, self.root))
+
+    def test_bad_policy_creates_no_output(self):
+        config = self.root / "raven/config.toml"
+        config.parent.mkdir(parents=True)
+        with patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.root), "RAVEN_BUILD_ROOT": ""}):
+            for value in ('"relative"', '""', '"~/builds/{workspace-name}"', 'false',
+                          '"~/builds/{unknown}-{workspace-path-hash}"', '"unterminated'):
+                config.write_text('[build]\nbuild-dir = ' + value)
+                with self.assertRaises(ValueError):
+                    prepare(self.project)
+                self.assertFalse(self.local.is_symlink() or self.local.exists())
 
     def test_move(self):
         self.check_move()

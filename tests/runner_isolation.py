@@ -40,7 +40,7 @@ main :: proc() {
 def overlap(work, args, same_package):
     def launch(owner):
         pkg = "a/replay" if same_package or owner == "first" else "b/replay"
-        env = dict(os.environ, OWNER=owner, RAVEN_RUNNER=pkg,
+        env = dict(os.environ, OWNER=owner, RAVEN_RUNNER=pkg, RAVEN_BUILD_ROOT=str(work / "output"),
                    REAL_ODIN=shutil.which("odin"), PATH=f"{work}{os.pathsep}{os.environ['PATH']}",
                    SHRINK="yes" if args[0] == "shrink" and owner == "first" else "no")
         command = args if owner == "first" else ["replay", "trace.json"]
@@ -62,13 +62,14 @@ def overlap(work, args, same_package):
     finally:
         (work / "release").touch()
         log = first.communicate(timeout=30)[0]
+    assert (work / ".raven").is_symlink() and (work / ".raven").resolve().parent == work / "output"
     paths = [(work / (work / k).read_text()).resolve() for k in ("first", "second")]
     assert paths[0] != paths[1], f"{args[0]} shared executable {paths[0]}, first output: {log!r}"
     assert first.returncode == 0, log
     if args[0] != "shrink":
         assert "a" in log.splitlines(), log
     for path in paths:
-        assert path.is_relative_to(work / ".raven") and not path.parent.exists(), path
+        assert path.is_relative_to((work / ".raven").resolve()) and not path.parent.exists(), path
 
 def main():
     scratch = ROOT / ".raven"
