@@ -47,6 +47,7 @@ depends = ["verify:packages", "build:cli"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
+  "python tests/test_harness_timeout.py",
   "python tests/negative.py",
   "python tests/stage2_itf.py",
   "python tests/stage3_quint_connect.py",

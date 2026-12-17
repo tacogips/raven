@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -112,23 +113,36 @@ class Harness:
         return f"{self.dir}/{name}"
 
     # -- running commands --------------------------------------------------
+    def _execute(self, argv: list[str], env, stdout, stderr=None) -> int:
+        # Quint launches a JVM. Kill the whole private group before reaping its
+        # leader so a timeout cannot leave Apalache running or its port bound.
+        grouped = os.name == "posix"
+        with subprocess.Popen(
+            argv, env=base_env(env), stdout=stdout, stderr=stderr, start_new_session=grouped
+        ) as proc:
+            try:
+                return proc.wait(timeout=CMD_TIMEOUT)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+                if grouped:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    proc.kill()
+                if isinstance(exc, KeyboardInterrupt):
+                    raise
+                raise TestFailure(f"command timed out after {CMD_TIMEOUT}s: {' '.join(argv)}") from None
+
     def run(self, argv: list[str], env: dict[str, str] | None = None, stdout=None) -> None:
         """Run, inheriting output; a non-zero exit fails the test (set -e)."""
-        try:
-            proc = subprocess.run(argv, env=base_env(env), stdout=stdout, timeout=CMD_TIMEOUT)
-        except subprocess.TimeoutExpired:
-            raise TestFailure(f"command timed out after {CMD_TIMEOUT}s: {' '.join(argv)}") from None
-        if proc.returncode != 0:
-            raise TestFailure(f"command failed ({proc.returncode}): {' '.join(argv)}", proc.returncode or 1)
+        code = self._execute(argv, env, stdout)
+        if code:
+            raise TestFailure(f"command failed ({code}): {' '.join(argv)}", code)
 
     def run_to_log(self, argv: list[str], env: dict[str, str] | None = None, log: str | None = None) -> int:
         with open(log or self.log, "wb") as fh:
-            try:
-                return subprocess.run(
-                    argv, env=base_env(env), stdout=fh, stderr=subprocess.STDOUT, timeout=CMD_TIMEOUT
-                ).returncode
-            except subprocess.TimeoutExpired:
-                raise TestFailure(f"command timed out after {CMD_TIMEOUT}s: {' '.join(argv)}") from None
+            return self._execute(argv, env, fh, subprocess.STDOUT)
 
     def succeeds_quietly(self, argv: list[str]) -> bool:
         return (
