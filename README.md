@@ -44,6 +44,20 @@ Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
 existing outputs while idle. The native CLI embeds the same setup script
 used by mise and invokes it with isolated Python 3.11+ on first use.
+Run `raven skill prompt` (or `raven skill`) to print the embedded
+`raven-builds` agent skill. It works outside a checkout without reading
+configuration or running Python. The output includes the complete SKILL.md
+frontmatter. To create a project skill in an empty destination, run
+
+```sh
+set -eu
+mkdir -p .agents/skills/raven-builds
+(set -C; raven skill prompt > .agents/skills/raven-builds/SKILL.md)
+```
+
+The CLI embeds `cli/raven-builds.md`. The CLI tests compare its output
+byte for byte with the copies in .agents, .codex and .claude.
+
 For a vendored checkout, run
 `python -B vendor/raven/cli/build_paths.py --project .` before writing
 any verification artifacts.

@@ -18,8 +18,10 @@ import "core:strings"
 ROOT_USAGE :: `raven verify | quint --help | lean --help | ir --help
 raven install [DIR]     copy this binary to DIR/raven (default bin) and link the aliases there
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
-raven home              print the active verification directory for this checkout
-raven builds path|prepare|migrate   manage the current checkout’s verification output
+raven home              capture output=$(raven home) before changing HOME or checkout
+raven builds path       show the configured destination, which can differ from home
+raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
+raven builds prepare|migrate   manage the current checkout’s verification output
 raven version`
 
 VERSION :: "raven-cli 1"
@@ -157,6 +159,16 @@ dispatch :: proc(argv: []string) -> int {
 		return 0
 	case "ir", "lean", "quint":
 		return run_tool(sub, args[1:])
+	case "skill":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "help") {
+			fmt.println("raven skill [prompt]   write the complete raven-builds SKILL.md to stdout")
+			return 0
+		}
+		if len(args) > 2 || (len(args) == 2 && args[1] != "prompt") {
+			return fail(EXIT_USAGE, "expected raven skill [prompt]")
+		}
+		fmt.print(#load("raven-builds.md", string))
+		return 0
 	case "home":
 		if len(args) != 1 {return fail(EXIT_USAGE, "expected raven home")}
 		return build_paths("home")

@@ -215,6 +215,18 @@ test_dispatch :: proc() {
 	r := exec({tool("raven"), "help"})
 	check_int(r.code, 0, "raven help exit")
 	check_contains(r.out, "raven verify", "raven help text")
+	check_contains(r.out, "raven skill", "agent skill in help")
+	want := read(".agents/skills/raven-builds/SKILL.md")
+	check(len(want) > 0, "nonempty skill")
+	for folder in ([]string{".codex", ".claude"}) {
+		check(read(fmt.aprintf("%s/skills/raven-builds/SKILL.md", folder)) == want, "skill mirrors agree")
+	}
+	r = exec({tool("raven"), "skill"})
+	check(r.code == 0 && r.out == want && r.err == "", "skill is exact markdown")
+	r = exec({tool("raven"), "skill", "prompt"})
+	check(r.code == 0 && r.out == want && r.err == "", "skill prompt is exact markdown")
+	r = exec({tool("raven"), "skill", "unknown"})
+	check(r.code == 2 && r.out == "", "invalid skill emits no prompt")
 	r = exec({tool("raven")})
 	check_int(r.code, 0, "bare raven prints help")
 	r = exec({tool("raven"), "nonsense"})
