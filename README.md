@@ -35,7 +35,12 @@ build-dir = "~/.builds/raven/{workspace-name}-{workspace-path-hash}"
 A plain absolute parent directory also works. Raven adds the checkout
 name and path hash automatically. Custom leaf patterns must include
 `{workspace-path-hash}`. The environment override `RAVEN_BUILD_ROOT`
-takes precedence. Use `raven builds path` to inspect the configured path,
+takes precedence. Run `raven home` at the checkout root for the active output
+directory. It follows the existing `.raven` link or uses the existing local
+directory. Before setup it reports the configured destination without writing.
+A dangling link or file fails the lookup. In scripts that change HOME, capture
+the result first with `output=$(raven home)`.
+Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
 existing outputs while idle. The native CLI embeds the same setup script
 used by mise and invokes it with isolated Python 3.11+ on first use.
