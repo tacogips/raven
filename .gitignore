@@ -14,3 +14,5 @@ __pycache__/
 *.pyc
 *.olean
 *.ilean
+
+/ODIN-HANDOFF-*.md
