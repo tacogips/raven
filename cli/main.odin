@@ -11,6 +11,7 @@ package main
 // spawned with argument arrays and their exit codes are propagated unchanged.
 
 import "core:fmt"
+import "core:net"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
@@ -67,15 +68,32 @@ run_tool :: proc(tool: string, args: []string) -> int {
 	return EXIT_USAGE
 }
 
-cmd_verify :: proc() -> int {
-	steps := [?][]string {
-		{"check"},
-		{"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"},
+// Quint starts an Apalache server even when TLC checks the model. Let the OS
+// choose a local port per invocation, as in tests/_port_base_common.py. Release
+// it immediately before handoff. A bind failure still fails verification.
+checker_endpoint :: proc() -> (string, bool) {
+	listener, err := net.listen_tcp({address = net.IP4_Loopback, port = 0})
+	if err != nil {
+		return "", false
 	}
-	for step in steps {
-		if code := cmd_quint(step); code != 0 {
-			return code
-		}
+	defer net.close(listener)
+	bound, info_err := net.bound_endpoint(listener)
+	if info_err != nil || bound.port <= 0 {
+		return "", false
+	}
+	return fmt.aprintf("localhost:%d", bound.port), true
+}
+
+cmd_verify :: proc() -> int {
+	if code := cmd_quint({"check"}); code != 0 {
+		return code
+	}
+	endpoint, ok := checker_endpoint()
+	if !ok {
+		return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
+	}
+	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--server-endpoint", endpoint}); code != 0 {
+		return code
 	}
 	if code := cmd_quint({"test"}); code != 0 {
 		return code

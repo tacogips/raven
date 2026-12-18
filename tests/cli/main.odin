@@ -13,6 +13,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:strconv"
 
 // ------------------------------------------------------------------ recording fake
 
@@ -398,7 +399,11 @@ test_inputs :: proc() {
 	check(len(lines) >= 3, "verify ran three quint steps", fmt.tprintf("%v", lines))
 	if len(lines) >= 3 {
 		check(lines[0] == "fake-quint\ttypecheck\tspecs/counter.qnt", "verify step 1", lines[0])
-		check(lines[1] == "fake-quint\tverify\tspecs/counter.qnt\t--backend\ttlc\t--invariant\tsafe", "verify step 2", lines[1])
+		prefix :: "fake-quint\tverify\tspecs/counter.qnt\t--backend\ttlc\t--invariant\tsafe\t--server-endpoint\tlocalhost:"
+		port_text := strings.trim_prefix(lines[1], prefix)
+		port, parsed := strconv.parse_int(port_text, 10)
+		check(strings.has_prefix(lines[1], prefix) && parsed && port > 0 && port <= 65535 &&
+		      port != 8822 && fmt.tprintf("%d", port) == port_text, "verify isolated TLC endpoint", lines[1])
 		check(strings.has_prefix(lines[2], "fake-quint\trun\tspecs/counter.qnt\t--backend\trust\t--invariant\tsafe\t--max-samples\t10\t--n-traces\t10\t--max-steps\t30\t--seed\t42\t--out-itf\t.raven/traces."), "verify step 3", lines[2])
 		check(strings.has_suffix(lines[2], "/{seq}.itf.json\t--verbosity\t1"), "trace file pattern", lines[2])
 	}

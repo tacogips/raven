@@ -108,6 +108,12 @@ def read_log(path: Path, tree: Path) -> list:
     entries = []
     for line in path.read_text().splitlines():
         entry = json.loads(normalize(line, tree))
+        args = entry["args"]
+        if (entry["tool"] == "quint" and args[:-1] == [
+                "verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--server-endpoint"]):
+            match = re.fullmatch(r"localhost:([1-9][0-9]{0,4})", args[-1])
+            if match and int(match[1]) <= 65535 and int(match[1]) != 8822:
+                args[-1] = "localhost:<port>"
         if entry["tool"] == "mise" or (entry["tool"] == "odin" and entry["args"] == ["version"]):
             continue  # the native CLI asks for the compiler version to fingerprint the worker
         entries.append(entry)
