@@ -71,12 +71,7 @@ cmd_verify :: proc() -> int {
 	if code := cmd_quint({"check"}); code != 0 {
 		return code
 	}
-	if code := build_paths("prepare"); code != 0 {return code}
-	endpoint, ok := checker_endpoint()
-	if !ok {
-		return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
-	}
-	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--server-endpoint", endpoint}); code != 0 {
+	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"}); code != 0 {
 		return code
 	}
 	if code := cmd_quint({"test"}); code != 0 {

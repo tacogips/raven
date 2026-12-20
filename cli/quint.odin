@@ -12,6 +12,8 @@ raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROG
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC [quint verify options]
+  Verification prepares build output links and rejects conflicting slots.
+  No arguments, help, --help, and --version do not prepare output.
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
 RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)
@@ -149,6 +151,10 @@ cmd_quint :: proc(args: []string) -> int {
 	case "check":
 		return run({"quint", "typecheck", spec})
 	case "verify":
+		info := len(rest) == 0 || (len(rest) == 1 && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "--version"))
+		if !info {
+			if code := build_paths("prepare"); code != 0 {return code}
+		}
 		argv, ok := quint_verify_args(rest, checker_endpoint)
 		if !ok {
 			return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")

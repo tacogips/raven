@@ -707,28 +707,124 @@ sys.exit(17 if sys.argv[1] == "verify" else 0)
         check = [['typecheck', 'specs/counter.qnt'], self.env['HOME']]
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [check])
         args = ('verify', 'a spec.qnt', '--out', 'a report.json')
-        result = self.invoke('quint', *args)
-        self.assertEqual(result.returncode, 17, result.stderr)
-        entries = [json.loads(line) for line in log.read_text().splitlines()]
-        self.assertEqual(len(entries), 2)
-        self.assertEqual(entries[0], check)
-        forwarded, home = entries[1]
-        self.assertEqual(home, self.env['HOME'])
-        self.assertEqual(forwarded[:-2], list(args))
-        self.assertEqual(forwarded[-2], '--server-endpoint')
-        endpoint = forwarded[-1]
-        self.assertRegex(endpoint, r'^localhost:[0-9]+$')
-        self.assertTrue(1 <= int(endpoint.removeprefix('localhost:')) <= 65535)
+        for extra in ((), ('--server-endpoint', 'localhost:12345')):
+            self.assert_conflict(self.invoke('quint', *args, *extra))
+        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [check])
         self.assert_slots_unchanged(True)
         self.assertFalse((self.project / 'a report.json').exists())
 
-        explicit_args = (*args, '--server-endpoint', 'localhost:12345')
-        result = self.invoke('quint', *explicit_args)
-        self.assertEqual(result.returncode, 17, result.stderr)
-        self.assertEqual([json.loads(line) for line in log.read_text().splitlines()],
-                         [*entries, [list(explicit_args), self.env['HOME']]])
-        self.assert_slots_unchanged(True)
-        self.assertFalse((self.project / 'a report.json').exists())
+    def test_raw_verify_prepares_and_forwards(self):
+        fake = self.fake_tool('quint', """
+import json, os, sys
+from pathlib import Path
+root = Path(os.environ['EXPECTED_BUILD'])
+assert Path('.raven').is_symlink() and Path('.raven').samefile(root)
+assert Path('_apalache-out').is_symlink() and Path('_apalache-out').samefile(root / '_apalache-out')
+Path('_apalache-out/marker').write_text('written')
+with Path('quint-log').open('a') as log:
+    print(json.dumps([sys.argv[1:], os.environ['HOME']]), file=log)
+sys.exit(17)
+""")
+        self.env['RAVEN_TOOL_QUINT'] = str(fake)
+        args = ('verify', 'a spec.qnt', '--out', 'a report.json')
+        for alias in (False, True):
+            for extra in ((), ('--server-endpoint', 'localhost:12345')):
+                with self.subTest(alias=alias, extra=extra):
+                    with tempfile.TemporaryDirectory(dir=self.base) as directory:
+                        self.project = Path(directory)
+                        path = self.invoke('builds', 'path')
+                        self.assertEqual(path.returncode, 0, path.stderr)
+                        build = Path(os.fsdecode(path.stdout.strip()))
+                        self.env['EXPECTED_BUILD'] = str(build)
+                        result = self.quint(alias, *args, *extra)
+                        self.assertEqual(result.returncode, 17, result.stderr)
+                        lines = (self.project / 'quint-log').read_text().splitlines()
+                        self.assertEqual(len(lines), 1)
+                        forwarded, home = json.loads(lines[0])
+                        self.assertEqual(home, self.env['HOME'])
+                        self.assertEqual(forwarded[:-2], list(args))
+                        self.assertEqual(forwarded[-2], '--server-endpoint')
+                        self.assertRegex(forwarded[-1], r'^localhost:[0-9]+$')
+                        port = int(forwarded[-1].split(':')[1])
+                        self.assertTrue(1 <= port <= 65535)
+                        if extra:
+                            self.assertEqual(forwarded[-1], extra[-1])
+                        self.assertTrue((self.project / '.raven').samefile(build))
+                        self.assertTrue((self.project / '_apalache-out').samefile(build / '_apalache-out'))
+                        self.assertEqual((build / '_apalache-out/marker').read_text(), 'written')
+                        self.assertFalse((self.project / 'a report.json').exists())
+
+    def test_standalone_verify_explicit_endpoint_and_conflict(self):
+        fake = self.fake_tool('quint', """
+from pathlib import Path
+import sys
+assert Path('.raven').is_symlink() and Path('_apalache-out').is_symlink()
+Path('_apalache-out/marker').write_text('written')
+print('checker stdout')
+print('checker stderr', file=sys.stderr)
+sys.exit(23)
+""")
+        self.env['RAVEN_TOOL_QUINT'] = str(fake)
+        args = ('verify', 'spec.qnt', '--server-endpoint', 'localhost:12345')
+        result = self.quint(True, *args)
+        self.assertEqual(result.returncode, 23)
+        self.assertEqual(result.stdout, b'checker stdout\n')
+        self.assertEqual(result.stderr, b'checker stderr\n')
+        self.assertEqual((self.project / '_apalache-out/marker').read_text(), 'written')
+        paired = self.project / '_apalache-out'
+        paired.unlink()
+        self.stale_pair()
+        self.assert_conflict(self.quint(True, *args))
+        self.assertEqual((paired / 'sentinel').read_text(), 'keep')
+
+    def test_verify_reports_checker_start_failure_after_preparation(self):
+        self.env['RAVEN_TOOL_QUINT'] = str(self.base / 'missing-checker')
+        for alias in (False, True):
+            with self.subTest(alias=alias):
+                with tempfile.TemporaryDirectory(dir=self.base) as directory:
+                    self.project = Path(directory)
+                    result = self.quint(alias, 'verify', 'spec.qnt', '--server-endpoint',
+                                        'localhost:12345')
+                    self.assertEqual(result.returncode, 126, result.stderr)
+                    self.assertIn(b'cannot start', result.stderr)
+                    self.assertTrue((self.project / '.raven').is_symlink())
+                    self.assertTrue((self.project / '_apalache-out').is_symlink())
+
+    def test_verify_information_forms_leave_no_placement(self):
+        fake = self.fake_tool('quint', """
+import json, sys
+from pathlib import Path
+with Path('quint-log').open('a') as log:
+    print(json.dumps(sys.argv[1:]), file=log)
+sys.exit(19)
+""")
+        self.env['RAVEN_TOOL_QUINT'] = str(fake)
+        for alias in (False, True):
+            for stale in (False, True):
+                for args in (('verify',), ('verify', 'help'), ('verify', '--help'),
+                             ('verify', '--version')):
+                    with self.subTest(alias=alias, stale=stale, args=args):
+                        with tempfile.TemporaryDirectory(dir=self.base) as directory:
+                            self.project = Path(directory)
+                            if stale:
+                                self.stale_pair()
+                            self.assertEqual(self.quint(alias, *args).returncode, 19)
+                            self.assertEqual([json.loads(line) for line in
+                                              (self.project / 'quint-log').read_text().splitlines()],
+                                             [list(args)])
+                            self.assert_slots_unchanged(stale)
+
+    def test_verify_help_tokens_in_non_information_forms_reject_stale_output(self):
+        self.stale_pair()
+        fake = self.fake_tool('quint', "from pathlib import Path\nPath('checker-ran').touch()")
+        self.env['RAVEN_TOOL_QUINT'] = str(fake)
+        for alias in (False, True):
+            for args in (('verify', '--help', 'false'), ('verify', '--help', '--no-help'),
+                         ('verify', 'spec.qnt', '--', '--help')):
+                with self.subTest(alias=alias, args=args):
+                    self.assert_conflict(self.quint(alias, *args))
+                    self.assert_slots_unchanged(True)
+                    self.assertFalse((self.project / 'checker-ran').exists())
 
     def test_fallback_capture_survives_home_change(self):
         del self.env['RAVEN_BUILD_ROOT']
