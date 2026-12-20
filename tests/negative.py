@@ -44,6 +44,12 @@ def run() -> None:
         Path(bad).write_text('{"states":[]}\n', encoding="utf-8")
         h.expect_failure("missing states", [replay, bad])
 
+        Path(bad).write_text('{}\n', encoding="utf-8")
+        h.expect_failure("missing states", [replay, bad])
+
+        Path(bad).write_text('{"states":[{"op":"init","value":0,"amount":0},42]}\n', encoding="utf-8")
+        h.expect_failure("invalid trace", [replay, bad])
+
         bad_lean = h.path("Bad.lean")
         Path(bad_lean).write_text("theorem unfinished : False := by sorry\n", encoding="utf-8")
         h.expect_failure("sorry", [raven("raven-lean"), "prove", bad_lean])

@@ -51,50 +51,55 @@ legacy_numbers_valid :: proc(v: Json_Value) -> bool {
 }
 
 @(private = "file")
-validate_legacy_trace :: proc(root: Json_Value) -> bool {
+Legacy_Trace_Validation :: enum { Valid, Invalid, Missing_States }
+
+@(private = "file")
+validate_legacy_trace :: proc(root: Json_Value) -> Legacy_Trace_Validation {
     obj, ok := root.(Json_Object)
-    if !ok { return false }
+    if !ok { return .Invalid }
     for m in obj {
         switch m.key {
         case "#meta", "vars", "states", "loop":
-        case: return false
+        case: return .Invalid
         }
     }
     raw, found := legacy_object_get(obj, "states")
-    if !found { return false }
+    if !found { return .Missing_States }
     rows, is_array := raw.(Json_Array)
-    if !is_array || len(rows) == 0 { return false }
-    for row in rows { if _, valid := row.(Json_Object); !valid { return false } }
+    if !is_array { return .Invalid }
+    if len(rows) == 0 { return .Missing_States }
+    for row in rows { if _, valid := row.(Json_Object); !valid { return .Invalid } }
     if v, present := legacy_object_get(obj, "vars"); present {
         vars, valid := v.(Json_Array)
-        if !valid { return false }
+        if !valid { return .Invalid }
         for item, i in vars {
             name, is_string := item.(string)
-            if !is_string { return false }
-            for previous in vars[:i] { if prev, yes := previous.(string); yes && prev == name { return false } }
+            if !is_string { return .Invalid }
+            for previous in vars[:i] { if prev, yes := previous.(string); yes && prev == name { return .Invalid } }
         }
         for row in rows {
             fields := row.(Json_Object)
             for item in vars {
                 name := item.(string)
-                if name == "#meta" { return false }
-                if _, exists := legacy_object_get(fields, name); !exists { return false }
+                if name == "#meta" { return .Invalid }
+                if _, exists := legacy_object_get(fields, name); !exists { return .Invalid }
             }
             for field in fields {
                 if field.key == "#meta" { continue }
                 known := false
                 for item in vars { if item.(string) == field.key { known = true; break } }
-                if !known { return false }
+                if !known { return .Invalid }
             }
         }
     }
     if v, present := legacy_object_get(obj, "loop"); present {
         number, valid := v.(Json_Int)
-        if !valid { return false }
+        if !valid { return .Invalid }
         n, fits := to_int(Big_Int(number))
-        if !fits || n < 0 || n >= len(rows) { return false }
+        if !fits || n < 0 || n >= len(rows) { return .Invalid }
     }
-    return legacy_numbers_valid(root)
+    if !legacy_numbers_valid(root) { return .Invalid }
+    return .Valid
 }
 
 @(private = "file")
@@ -147,7 +152,12 @@ replay :: proc(model: Model($State), state: ^State, path: string) -> bool {
     defer mem.dynamic_arena_destroy(&arena)
     strict_root, strict_err := json_parse_legacy(bytes, mem.dynamic_arena_allocator(&arena))
     if strict_err != nil { fmt.eprintln(path, strict_err); return false }
-    if !validate_legacy_trace(strict_root) { fmt.eprintln(path, "invalid trace"); return false }
+    validation := validate_legacy_trace(strict_root)
+    if validation != .Valid {
+        if validation == .Missing_States { fmt.eprintln(path, "missing states")
+        } else { fmt.eprintln(path, "invalid trace") }
+        return false
+    }
     row_arena: mem.Dynamic_Arena
     mem.dynamic_arena_init(&row_arena, context.allocator, context.allocator)
     defer mem.dynamic_arena_destroy(&row_arena)
