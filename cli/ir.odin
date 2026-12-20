@@ -55,6 +55,23 @@ ir_is_command :: proc(cmd: string) -> bool {
 	return false
 }
 
+ir_read_source :: proc(path: string) -> (string, bool) {
+	when ODIN_OS == .Darwin {
+		f, err := os.open(path, {.Read, .Non_Blocking})
+		if err != nil { return "", false }
+		defer os.close(f)
+		info, stat_err := os.fstat(f, context.allocator)
+		if stat_err != nil { return "", false }
+		defer os.file_info_delete(info, context.allocator)
+		if info.type != .Regular { return "", false }
+		data, read_err := os.read_entire_file_from_file(f, context.allocator)
+		if read_err != nil { return "", false }
+		return string(data), true
+	} else {
+		return read_text(path)
+	}
+}
+
 // Fingerprint of the sources the worker depends on: the build flags and the path and
 // content of every .odin file below ir/. Content (not mtimes) decides, so copies, checkouts
 // and `touch` neither cause nor hide rebuilds.
@@ -63,11 +80,11 @@ ir_source_fingerprint :: proc() -> (fp: string, ok: bool) {
 	fnv_string(&h, IR_BUILD_FLAGS)
 	fnv_string(&h, IR_ATTRIBUTE)
 	files := make([dynamic]string)
-	if !walk_files("ir", ".odin", &files) {
+	if !walk_files("ir", ".odin", &files, include_file_links = ODIN_OS == .Darwin) {
 		return "", false
 	}
 	for rel in sorted(files[:]) {
-		text, read_ok := read_text(join_path("ir", rel))
+		text, read_ok := ir_read_source(join_path("ir", rel))
 		if !read_ok {
 			return "", false
 		}

@@ -472,7 +472,66 @@ test_inputs :: proc() {
 	check_int(r.code, 9, "lean failure code propagated")
 }
 
+test_ir_linked_sources :: proc() {
+	when ODIN_OS == .Darwin {
+		dir := fresh_dir("ir-linked")
+		make_fakes(dir, {"odin"})
+		write(fmt.aprintf("%s/vendor/raven/cmd.odin", dir), "cmd one")
+		write(fmt.aprintf("%s/vendor/raven/args.odin", dir), "args one")
+		write(fmt.aprintf("%s/vendor/raven/args2.odin", dir), "args two")
+		write(fmt.aprintf("%s/pkg/main.odin", dir), "package p\n")
+		os.make_directory_all(fmt.aprintf("%s/ir/cmd", dir))
+		os.make_directory_all(fmt.aprintf("%s/ir/args", dir))
+		cmd := fmt.aprintf("%s/ir/cmd/main.odin", dir)
+		args := fmt.aprintf("%s/ir/args/args.odin", dir)
+		check(os.symlink("../../vendor/raven/cmd.odin", cmd) == nil, "link cmd")
+		check(os.symlink("../../vendor/raven/args.odin", args) == nil, "link args")
+		log := fmt.aprintf("%s/log", dir)
+		env := []string{fmt.aprintf("RAVEN_TOOL_ODIN=%s/fake-odin", dir), fmt.aprintf("RAVEN_FAKE_LOG=%s", log)}
+		for step in 0..<6 {
+			if step == 2 { write(fmt.aprintf("%s/vendor/raven/cmd.odin", dir), "cmd two") }
+			if step == 4 {
+				os.remove(args)
+				check(os.symlink("../../vendor/raven/args2.odin", args) == nil, "retarget args")
+			}
+			r := exec({tool("raven-ir"), "check", "pkg"}, env, dir)
+			check_int(r.code, 0, "linked source check")
+			check_int(count_prefix(log_lines(log), "fake-odin\tbuild"), step / 2 + 1, "linked source rebuild and reuse")
+			check_int(count_prefix(log_lines(log), "raven-ir\tcheck"), step + 1, "worker dispatched")
+		}
+		alias := fmt.aprintf("%s/ir/alias", dir)
+		write(fmt.aprintf("%s/vendor/raven/extra.odin", dir), "ignored")
+		check(os.symlink("../vendor/raven", alias) == nil, "directory alias")
+		r := exec({tool("raven-ir"), "check", "pkg"}, env, dir)
+		check_int(r.code, 0, "directory alias ignored")
+		check_int(count_prefix(log_lines(log), "fake-odin\tbuild"), 3, "directory alias does not rebuild")
+		write(fmt.aprintf("%s/vendor/raven/extra.odin", dir), "ignored edit")
+		r = exec({tool("raven-ir"), "check", "pkg"}, env, dir)
+		check_int(r.code, 0, "directory alias target edit ignored")
+		check_int(count_prefix(log_lines(log), "fake-odin\tbuild"), 3, "directory alias target edit does not rebuild")
+		stamp := read(fmt.aprintf("%s/.raven/raven-ir.stamp", dir))
+		bad := fmt.aprintf("%s/ir/bad.odin", dir)
+		fifo := fmt.aprintf("%s/vendor/raven/pipe", dir)
+		check(make_test_fifo(fifo), "create FIFO")
+		targets := []string{"missing", "../vendor/raven", "../vendor/raven/pipe"}
+		for target in targets {
+			check(os.symlink(target, bad) == nil, "invalid link created")
+			before := len(log_lines(log))
+			r = exec({tool("raven-ir"), "check", "pkg"}, env, dir)
+			check(r.code != 0, "invalid link rejected")
+			check_contains(r.err, "cannot fingerprint ir/", "fingerprint diagnostic")
+			check_int(count_prefix(log_lines(log)[before:], "raven-ir\t"), 0, "invalid link does not dispatch")
+			check(read(fmt.aprintf("%s/.raven/raven-ir.stamp", dir)) == stamp, "stamp unchanged")
+			os.remove(bad)
+			r = exec({tool("raven-ir"), "check", "pkg"}, env, dir)
+			check_int(r.code, 0, "reuse after invalid link removed")
+			check_int(count_prefix(log_lines(log), "fake-odin\tbuild"), 3, "no rebuild after invalid link")
+		}
+	}
+}
+
 test_ir_wrapper :: proc() {
+	test_ir_linked_sources()
 	fmt.println("== ir wrapper: odin check flags, advanced flags, worker freshness (fake odin) ==")
 	dir := fresh_dir("ir-fresh")
 	make_fakes(dir, {"odin"})

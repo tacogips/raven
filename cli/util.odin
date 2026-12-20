@@ -12,6 +12,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 
+
 EXIT_FAILURE :: 1
 EXIT_USAGE :: 2
 EXIT_NOT_EXECUTABLE :: 126
@@ -269,7 +270,7 @@ read_text :: proc(path: string) -> (string, bool) {
 }
 
 // Relative paths (slash separated) of every regular file below `root` with the suffix.
-walk_files :: proc(root, suffix: string, out: ^[dynamic]string, prefix := "") -> bool {
+walk_files :: proc(root, suffix: string, out: ^[dynamic]string, prefix := "", include_file_links := false) -> bool {
 	infos, err := os.read_directory_by_path(root, -1, context.allocator)
 	if err != nil {
 		return false
@@ -278,11 +279,18 @@ walk_files :: proc(root, suffix: string, out: ^[dynamic]string, prefix := "") ->
 		rel := join_path(prefix, info.name) if prefix != "" else info.name
 		full := join_path(root, info.name)
 		if info.type == .Directory {
-			if !walk_files(full, suffix, out, rel) {
+			if !walk_files(full, suffix, out, rel, include_file_links) {
 				return false
 			}
 		} else if info.type == .Regular && strings.has_suffix(info.name, suffix) {
 			append(out, rel)
+		} else {
+			when ODIN_OS == .Darwin {
+				if include_file_links && info.type == .Symlink && strings.has_suffix(info.name, suffix) {
+					if !ir_link_is_regular(full) { return false }
+					append(out, rel)
+				}
+			}
 		}
 	}
 	return true
