@@ -247,7 +247,7 @@ cmd_ir :: proc(args: []string) -> int {
 	}
 
 	// The Odin compiler is the first gate: the source must be a valid Odin package.
-	if os.get_env_alloc("RAVEN_IR_NO_ODIN_CHECK", context.allocator) == "" {
+	if os.get_env_alloc("RAVEN_IR_NO_ODIN_CHECK", context.allocator) != "1" {
 		extra := ir_collection_flags(parsed.advanced)
 		operands := ir_check_operands(cmd, parsed)
 		for operand in operands {

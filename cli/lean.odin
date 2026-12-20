@@ -500,7 +500,9 @@ cmd_lean :: proc(args: []string) -> int {
 		return code
 	}
 	if command == "run" {
-		return run({bin})
+		bin_abs, err := os.get_absolute_path(bin, context.allocator)
+		if err != nil {return EXIT_FAILURE}
+		return run({bin_abs}, allow_tool_override = false)
 	}
 	return 0
 }

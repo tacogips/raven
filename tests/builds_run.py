@@ -96,3 +96,55 @@ print('builds run integration checks passed')
 
 import runpy
 runpy.run_path(str(ROOT / 'tests' / 'builds_run_edges.py'), run_name='__main__')
+
+# Prepared managed slots must not materialize a dangling alias target.
+with tempfile.TemporaryDirectory(prefix='placement aliases ', dir=ROOT / '.raven') as tmp:
+    base = Path(tmp).resolve()
+    for slot in ('.raven', '_apalache-out'):
+        for command in ('install', 'self-link'):
+            project = base / (slot.lstrip('._') + command)
+            project.mkdir()
+            env = {k: v for k, v in os.environ.items() if not k.startswith('RAVEN_')}
+            env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base),
+                       RAVEN_BUILD_ROOT=str(base / 'output'))
+            prepared = subprocess.run([str(RAVEN), 'builds', 'prepare'], cwd=project, env=env, capture_output=True, text=True)
+            assert prepared.returncode == 0, prepared.stderr
+            alias = project / 'alias'
+            alias.symlink_to(slot + '/missing')
+            links = {name: os.readlink(project / name) for name in ('.raven', '_apalache-out', 'alias')}
+            sentinel = (project / '.raven' / 'sentinel')
+            sentinel.write_text('safe')
+            for stale in (False, True):
+                current = env.copy()
+                if stale:
+                    current['RAVEN_BUILD_ROOT'] = str(base / 'other-output')
+                result = subprocess.run([str(RAVEN), command, 'alias'], cwd=project, env=current, capture_output=True, text=True)
+                assert result.returncode == 1 and ('output setup failed' if stale else 'cannot create') in result.stderr, result.stderr
+                assert {name: os.readlink(project / name) for name in links} == links
+                assert sentinel.read_text() == 'safe' and not (project / slot / 'missing').exists()
+                assert not (base / 'other-output').exists()
+
+# A case-equivalent regular file must remain intact on insensitive volumes.
+with tempfile.TemporaryDirectory(prefix='placement case ', dir=ROOT / '.raven') as tmp:
+    base = Path(tmp).resolve()
+    probe = base / 'CaseProbe'
+    probe.write_text('x')
+    insensitive = (base / 'caseprobe').exists()
+    if insensitive:
+        for slot in ('.raven', '_apalache-out'):
+            for command in ('install', 'self-link'):
+                for operand in (slot, slot.upper()):
+                    project = base / str(len(list(base.iterdir())))
+                    project.mkdir()
+                    occupied = project / slot.upper()
+                    occupied.write_text('sentinel')
+                    env = {k: v for k, v in os.environ.items() if not k.startswith('RAVEN_')}
+                    output = base / (project.name + '-output')
+                    env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base), RAVEN_BUILD_ROOT=str(output))
+                    result = subprocess.run([str(RAVEN), command, operand + '/child'], cwd=project, env=env, text=True, capture_output=True)
+                    assert result.returncode == 1 and 'output setup failed' in result.stderr, result.stderr
+                    assert occupied.read_text() == 'sentinel' and not output.exists()
+                    peer = '_apalache-out' if slot == '.raven' else '.raven'
+                    assert not os.path.lexists(project / peer)
+    else:
+        print('case-insensitive placement checks skipped: case-sensitive filesystem')

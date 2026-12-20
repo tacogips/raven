@@ -134,3 +134,26 @@ with tempfile.TemporaryDirectory(prefix='lean run ', dir=ROOT / '.raven') as tmp
     assert (retained / 'Bad.lean').is_file()
     assert (retained / 'Core.lean').is_file() and (retained / 'olean' / 'Core.olean').is_file()
 print('managed Lean run check passed')
+
+# Execute the artifact just built even when its bare name has a tool override.
+with tempfile.TemporaryDirectory(prefix='lean binary ', dir=ROOT / '.raven') as tmp:
+    base = Path(tmp).resolve()
+    shutil.copytree(ROOT / 'lean-odin', base / 'lean-odin')
+    (base / 'proofs').mkdir()
+    shutil.copy(ROOT / 'proofs' / 'Verified.lean', base / 'proofs' / 'Verified.lean')
+    package = base / 'appsrc'
+    package.mkdir()
+    source = package / 'main.odin'
+    source.write_text('package main\nimport "core:fmt"\nimport "core:os"\nmain :: proc() { fmt.println("built marker"); os.exit(37) }\n')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('RAVEN_LEAN_', 'RAVEN_TOOL_', 'RAVEN_RUN_'))}
+    env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base),
+               RAVEN_BUILD_ROOT=str(base / 'build'), RAVEN_LEAN_BIN='bare_app',
+               RAVEN_TOOL_BARE_APP=str(base / 'missing'))
+    key = 'RAVEN_TOOL_' + str(base / 'bare_app').upper().replace('-', '_').replace('.', '_')
+    env[key] = str(base / 'missing')
+    command = [str(RAVEN), 'lean', 'run', 'proofs/Verified.lean', 'appsrc']
+    result = subprocess.run(command, cwd=base, env=env, text=True, capture_output=True)
+    assert result.returncode == 37 and 'built marker' in result.stdout, (result.returncode, result.stdout, result.stderr)
+    source.write_text('package main\nmain :: proc() { invalid_name() }\n')
+    result = subprocess.run(command, cwd=base, env=env, text=True, capture_output=True)
+    assert result.returncode == 1 and 'invalid_name' in result.stderr and 'built marker' not in result.stdout, (result.returncode, result.stdout, result.stderr)

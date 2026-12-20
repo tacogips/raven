@@ -120,8 +120,12 @@ def read_log(path: Path, tree: Path) -> list:
     for line in path.read_text().splitlines():
         entry = json.loads(normalize(line, tree))
         args = entry["args"]
-        if (entry["tool"] == "quint" and args[:-1] == [
-                "verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--server-endpoint"]):
+        generated_endpoint_prefixes = [
+            ["verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--server-endpoint"],
+            ["verify", "sp ace/gen.qnt", "--backend", "tlc", "--invariant", "a b", "--server-endpoint"],
+            ["verify", "", "--x", "--server-endpoint"],
+        ]
+        if entry["tool"] == "quint" and args[:-1] in generated_endpoint_prefixes:
             match = re.fullmatch(r"localhost:([1-9][0-9]{0,4})", args[-1])
             if match and int(match[1]) <= 65535 and int(match[1]) != 8822:
                 args[-1] = "localhost:<port>"

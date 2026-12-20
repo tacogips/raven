@@ -110,6 +110,31 @@ with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
         if expected == 1:
             assert b"Unknown library collection" in result.stderr, result.stderr
 
+# Only the documented literal 1 disables the real compiler gate.
+with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
+    gate_env = os.environ.copy()
+    for key in list(gate_env):
+        if key.startswith('RAVEN_TOOL_') or key in ('RAVEN_ODIN_FLAGS', 'RAVEN_IR_NO_ODIN_CHECK'):
+            gate_env.pop(key, None)
+    gate_env['RAVEN_SPEC_ROOT'] = directory
+    source = 'tests/parity_native/packages/02_slices'
+    compiler = subprocess.run(['odin', 'check', source, '-no-entry-point',
+                               '-collection:raven=' + directory,
+                               '-custom-attribute:raven_checked,raven_wrap'],
+                              cwd=root, env=gate_env, capture_output=True)
+    assert compiler.returncode != 0 and b'raven:spec' in compiler.stderr
+    for value in (None, '0', '1'):
+        current = gate_env.copy()
+        if value is not None:
+            current['RAVEN_IR_NO_ODIN_CHECK'] = value
+        result = subprocess.run([str(cli), 'ir', 'check', '--fragment=advanced', source],
+                                cwd=root, env=current, capture_output=True)
+        if value == '1':
+            assert result.returncode == 0 and b'ok' in result.stdout, (result.returncode, result.stderr)
+        else:
+            assert result.returncode == compiler.returncode and not result.stdout, (result.returncode, result.stderr)
+            assert b'raven:spec' in result.stderr, result.stderr
+
 # A fresh worker can be read under a conflicting placement, but writers and bad
 # invocations must leave both the worker and placement untouched.
 with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
