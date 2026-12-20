@@ -5,6 +5,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 
 QUINT_USAGE :: `raven-quint check|simulate|test [spec [invariant [traces [steps [seed]]]]]
@@ -13,7 +14,10 @@ raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC [quint verify options]
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
-RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)`
+RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)
+Successful test traces are removed after replay by default.
+Retained evidence is in the printed ITF directory.
+RAVEN_QUINT_KEEP_ALL=1 retains successful test traces`
 
 // Resolve only the helper. Manifest, trace, runner and output paths belong
 // to the caller and must keep their original working directory.
@@ -141,10 +145,13 @@ cmd_quint :: proc(args: []string) -> int {
 	if !is_positive_int(count_s) || !is_positive_int(steps_s) {
 		return fail(EXIT_USAGE, "traces and steps must be positive integers (got %q, %q)", count_s, steps_s)
 	}
+	// Preserve the existing CLI count and generator verdict. Overflow must
+	// never authorize cleanup, even if the wrapped count matches the files.
 	count := 0
 	for c in transmute([]byte)count_s {
 		count = count * 10 + int(c - '0')
 	}
+
 	if !mkdir_p(".raven") {
 		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
@@ -152,6 +159,19 @@ cmd_quint :: proc(args: []string) -> int {
 	if dir_err != nil {
 		return fail(EXIT_FAILURE, "cannot create a trace directory under .raven: %v", dir_err)
 	}
+	cleanup := cmd == "test" && os.get_env_alloc("RAVEN_QUINT_KEEP_ALL", context.allocator) != "1"
+	owner: Trace_Owner
+	owned := false
+	if cleanup {
+		if _, ok := strconv.parse_int(count_s, 10); ok {
+			owner, owned = trace_owner(dir)
+			if owned {
+				entries, read_err := os.read_directory_by_path(owner.dir, -1, context.allocator)
+				owned = read_err == nil && len(entries) == 0
+			}
+		}
+	}
+
 	fmt.printfln("ITF directory %s (seed %s)", dir, seed)
 	code := run(
 		{
@@ -193,8 +213,135 @@ cmd_quint :: proc(args: []string) -> int {
 		fmt.eprintln("Incomplete trace set")
 		return 1
 	}
-	if cmd == "test" {
-		return run_with_runner(sorted(files[:]), false)
+	if cmd != "test" {
+		return 0
 	}
-	return 0
+
+	// Keep the runner's original paths even when output is on another volume.
+	inventory: []os.File_Info
+	ready := false
+	if owned && trace_owner_matches(owner) {
+		inventory, ready = trace_inventory(owner.dir, files[:])
+	}
+	code = run_with_runner(sorted(files[:]), false)
+	if code == 0 && cleanup {
+		if ready {
+			cleanup_test_traces(owner, files[:], inventory)
+		} else {
+			fmt.eprintfln("Trace cleanup skipped: %s", dir)
+		}
+	}
+	return code
+}
+
+Trace_Owner :: struct {
+	dir: string,
+	placement, parent, child: os.File_Info,
+}
+
+// Resolve the supported checkout link once. Check every target component
+// before using the resulting path, and never adopt a replacement directory.
+trace_owner :: proc(dir: string) -> (Trace_Owner, bool) {
+	placement, err := os.lstat(".raven", context.allocator)
+	if err != nil || placement.inode == 0 {
+		return {}, false
+	}
+	root := ".raven"
+	if placement.type == .Symlink {
+		target, link_err := os.read_link(".raven", context.allocator)
+		if link_err != nil || target == "" {
+			return {}, false
+		}
+		root = "/" if strings.has_prefix(target, "/") else "."
+		for part in strings.split(target, "/") {
+			if part == "" || part == "." {continue}
+			root = join_path(root, part)
+			component, e := os.lstat(root, context.allocator)
+			if e != nil || component.type != .Directory {
+				return {}, false
+			}
+		}
+	} else if placement.type != .Directory {
+		return {}, false
+	}
+
+	parent, parent_err := os.lstat(root, context.allocator)
+	if parent_err != nil || parent.type != .Directory || parent.inode == 0 {
+		return {}, false
+	}
+	name := basename(dir)
+	if !strings.has_prefix(name, "traces.") || dirname(dir) != ".raven" {
+		return {}, false
+	}
+	path := join_path(root, name)
+	child, child_err := os.lstat(path, context.allocator)
+	if child_err != nil || child.type != .Directory || child.inode == 0 {
+		return {}, false
+	}
+	return Trace_Owner{path, placement, parent, child}, true
+}
+
+same_trace_node :: proc(a, b: os.File_Info) -> bool {
+	return a.device == b.device && a.inode == b.inode && a.type == b.type
+}
+
+trace_owner_matches :: proc(owner: Trace_Owner) -> bool {
+	current, ok := trace_owner(join_path(".raven", basename(owner.dir)))
+	return ok && current.dir == owner.dir &&
+	       same_trace_node(current.placement, owner.placement) &&
+	       same_trace_node(current.parent, owner.parent) &&
+	       same_trace_node(current.child, owner.child)
+}
+
+// Require exactly the generated sequence. Index by number so sorting the
+// replay argv never changes the order of the snapshots. Both scans are O(n).
+trace_inventory :: proc(dir: string, files: []string) -> ([]os.File_Info, bool) {
+	entries, err := os.read_directory_by_path(dir, -1, context.allocator)
+	if err != nil || len(files) == 0 || len(entries) != len(files) {
+		return nil, false
+	}
+	inventory := make([]os.File_Info, len(files))
+	for file in files {
+		name := basename(file)
+		i, ok := strconv.parse_int(strings.trim_suffix(name, ".itf.json"), 10)
+		if !ok || i < 0 || i >= len(files) || inventory[i].inode != 0 ||
+		   name != fmt.tprintf("%d.itf.json", i) {
+			return nil, false
+		}
+		info, stat_err := os.lstat(join_path(dir, name), context.allocator)
+		if stat_err != nil || info.type != .Regular || info.inode == 0 {
+			return nil, false
+		}
+		inventory[i] = info
+	}
+	return inventory, true
+}
+
+cleanup_test_traces :: proc(owner: Trace_Owner, files: []string, before: []os.File_Info) {
+	if !trace_owner_matches(owner) {
+		fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
+		return
+	}
+	after, ok := trace_inventory(owner.dir, files)
+	if !ok || len(before) != len(after) {
+		fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
+		return
+	}
+	for item, i in after {
+		old := before[i]
+		if !same_trace_node(item, old) || item.size != old.size ||
+		   item.modification_time != old.modification_time {
+			fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
+			return
+		}
+	}
+	for info in before {
+		if os.remove(info.fullpath) != nil {
+			fmt.eprintfln("Trace cleanup incomplete: %s", owner.dir)
+			return
+		}
+	}
+	if os.remove(owner.dir) != nil {
+		fmt.eprintfln("Trace cleanup incomplete: %s", owner.dir)
+	}
 }

@@ -168,6 +168,8 @@ run = [
   "odin run tests/cli -out:.raven/cli_tests",
   "python tests/runner_isolation.py",
   "python tests/runner_isolation_matrix.py",
+  "python tests/retention_external.py",
+  "python tests/retention_faults.py",
 ]
 
 [tasks."test:native"]

@@ -111,7 +111,13 @@ raven-quint test specs/counter.qnt safe 10 30 42
 
 The standalone Quint CLI ships with its runtime. Simulation and test use the
 Rust evaluator. The last three arguments select trace count, step bound and
-seed. Each run prints a fresh directory. Use `raven-quint replay PATH.itf.json`
+seed. Each run prints a fresh directory. Successful `test` runs remove their
+trace files and their empty directory after replay when cleanup checks pass. Set
+`RAVEN_QUINT_KEEP_ALL=1` to retain them. The printed directory locates retained
+failed or incomplete test evidence. Simulation traces are retained. Cleanup
+can also skip a successful run when its inventory or ownership is uncertain.
+Old agent working copies and evidence can contain uncommitted work or failure
+reproductions and must not be cleared wholesale. Use `raven-quint replay PATH.itf.json`
 to repeat a trace or `raven-quint shrink PATH.itf.json NEW.itf.json` to save
 the shortest failing prefix of a deterministic step mismatch.
 

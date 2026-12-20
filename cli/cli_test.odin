@@ -1,5 +1,7 @@
 package main
 
+import "core:fmt"
+import "core:os"
 import "core:testing"
 
 @(test)
@@ -130,4 +132,31 @@ test_fnv_separates_fields :: proc(t: ^testing.T) {
 	fnv_string(&b, "a")
 	fnv_string(&b, "bc")
 	testing.expect(t, a.h != b.h)
+}
+
+@(test)
+test_trace_inventory_rejects_extra_and_link :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp(".raven", "inventory.", context.allocator)
+	testing.expect(t, err == nil)
+	if err != nil {return}
+	defer os.remove_all(dir)
+	path := fmt.aprintf("%s/0.itf.json", dir)
+	extra := fmt.aprintf("%s/notes", dir)
+	testing.expect(t, os.write_entire_file(path, string("trace")) == nil)
+	_, ok := trace_inventory(dir, {path})
+	testing.expect(t, ok)
+	// A complete-looking set with a gap is not the generated sequence.
+	gap := fmt.aprintf("%s/1.itf.json", dir)
+	testing.expect(t, os.rename(path, gap) == nil)
+	_, ok = trace_inventory(dir, {gap})
+	testing.expect(t, !ok)
+	testing.expect(t, os.rename(gap, path) == nil)
+	testing.expect(t, os.write_entire_file(extra, string("user data")) == nil)
+	_, ok = trace_inventory(dir, {path})
+	testing.expect(t, !ok)
+	_ = os.remove(extra)
+	_ = os.remove(path)
+	testing.expect(t, os.symlink("missing", path) == nil)
+	_, ok = trace_inventory(dir, {path})
+	testing.expect(t, !ok)
 }

@@ -12,6 +12,12 @@ retain the failing ITF path and seed. Use `raven-quint shrink INPUT NEW_FILE` fo
 deterministic step failures. Replay the shortened file before and after fixing
 the implementation and keep it as a regression case.
 
+A successful `raven-quint test` reclaims its own traces after replay. For
+a downstream check that reads them, scope `RAVEN_QUINT_KEEP_ALL=1` to that
+invocation. Use its printed directory and seed. Failed tests and
+`raven-quint simulate` keep their evidence. A parallel test may be writing
+to a neighboring directory.
+
 For typed models, start from examples/kv_lease/raven.model.json. Map every input
 and observable to its Quint declaration. Run `mise exec -- raven-quint codegen
 examples/kv_lease/raven.model.json` after editing the schema. Review the generated

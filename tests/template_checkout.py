@@ -56,7 +56,8 @@ def main():
         subprocess.run(["mise", "trust", "mise.toml"], cwd=project, env=env, check=True)
         try:
             subprocess.run(["mise", "install"], cwd=project, env=env, check=True)
-            subprocess.run(["mise", "run", "test"], cwd=project, env=env, check=True)
+            test_env = dict(env, RAVEN_QUINT_KEEP_ALL="1")
+            subprocess.run(["mise", "run", "test"], cwd=project, env=test_env, check=True)
             check_generated(project, output)
         finally:
             subprocess.run(["mise", "trust", "--untrust", "mise.toml"], cwd=project, env=env, check=True)
