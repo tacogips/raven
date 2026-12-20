@@ -168,6 +168,7 @@ run = [
   "odin test cli -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false",
   "odin run tests/cli -out:.raven/cli_tests",
   "python -B tests/builds_run.py",
+  "python -B tests/lean_run.py",
   "python -B tests/placement_cli.py",
   "python tests/runner_isolation.py",
   "python tests/runner_isolation_matrix.py",
