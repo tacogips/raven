@@ -145,19 +145,12 @@ contract_replay_trace :: proc(c: Contract($S, $E, $A), tr: ^Trace, path: string,
 
 contract_replay_file :: proc(c: Contract($S, $E, $A), path: string, f: ^Failure) -> bool {
     f^ = {}
+    scratch: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&scratch)
+    context.temp_allocator = mem.dynamic_arena_allocator(&scratch)
     tr: Trace
-    derr, oerr := read_trace(&tr, path, context.allocator)
-    if oerr != nil {
-        set_failure(f, .Read, 0, "-", "", fmt.tprintf("%v", oerr))
-        f.path = fmt.aprintf("%s", path)
-        return false
-    }
-    if derr != nil {
-        set_failure(f, .Parse, 0, "-", "", error_string(derr))
-        f.path = fmt.aprintf("%s", path)
-        free_all(context.temp_allocator)
-        return false
-    }
+    if !read_file_or_failure(&tr, path, f) { return false }
     defer destroy_trace(&tr)
     return contract_replay_trace(c, &tr, path, f)
 }

@@ -2,6 +2,11 @@
 package quint_odin
 
 import "core:mem"
+import "core:math"
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:strings"
 import "core:testing"
 
 // A tiny hand-decoded model exercising Driver without generated code.
@@ -187,4 +192,317 @@ test_duplicate_expected_set :: proc(t: ^testing.T) {
     defer delete(diffs)
     testing.expect(t, !check_set(&diffs, "tags", []int{1, 1}, []int{1, 2}))
     testing.expect(t, !value_equal(Set{true, true}, Set{true, false}))
+}
+
+@(private = "file")
+Scratch_Probe :: struct { backing: mem.Allocator, free_all_count: int }
+
+@(private = "file")
+scratch_probe_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+    probe := cast(^Scratch_Probe)data
+    if mode == .Free_All { probe.free_all_count += 1 }
+    return probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+// Exercise the public file entry points before any model callbacks are reached.
+@(test)
+test_file_failures_classification_and_ownership :: proc(t: ^testing.T) {
+    dir, dir_err := os.make_directory_temp("", "raven-file-failures-", context.allocator)
+    testing.expect(t, dir_err == nil)
+    if dir_err != nil { return }
+    defer delete(dir)
+    defer os.remove(dir)
+
+    fixtures := []struct { text: string, kind: Failure_Kind, detail: string } {
+        {`{"vars":["x","y"],"states":[{"x":1}]}`, .Decode, "y"},
+        {`{"vars":["x"],"states":[{"x":1,"y":2}]}`, .Decode, "y"},
+        {`{"vars":["states"],"states":[{}]}`, .Decode, "states"},
+        {`{"vars":["x"]}`, .Parse, "states"},
+        {`{"states":[`, .Parse, "Syntax: unexpected end of input"},
+        {`{"vars":["x","y"],"states":[{"x":null}]}`, .Parse, "Type_Mismatch"},
+    }
+    for contract in ([]bool{false, true}) {
+        owned: mem.Tracking_Allocator
+        mem.tracking_allocator_init(&owned, context.allocator)
+        defer mem.tracking_allocator_destroy(&owned)
+        scratch_track: mem.Tracking_Allocator
+        mem.tracking_allocator_init(&scratch_track, context.allocator)
+        defer mem.tracking_allocator_destroy(&scratch_track)
+        scratch: mem.Dynamic_Arena
+        mem.dynamic_arena_init(&scratch, mem.tracking_allocator(&scratch_track), mem.tracking_allocator(&scratch_track))
+        context.allocator = mem.tracking_allocator(&owned)
+        probe := Scratch_Probe{backing = mem.dynamic_arena_allocator(&scratch)}
+        context.temp_allocator = mem.Allocator{procedure = scratch_probe_proc, data = &probe}
+        canary := make([]byte, 32, context.temp_allocator)
+        for &b in canary { b = 0x5a }
+        scratch_count := len(scratch_track.allocation_map)
+        first, second: Failure
+        for fixture, i in fixtures {
+            path := fmt.aprintf("%s/%d-%d.json", dir, (1 if contract else 0), i, allocator = owned.backing)
+            write_err := os.write_entire_file(path, transmute([]byte)fixture.text)
+            testing.expect(t, write_err == nil)
+            f: Failure
+            ok := false
+            if contract {
+                c: Contract(Toy_State, Toy_Expected, Toy_Action)
+                ok = contract_replay_file(c, path, &f)
+            } else {
+                ok = replay_file(toy_driver(), path, &f)
+            }
+            testing.expect(t, !ok)
+            testing.expect_value(t, f.kind, fixture.kind)
+            testing.expect_value(t, f.path, path)
+            testing.expectf(t, strings.contains(f.detail, fixture.detail), "unexpected detail: %s", f.detail)
+            testing.expect_value(t, len(scratch_track.allocation_map), scratch_count)
+            testing.expect_value(t, len(scratch_track.bad_free_array), 0)
+            testing.expect_value(t, probe.free_all_count, 0)
+            if i == 0 { first = f } else if i == 1 { second = f } else { destroy_failure(&f) }
+            os.remove(path)
+            delete(path, owned.backing)
+        }
+        missing := fmt.aprintf("%s/missing.json", dir, allocator = owned.backing)
+        f: Failure
+        if contract {
+            c: Contract(Toy_State, Toy_Expected, Toy_Action)
+            testing.expect(t, !contract_replay_file(c, missing, &f))
+        } else {
+            testing.expect(t, !replay_file(toy_driver(), missing, &f))
+        }
+        testing.expect_value(t, f.kind, Failure_Kind.Read)
+        testing.expect_value(t, f.path, missing)
+        destroy_failure(&f)
+        delete(missing, owned.backing)
+        extra := make([]byte, 32, context.temp_allocator)
+        for &b in extra { b = 0xa5 }
+        for b in canary { testing.expect_value(t, b, byte(0x5a)) }
+        first_path := fmt.aprintf("%s/%d-0.json", dir, (1 if contract else 0), allocator = owned.backing)
+        second_path := fmt.aprintf("%s/%d-1.json", dir, (1 if contract else 0), allocator = owned.backing)
+        testing.expect_value(t, first.path, first_path)
+        testing.expect_value(t, first.detail, "Missing_Field: y (offset 0)")
+        testing.expect_value(t, second.path, second_path)
+        testing.expect_value(t, second.detail, "Unexpected_Field: y (offset 0)")
+        testing.expect_value(t, probe.free_all_count, 0)
+        delete(first_path, owned.backing)
+        delete(second_path, owned.backing)
+        destroy_failure(&first)
+        destroy_failure(&second)
+        testing.expect_value(t, len(owned.allocation_map), 0)
+        testing.expect_value(t, len(owned.bad_free_array), 0)
+        mem.dynamic_arena_destroy(&scratch)
+        testing.expect_value(t, len(scratch_track.allocation_map), 0)
+        testing.expect_value(t, len(scratch_track.bad_free_array), 0)
+        context.allocator = owned.backing
+        context.temp_allocator = scratch_track.backing
+    }
+}
+
+@(private = "file")
+Legacy_Probe :: struct { actions, comparisons, sentinel: int, reject, values: bool }
+@(private = "file")
+legacy_probe_action :: proc(s: ^Legacy_Probe, row: Row) -> bool { s.actions += 1; s.sentinel += 1; return !s.reject }
+@(private = "file")
+legacy_probe_match :: proc(s: ^Legacy_Probe, row: Row) -> bool { s.comparisons += 1; return true }
+
+@(test)
+test_public_replay_rejects_duplicate_keys_before_dispatch :: proc(t: ^testing.T) {
+    dir, err := os.make_directory_temp("", "raven-replay-", context.allocator)
+    testing.expect(t, err == nil)
+    if err != nil { return }
+    defer delete(dir)
+    defer os.remove(dir)
+    path := fmt.aprintf("%s/trace.json", dir)
+    defer delete(path)
+    defer os.remove(path)
+    actions := make(map[string]proc(^Legacy_Probe, Row) -> bool)
+    defer delete(actions)
+    actions["init"] = legacy_probe_action
+    actions["step"] = legacy_probe_action
+    model := Model(Legacy_Probe){actions = actions, selector = "op", matches = legacy_probe_match}
+    fixtures := []string {
+        `{"states":[{"op":"init"}],"states":[{"op":"init"}]}`,
+        `{"states":[{"op":"init"},{"op":"step","value":0,"\u0076alue":0}]}`,
+        `{"states":[{"op":"init"},{"op":"step","value":18446744073709551616}]}`,
+        `{"states":[{"op":"init","value":-0}]}`,
+        `{"vars":["op","value"],"states":[{"op":"init"}]}`,
+        `{"vars":["op","#meta"],"states":[{"op":"init","#meta":{}}]}`,
+        "{\"states\":[{\"op\":\"init\"}]}\x00",
+        `{"states":[{"op":"init"}]} garbage`,
+        `{"states":[{"op":"init"}]}{"states":[{"op":"init"}]}`,
+        `{"states":[{"op":"init"}],"loop":1}`,
+        `{"states":[{"op":"init"}],"unknown":0}`,
+        `{"states":[]}`,
+        `{"states":[{"op":"init","value":0,"value":0}]}`,
+        `{"states":[{"op":"init","value":0,"\u0076alue":0}]}`,
+        `{"states":[{"op":"init","value":{"#bigint":"0","#bigint":"0"}}]}`,
+    }
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    controls := []string {
+        `{"states":[{"op":"init"}]}`,
+        `{"states":[{"op":"init"},{"op":"step","value":0}]}`,
+        `{"states":[{"op":"init"},{"op":"step","value":1}]}`,
+        `{"states":[{"op":"init","value":0}]}`,
+        `{"vars":["op","value"],"states":[{"op":"init","value":0}]}`,
+        `{"vars":["op"],"states":[{"op":"init","#meta":{}}]}`,
+        `{"states":[{"op":"init"}]}`, `{"states":[{"op":"init"}]}`, `{"states":[{"op":"init"}]}`,
+        `{"states":[{"op":"init"}],"loop":0}`, `{"states":[{"op":"init"}]}`,
+        `{"states":[{"op":"init"}]}`, `{"states":[{"op":"init","value":0}]}`,
+        `{"states":[{"op":"init","value":0}]}`, `{"states":[{"op":"init","value":{"#bigint":"0"}}]}`,
+    }
+    for fixture, i in fixtures {
+        testing.expect(t, os.write_entire_file(path, transmute([]byte)fixture) == nil)
+        state := Legacy_Probe{sentinel = 41}
+        context.allocator = mem.tracking_allocator(&track)
+        testing.expect(t, !replay(model, &state, path))
+        context.allocator = track.backing
+        testing.expect_value(t, state.actions, 0)
+        testing.expect_value(t, state.comparisons, 0)
+        testing.expect_value(t, state.sentinel, 41)
+        testing.expect_value(t, len(track.allocation_map), 0)
+        testing.expect_value(t, len(track.bad_free_array), 0)
+        testing.expect(t, os.write_entire_file(path, transmute([]byte)controls[i]) == nil)
+        state = Legacy_Probe{sentinel = 41}
+        context.allocator = mem.tracking_allocator(&track)
+        testing.expect(t, replay(model, &state, path))
+        context.allocator = track.backing
+        count := 1
+        if i == 1 || i == 2 { count = 2 }
+        testing.expect_value(t, state.actions, count)
+        testing.expect_value(t, state.comparisons, count)
+        testing.expect_value(t, state.sentinel, 41 + count)
+        testing.expect_value(t, len(track.allocation_map), 0)
+        testing.expect_value(t, len(track.bad_free_array), 0)
+    }
+}
+
+@(private = "file")
+legacy_values_action :: proc(s: ^Legacy_Probe, row: Row) -> bool {
+    n, ok := integer(row["large"])
+    lo, ok_lo := integer(row["lo"])
+    hi, ok_hi := integer(row["hi"])
+    tagged, ok_tag := integer(row["tag"])
+    nested, ok_nested := row["nested"].(json.Array)
+    fraction, ok_fraction := row["fraction"].(f64)
+    exponent, ok_exponent := row["exponent"].(f64)
+    overflow, ok_overflow := row["overflow"].(f64)
+    valid_null := false
+    if ok_nested && len(nested) == 1 { _, valid_null = nested[0].(json.Null) }
+    op, ok_op := row["op"].(string)
+    s.values = s.values && ok && n == 9007199254740993 && ok_lo && lo == -9223372036854775807-1 && ok_hi && hi == 9223372036854775807 && ok_tag && tagged == -42 && valid_null && ok_fraction && fraction == 1.25 && ok_exponent && exponent == 100.0 && ok_overflow && math.is_inf(overflow, 1) && ok_op && ((s.actions == 0 && op == "init") || (s.actions == 1 && op == "step")) && s.comparisons == s.actions
+    s.actions += 1
+    return !s.reject
+}
+
+@(test)
+test_public_replay_values_and_cleanup :: proc(t: ^testing.T) {
+    dir, err := os.make_directory_temp("", "raven-values-", context.allocator)
+    testing.expect(t, err == nil)
+    if err != nil { return }
+    defer delete(dir)
+    defer os.remove(dir)
+    path := fmt.aprintf("%s/trace.json", dir)
+    defer delete(path)
+    defer os.remove(path)
+    fixture := `{"states":[{"op":"init","large":9007199254740993,"lo":-9223372036854775808,"hi":9223372036854775807,"tag":{"#bigint":"-42"},"nested":[null],"fraction":1.25,"exponent":1e2,"overflow":1e309},{"op":"step","large":9007199254740993,"lo":-9223372036854775808,"hi":9223372036854775807,"tag":{"#bigint":"-42"},"nested":[null],"fraction":1.25,"exponent":1e2,"overflow":1e309}]}`
+    testing.expect(t, os.write_entire_file(path, transmute([]byte)fixture) == nil)
+    actions := make(map[string]proc(^Legacy_Probe, Row) -> bool)
+    defer delete(actions)
+    actions["init"] = legacy_values_action
+    actions["step"] = legacy_values_action
+    model := Model(Legacy_Probe){actions = actions, selector = "op", matches = legacy_probe_match}
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    for reject in ([]bool{false, true}) {
+        state := Legacy_Probe{values = true, reject = reject}
+        context.allocator = mem.tracking_allocator(&track)
+        ok := replay(model, &state, path)
+        context.allocator = track.backing
+        testing.expect_value(t, ok, !reject)
+        testing.expect(t, state.values)
+        testing.expect_value(t, state.actions, 1 if reject else 2)
+        testing.expect_value(t, state.comparisons, 0 if reject else 2)
+        testing.expect_value(t, len(track.allocation_map), 0)
+        testing.expect_value(t, len(track.bad_free_array), 0)
+    }
+}
+
+@(private = "file")
+Replay_Deny :: struct {
+    backing: mem.Allocator,
+    enabled, denied: bool,
+    earlier: int,
+}
+
+@(private = "file")
+replay_deny_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+    d := cast(^Replay_Deny)data
+    #partial switch mode {
+    case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+        if strings.contains(loc.procedure, "legacy_convert") {
+            if size >= 150000 && d.enabled {
+                d.denied = true
+                return nil, .Out_Of_Memory
+            }
+
+        }
+    }
+    result, err := d.backing.procedure(d.backing.data, mode, size, alignment, old_memory, old_size, loc)
+    if err == nil && strings.contains(loc.procedure, "legacy_convert") && size >= 40000 && size < 150000 { d.earlier += 1 }
+    return result, err
+}
+
+@(test)
+test_public_replay_allocation_rollback :: proc(t: ^testing.T) {
+    dir, err := os.make_directory_temp("", "raven-replay-oom-", context.allocator)
+    testing.expect(t, err == nil)
+    if err != nil { return }
+    defer delete(dir)
+    defer os.remove(dir)
+    path := fmt.aprintf("%s/trace.json", dir)
+    defer delete(path)
+    defer os.remove(path)
+    prefix := `{"states":[{"op":"init","value":[`
+    middle := `0]},{"op":"step","value":[`
+    suffix := `0]}]}`
+    src := make([]byte, len(prefix) + 6000 + len(middle) + 20000 + len(suffix))
+    defer delete(src)
+    copy(src, prefix)
+    for i in 0 ..< 6000 { src[len(prefix)+i] = i % 2 == 0 ? '1' : ',' }
+    copy(src[len(prefix)+6000:], middle)
+    for i in 0 ..< 20000 { src[len(prefix)+6000+len(middle)+i] = i % 2 == 0 ? '1' : ',' }
+    copy(src[len(prefix)+6000+len(middle)+20000:], suffix)
+    testing.expect(t, os.write_entire_file(path, src) == nil)
+    actions := make(map[string]proc(^Legacy_Probe, Row) -> bool)
+    defer delete(actions)
+    actions["init"] = legacy_probe_action
+    actions["step"] = legacy_probe_action
+    model := Model(Legacy_Probe){actions = actions, selector = "op", matches = legacy_probe_match}
+    track: mem.Tracking_Allocator
+    mem.tracking_allocator_init(&track, context.allocator)
+    defer mem.tracking_allocator_destroy(&track)
+    deny := Replay_Deny{backing = mem.tracking_allocator(&track)}
+    alloc := mem.Allocator{procedure = replay_deny_proc, data = &deny}
+    state := Legacy_Probe{sentinel = 41}
+    context.allocator = alloc
+    ok := replay(model, &state, path)
+    context.allocator = track.backing
+    testing.expect(t, ok)
+    testing.expect_value(t, state.actions, 2)
+    testing.expect_value(t, state.comparisons, 2)
+    testing.expect_value(t, len(track.allocation_map), 0)
+    testing.expect_value(t, len(track.bad_free_array), 0)
+    deny.enabled = true
+    deny.earlier = 0
+    state = Legacy_Probe{sentinel = 41}
+    context.allocator = alloc
+    ok = replay(model, &state, path)
+    context.allocator = track.backing
+    testing.expect(t, !ok && deny.denied && deny.earlier > 0)
+    testing.expect_value(t, state.actions, 0)
+    testing.expect_value(t, state.comparisons, 0)
+    testing.expect_value(t, state.sentinel, 41)
+    testing.expect_value(t, len(track.allocation_map), 0)
+    testing.expect_value(t, len(track.bad_free_array), 0)
 }

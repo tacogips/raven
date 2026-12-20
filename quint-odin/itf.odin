@@ -300,7 +300,12 @@ fault_detail_buf: [512]byte
 
 // Parses an ITF trace. On error the trace is fully released and *t is zeroed.
 parse_trace :: proc(t: ^Trace, data: []byte, backing: mem.Allocator) -> Decode_Error {
-    err := parse_trace_inner(t, data, backing)
+    return parse_trace_marked(t, data, backing, nil)
+}
+
+@(private)
+parse_trace_marked :: proc(t: ^Trace, data: []byte, backing: mem.Allocator, row_mismatch: ^bool) -> Decode_Error {
+    err := parse_trace_inner(t, data, backing, row_mismatch)
     if f, failed := err.?; failed {
         // detail may borrow from the arena that is about to be released; copy it
         // (truncated) into a per-thread buffer that outlives the trace. It stays
@@ -314,7 +319,7 @@ parse_trace :: proc(t: ^Trace, data: []byte, backing: mem.Allocator) -> Decode_E
 }
 
 @(private = "file")
-parse_trace_inner :: proc(t: ^Trace, data: []byte, backing: mem.Allocator) -> (err: Decode_Error) {
+parse_trace_inner :: proc(t: ^Trace, data: []byte, backing: mem.Allocator, row_mismatch: ^bool) -> (err: Decode_Error) {
     t^ = {}
     mem.dynamic_arena_init(&t.arena, backing, backing)
     arena := mem.dynamic_arena_allocator(&t.arena)
@@ -372,12 +377,18 @@ parse_trace_inner :: proc(t: ^Trace, data: []byte, backing: mem.Allocator) -> (e
         for st in t.states {
             rec := st.(Record)
             for name in t.vars {
-                if _, found := record_get(rec, name); !found { return Decode_Fault{.Missing_Field, name, 0} }
+                if _, found := record_get(rec, name); !found {
+                    if row_mismatch != nil { row_mismatch^ = true }
+                    return Decode_Fault{.Missing_Field, name, 0}
+                }
             }
             for f in rec {
                 known := false
                 for name in t.vars { if name == f.name { known = true; break } }
-                if !known { return Decode_Fault{.Unexpected_Field, f.name, 0} }
+                if !known {
+                    if row_mismatch != nil { row_mismatch^ = true }
+                    return Decode_Fault{.Unexpected_Field, f.name, 0}
+                }
             }
         }
     }
@@ -403,10 +414,7 @@ destroy_trace :: proc(t: ^Trace) {
 }
 
 read_trace :: proc(t: ^Trace, path: string, backing: mem.Allocator) -> (err: Decode_Error, os_err: os.Error) {
-    data, rerr := os.read_entire_file(path, backing)
-    if rerr != nil { return {}, rerr }
-    defer delete(data, backing)
-    return parse_trace(t, data, backing), nil
+    return read_trace_marked(t, path, backing, nil)
 }
 
 // ---------------------------------------------------------------------------
@@ -539,4 +547,12 @@ error_string :: proc(e: Decode_Error) -> string {
     f, failed := e.?
     if !failed { return "ok" }
     return fmt.tprintf("%v: %s (offset %d)", f.kind, f.detail, f.offset)
+}
+
+@(private)
+read_trace_marked :: proc(t: ^Trace, path: string, backing: mem.Allocator, row_mismatch: ^bool) -> (Decode_Error, os.Error) {
+    data, err := os.read_entire_file(path, backing)
+    if err != nil { return {}, err }
+    defer delete(data, backing)
+    return parse_trace_marked(t, data, backing, row_mismatch), nil
 }

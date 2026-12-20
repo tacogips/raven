@@ -259,28 +259,33 @@ replay_trace :: proc(d: Driver($S, $E, $A), tr: ^Trace, path: string, f: ^Failur
     return true
 }
 
+// Reads a trace and constructs an owned public failure when reading or decoding fails.
+@(private)
+read_file_or_failure :: proc(tr: ^Trace, path: string, f: ^Failure) -> bool {
+    row_mismatch := false
+    derr, oerr := read_trace_marked(tr, path, context.allocator, &row_mismatch)
+    if oerr != nil {
+        set_failure(f, .Read, 0, "-", "", fmt.tprintf("%v", oerr))
+    } else if derr != nil {
+        kind := Failure_Kind.Parse
+        if row_mismatch { kind = .Decode }
+        set_failure(f, kind, 0, "-", "", error_string(derr))
+    } else {
+        return true
+    }
+    f.path = fmt.aprintf("%s", path)
+    return false
+}
+
 // Reads, decodes and replays one trace file.
 replay_file :: proc(d: Driver($S, $E, $A), path: string, f: ^Failure) -> bool {
     f^ = {}
+    scratch: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&scratch)
+    context.temp_allocator = mem.dynamic_arena_allocator(&scratch)
     tr: Trace
-    derr, oerr := read_trace(&tr, path, context.allocator)
-    if oerr != nil {
-        set_failure(f, .Read, 0, "-", "", fmt.tprintf("%v", oerr))
-        f.path = fmt.aprintf("%s", path)
-        return false
-    }
-    if derr != nil {
-        // A state that does not match the trace's declared "vars" is a decode
-        // failure of the state shape, not malformed JSON.
-        kind := Failure_Kind.Parse
-        if fault, _ := derr.?; (fault.kind == .Missing_Field && fault.detail != "states") || fault.kind == .Unexpected_Field {
-            kind = .Decode
-        }
-        set_failure(f, kind, 0, "-", "", error_string(derr))
-        f.path = fmt.aprintf("%s", path)
-        free_all(context.temp_allocator)
-        return false
-    }
+    if !read_file_or_failure(&tr, path, f) { return false }
     defer destroy_trace(&tr)
     return replay_trace(d, &tr, path, f)
 }

@@ -34,6 +34,13 @@ def run() -> None:
         files = h.traces("*.itf.json", 8)
         h.run([check, *files])
 
+        # Public legacy replay must report why strict parsing rejected the input.
+        replay = h.path("itf_replay")
+        h.run(["odin", "build", "tests/itf_replay", f"-out:{replay}"])
+        if h.run_to_log([replay, "tests/itf/bad_dup_key.json"]) != 0:
+            raise TestFailure("public replay accepted malformed input")
+        h.require_log(r"bad_dup_key.json.*Duplicate_Key")
+
         # Every malformed fixture must be rejected with the specific error kind.
         for fixture, pattern in REJECTS:
             if h.run_to_log([check, fixture]) == 0:

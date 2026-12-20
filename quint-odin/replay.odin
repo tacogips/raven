@@ -3,6 +3,8 @@ package quint_odin
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:mem"
+import "core:strings"
 import "core:strconv"
 
 @(private = "file")
@@ -26,6 +28,113 @@ integer :: proc(v: json.Value) -> (i64, bool) {
     return n, parsed && fmt.tprintf("%d", n) == s
 }
 
+@(private = "file")
+legacy_object_get :: proc(o: Json_Object, key: string) -> (Json_Value, bool) {
+    for m in o { if m.key == key { return m.value, true } }
+    return nil, false
+}
+
+@(private = "file")
+legacy_numbers_valid :: proc(v: Json_Value) -> bool {
+    #partial switch x in v {
+    case Json_Int:
+        text := string(x)
+        if strings.contains_any(text, ".eE") { return true }
+        _, ok := to_i64(Big_Int(text))
+        return ok
+    case Json_Array:
+        for item in x { if !legacy_numbers_valid(item) { return false } }
+    case Json_Object:
+        for member in x { if !legacy_numbers_valid(member.value) { return false } }
+    }
+    return true
+}
+
+@(private = "file")
+validate_legacy_trace :: proc(root: Json_Value) -> bool {
+    obj, ok := root.(Json_Object)
+    if !ok { return false }
+    for m in obj {
+        switch m.key {
+        case "#meta", "vars", "states", "loop":
+        case: return false
+        }
+    }
+    raw, found := legacy_object_get(obj, "states")
+    if !found { return false }
+    rows, is_array := raw.(Json_Array)
+    if !is_array || len(rows) == 0 { return false }
+    for row in rows { if _, valid := row.(Json_Object); !valid { return false } }
+    if v, present := legacy_object_get(obj, "vars"); present {
+        vars, valid := v.(Json_Array)
+        if !valid { return false }
+        for item, i in vars {
+            name, is_string := item.(string)
+            if !is_string { return false }
+            for previous in vars[:i] { if prev, yes := previous.(string); yes && prev == name { return false } }
+        }
+        for row in rows {
+            fields := row.(Json_Object)
+            for item in vars {
+                name := item.(string)
+                if name == "#meta" { return false }
+                if _, exists := legacy_object_get(fields, name); !exists { return false }
+            }
+            for field in fields {
+                if field.key == "#meta" { continue }
+                known := false
+                for item in vars { if item.(string) == field.key { known = true; break } }
+                if !known { return false }
+            }
+        }
+    }
+    if v, present := legacy_object_get(obj, "loop"); present {
+        number, valid := v.(Json_Int)
+        if !valid { return false }
+        n, fits := to_int(Big_Int(number))
+        if !fits || n < 0 || n >= len(rows) { return false }
+    }
+    return legacy_numbers_valid(root)
+}
+
+@(private = "file")
+legacy_convert :: proc(v: Json_Value, allocator: mem.Allocator) -> (json.Value, bool) {
+    switch x in v {
+    case Json_Null: return json.Null(nil), true
+    case bool: return x, true
+    case string: return x, true
+    case Json_Int:
+        text := string(x)
+        if strings.contains_any(text, ".eE") {
+            n, _ := strconv.parse_f64(text)
+            return n, true
+        }
+        n, ok := to_i64(Big_Int(text))
+        return n, ok
+    case Json_Array:
+        a: json.Array
+        a.allocator = allocator
+        if reserve(&a, len(x)) != nil { return nil, false }
+        for item in x {
+            value, ok := legacy_convert(item, allocator)
+            if !ok { return nil, false }
+            if _, err := append(&a, value); err != nil { return nil, false }
+        }
+        return a, true
+    case Json_Object:
+        o := make(json.Object, allocator=allocator)
+        for member in x {
+            value, ok := legacy_convert(member.value, allocator)
+            if !ok { return nil, false }
+            _, slot, inserted, insert_err := map_entry(&o, member.key)
+            if insert_err != nil || !inserted { return nil, false }
+            slot^ = value
+        }
+        return o, true
+    }
+    return nil, false
+}
+
 replay :: proc(model: Model($State), state: ^State, path: string) -> bool {
     bytes, err := read_trace_bytes(path, context.allocator)
     if err != nil {
@@ -33,12 +142,17 @@ replay :: proc(model: Model($State), state: ^State, path: string) -> bool {
         return false
     }
     defer delete(bytes)
-    root, parse_err := json.parse(bytes, .JSON, true)
-    if parse_err != nil {
-        fmt.eprintln(path, parse_err)
-        return false
-    }
-    defer json.destroy_value(root)
+    arena: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&arena, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&arena)
+    strict_root, strict_err := json_parse_legacy(bytes, mem.dynamic_arena_allocator(&arena))
+    if strict_err != nil { fmt.eprintln(path, strict_err); return false }
+    if !validate_legacy_trace(strict_root) { fmt.eprintln(path, "invalid trace"); return false }
+    row_arena: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&row_arena, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&row_arena)
+    root, converted := legacy_convert(strict_root, mem.dynamic_arena_allocator(&row_arena))
+    if !converted { fmt.eprintln(path, "cannot prepare trace"); return false }
     obj, valid := root.(Row)
     if !valid { return false }
     rows, ok := obj["states"].(json.Array)
@@ -46,16 +160,21 @@ replay :: proc(model: Model($State), state: ^State, path: string) -> bool {
         fmt.eprintln(path, "missing states or comparator")
         return false
     }
+    // Validate row selectors before invoking callbacks; handlers may change during replay.
     for item, index in rows {
         row, is_row := item.(Row)
-        if !is_row {
-            fmt.eprintln(path, "invalid state", index)
+        if !is_row { fmt.eprintln(path, "invalid row"); return false }
+        name, named := row[model.selector].(string)
+        if !named || (index == 0) != (name == "init") {
+            fmt.eprintln(path, "invalid row selector", index)
             return false
         }
-        name, named := row[model.selector].(string)
+    }
+    for item, index in rows {
+        row := item.(Row)
+        name := row[model.selector].(string)
         dispatch := model.actions[name]
-        if !named || (index == 0) != (name == "init") || dispatch == nil ||
-           !dispatch(state, row) || !model.matches(state, row) {
+        if dispatch == nil || !dispatch(state, row) || !model.matches(state, row) {
             fmt.eprintln(path, "step", index, "action", name, "expected", row)
             return false
         }

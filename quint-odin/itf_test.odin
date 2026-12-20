@@ -258,7 +258,7 @@ test_reject_duplicate_object_keys :: proc(t: ^testing.T) {
     expect_reject(t, `{"states":[],"states":[]}`, .Duplicate_Key)
     expect_reject(t, `{"states":[{"a":{"#set":[],"#set":[]}}]}`, .Duplicate_Key)
     // keys that differ only by escape spelling are the same key
-    expect_reject(t, `{"states":[{"a":1,"a":2}]}`, .Duplicate_Key)
+    expect_reject(t, `{"states":[{"a":1,"\u0061":2}]}`, .Duplicate_Key)
 }
 
 @(test)
@@ -379,20 +379,67 @@ test_reject_excessive_depth :: proc(t: ^testing.T) {
     expect_reject(t, string(buf[:n]), .Depth)
 }
 
+@(private = "file")
+Trace_Deny_Allocator :: struct {
+    backing: mem.Allocator,
+    successes: int,
+    deny: bool,
+    denied: bool,
+}
+
+@(private = "file")
+trace_deny_proc :: proc(
+    data: rawptr, mode: mem.Allocator_Mode, size, alignment: int,
+    old_memory: rawptr, old_size: int, loc := #caller_location,
+) -> ([]byte, mem.Allocator_Error) {
+    d := cast(^Trace_Deny_Allocator)data
+    #partial switch mode {
+    case .Alloc, .Alloc_Non_Zeroed:
+        if d.deny && d.successes > 0 {
+            d.denied = true
+            return nil, .Out_Of_Memory
+        }
+    }
+    result, err := d.backing.procedure(d.backing.data, mode, size, alignment, old_memory, old_size, loc)
+    #partial switch mode {
+    case .Alloc, .Alloc_Non_Zeroed:
+        if err == nil { d.successes += 1 }
+    }
+    return result, err
+}
+
 @(test)
 test_allocation_failure_is_reported_and_clean :: proc(t: ^testing.T) {
-    // A failing backing allocator must surface as an error, not a crash/leak.
-    src := `{"states":[{"a":[1,2,3],"b":"text"}]}`
+    // The large array forces additional dynamic arena backing requests.
+    prefix := `{"states":[{"a":[`
+    suffix := `0]}]}`
+    src := make([]byte, len(prefix) + 20000 + len(suffix))
+    defer delete(src)
+    copy(src, prefix)
+    for i in len(prefix) ..< len(prefix) + 20000 {
+        src[i] = i % 2 == len(prefix) % 2 ? '1' : ','
+    }
+    copy(src[len(prefix) + 20000:], suffix)
     track: mem.Tracking_Allocator
     mem.tracking_allocator_init(&track, context.allocator)
     defer mem.tracking_allocator_destroy(&track)
-    arena_buf: [64]byte
-    fixed: mem.Arena
-    mem.arena_init(&fixed, arena_buf[:])
+    denying := Trace_Deny_Allocator{backing = mem.tracking_allocator(&track), deny = true}
+    alloc := mem.Allocator{procedure = trace_deny_proc, data = &denying}
     tr: Trace
-    err := parse_trace(&tr, transmute([]byte)src, mem.arena_allocator(&fixed))
-    testing.expect(t, err != nil, "tiny backing store must fail closed")
+    err := parse_trace(&tr, src, alloc)
+    testing.expect(t, denying.successes > 0 && denying.denied)
+    fault, failed := err.?
+    testing.expect(t, failed && fault.kind == .Out_Of_Memory)
+    zeroed := true
+    for b in mem.slice_ptr(cast([^]byte)&tr, size_of(Trace)) { if b != 0 { zeroed = false } }
+    testing.expect(t, zeroed, "failed trace must be zeroed")
+    if !failed { destroy_trace(&tr) }
     assert_clean(t, &track, "oom")
+    denying.deny = false
+    err = parse_trace(&tr, src, alloc)
+    testing.expect(t, err == nil, "retry must succeed")
+    if err == nil { destroy_trace(&tr) }
+    assert_clean(t, &track, "retry")
 }
 
 @(test)

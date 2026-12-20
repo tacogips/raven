@@ -73,6 +73,7 @@ Parser :: struct {
     data:  []byte,
     pos:   int,
     alloc: mem.Allocator,
+    legacy: bool,
 }
 
 // Allocator wrapper that records whether any allocation failed. Decoders
@@ -102,8 +103,18 @@ guard_allocator :: proc(g: ^Alloc_Guard) -> mem.Allocator {
 }
 
 json_parse :: proc(data: []byte, allocator: mem.Allocator) -> (root: Json_Value, err: Decode_Error) {
+    return json_parse_mode(data, allocator, false)
+}
+
+@(private)
+json_parse_legacy :: proc(data: []byte, allocator: mem.Allocator) -> (Json_Value, Decode_Error) {
+    return json_parse_mode(data, allocator, true)
+}
+
+@(private = "file")
+json_parse_mode :: proc(data: []byte, allocator: mem.Allocator, legacy: bool) -> (root: Json_Value, err: Decode_Error) {
     guard := Alloc_Guard{backing = allocator}
-    p := Parser{data = data, alloc = guard_allocator(&guard)}
+    p := Parser{data = data, alloc = guard_allocator(&guard), legacy = legacy}
     skip_ws(&p)
     root, err = parse_value(&p, 0)
     if guard.failed { return nil, Decode_Fault{.Out_Of_Memory, "allocation failed", p.pos} }
@@ -166,14 +177,26 @@ parse_int :: proc(p: ^Parser) -> (v: Json_Value, err: Decode_Error) {
     n := p.pos - digits
     if n == 0 { return nil, fail(p, .Bad_Number, "missing digits") }
     if p.data[digits] == '0' && n > 1 { return nil, fail(p, .Bad_Number, "leading zero") }
-    if p.pos < len(p.data) {
-        switch p.data[p.pos] {
-        case '.', 'e', 'E': return nil, fail(p, .Bad_Number, "non-integer number")
+    if string(p.data[start:p.pos]) == "-0" && (p.pos == len(p.data) || (p.data[p.pos] != '.' && p.data[p.pos] != 'e' && p.data[p.pos] != 'E')) {
+        return nil, fail(p, .Bad_Number, "negative zero")
+    }
+    if p.pos < len(p.data) && (p.data[p.pos] == '.' || p.data[p.pos] == 'e' || p.data[p.pos] == 'E') {
+        if !p.legacy { return nil, fail(p, .Bad_Number, "non-integer number") }
+        if p.data[p.pos] == '.' {
+            p.pos += 1
+            begin := p.pos
+            for p.pos < len(p.data) && p.data[p.pos] >= '0' && p.data[p.pos] <= '9' { p.pos += 1 }
+            if begin == p.pos { return nil, fail(p, .Bad_Number, "missing fraction digits") }
+        }
+        if p.pos < len(p.data) && (p.data[p.pos] == 'e' || p.data[p.pos] == 'E') {
+            p.pos += 1
+            if p.pos < len(p.data) && (p.data[p.pos] == '+' || p.data[p.pos] == '-') { p.pos += 1 }
+            begin := p.pos
+            for p.pos < len(p.data) && p.data[p.pos] >= '0' && p.data[p.pos] <= '9' { p.pos += 1 }
+            if begin == p.pos { return nil, fail(p, .Bad_Number, "missing exponent digits") }
         }
     }
     text := string(p.data[start:p.pos])
-    // "-0" is valid JSON but has no canonical ITF integer form.
-    if text == "-0" { return nil, fail(p, .Bad_Number, "negative zero") }
     dup, cerr := strings.clone(text, p.alloc)
     if cerr != nil { return nil, fail(p, .Out_Of_Memory, "allocation failed") }
     return Json_Int(dup), {}
