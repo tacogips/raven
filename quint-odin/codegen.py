@@ -105,6 +105,11 @@ def generate(manifest_path):
     q_import = os.path.relpath("quint-odin", out_dir) or "."
     with open(manifest["spec"], "rb") as fh:
         spec_text = fh.read()
+    callback = os.environ.pop("RAVEN_PREPARE_CALLBACK", None)
+    if callback:
+        status = subprocess.run([callback, "builds", "prepare"], env={**os.environ, "RAVEN_PREPARE_CALLBACK": callback}).returncode
+        if status:
+            sys.exit(status)
     fingerprint = hashlib.sha256(spec_text + b"\0" + manifest_bytes).hexdigest()
     ir = typecheck(manifest["spec"])
 

@@ -177,6 +177,11 @@ def main(argv):
     members, states = split_trace()
     if not states:
         raise ShrinkError("Missing states")
+    callback = os.environ.pop("RAVEN_PREPARE_CALLBACK", None)
+    if callback:
+        status = subprocess.run([callback, "builds", "prepare"], env={**os.environ, "RAVEN_PREPARE_CALLBACK": callback}).returncode
+        if status:
+            sys.exit(status)
     os.makedirs(".raven", exist_ok=True)
     # relative like ".raven/shrink.XXXX": the runner echoes this path back in diagnostics
     tmpdir = os.path.relpath(tempfile.mkdtemp(prefix="shrink.", dir=".raven"))

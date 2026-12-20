@@ -49,13 +49,24 @@ import signal
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 HERE = pathlib.Path(__file__).resolve().parent
 CASES = HERE / "cases"
 PARENT = ROOT / ".raven" / "adversarial_backends"
 PARENT.mkdir(parents=True, exist_ok=True)
-OUT = pathlib.Path(tempfile.mkdtemp(prefix="run.", dir=PARENT))
+OUT = pathlib.Path((_scratch := Scratch(PARENT, "run.")).path)
 LOG = OUT / "log.txt"
 IR = OUT / "raven-ir"
 SPEC_ROOT = ROOT / "tests" / "parity_native"
@@ -662,8 +673,7 @@ def main() -> int:
         say("PROBLEM " + p)
     say(f"adversarial backends: {len(cases)} cases, {total['calls']} calls x {'+'.join(BACKENDS)}, "
         f"{len(total['unknown'])} divergences, {total['mutants']} mutant kills, {len(total['problems'])} problems")
-    say(f"log: {LOG}")
     return int(bool(total["problems"] or total["unknown"]))
 
 
-sys.exit(main())
+sys.exit(_scratch.finish(main()))

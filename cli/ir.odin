@@ -3,9 +3,11 @@ package main
 // raven-ir: builds the IR worker (ir/cmd) under .raven when its sources changed, runs the
 // real `odin check` as the first gate, then hands the arguments to the worker.
 
+import irargs "../ir/args"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:strconv"
 
 IR_USAGE :: `usage: raven-ir check|dump|obligations|bounds|extract-quint|check-quint|quint-vectors|extract-lean|check-lean|lean-vectors [options] PATH...
   check PATH...        real 'odin check' first, then the verification-fragment check
@@ -130,9 +132,6 @@ ensure_ir_worker :: proc(force: bool) -> int {
 	if !os.is_directory("ir/cmd") {
 		return fail(EXIT_FAILURE, "ir/cmd not found; run from the repository root")
 	}
-	if !mkdir_p(".raven") {
-		return fail(EXIT_FAILURE, "cannot create .raven")
-	}
 	src, src_ok := ir_source_fingerprint()
 	if !src_ok {
 		return fail(EXIT_FAILURE, "cannot fingerprint ir/")
@@ -153,6 +152,10 @@ ensure_ir_worker :: proc(force: bool) -> int {
 			EXIT_NOT_FOUND if odin_code == EXIT_NOT_FOUND else EXIT_FAILURE,
 			"the IR worker must be built but `odin version` failed (is `odin` on PATH?)",
 		)
+	}
+	if code := build_paths("prepare"); code != 0 {return code}
+	if !mkdir_p(".raven") {
+		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
 	tmp := fmt.aprintf("%s.new.%d", IR_WORKER, os.get_pid())
 	defer os.remove(tmp)
@@ -181,43 +184,20 @@ ensure_ir_worker :: proc(force: bool) -> int {
 // The Odin source operands of `args` (the arguments after the command): option values
 // (-o FILE, --module NAME, ...) and options are not sources, and neither is the .qnt/.lean
 // operand that ends a check-quint / check-lean invocation.
-ir_check_operands :: proc(cmd: string, args: []string) -> []string {
-	out := make([dynamic]string)
-	skip := false
-	for arg in args {
-		if skip {
-			skip = false
-			continue
-		}
-		switch arg {
-		case "-o", "--module", "--import", "--seed", "--count", "--quint-bound", "--native", "--native-import":
-			skip = true
-			continue
-		}
-		if strings.has_prefix(arg, "--") {
-			continue
-		}
-		append(&out, arg)
-	}
-	if (cmd == "check-quint" || cmd == "check-lean") && len(out) > 0 {
-		return out[:len(out)-1]
-	}
-	return out[:]
+ir_check_operands :: proc(cmd: string, parsed: irargs.Options) -> []string {
+ paths := parsed.paths[:]
+ if cmd == "check-quint" || cmd == "check-lean" {return paths[:len(paths)-1]}
+ return paths
 }
 
-// Extra `odin check` flags: the raven collection for the advanced fragment, then the
-// words of RAVEN_ODIN_FLAGS.
-ir_collection_flags :: proc(args: []string) -> []string {
-	flags := make([dynamic]string)
-	for arg in args {
-		if arg == "--fragment=advanced" {
-			root := os.get_env_alloc("RAVEN_SPEC_ROOT", context.allocator)
-			append(&flags, fmt.aprintf("-collection:raven=%s", root if root != "" else "tests/parity_native"))
-			break
-		}
-	}
-	append(&flags, ..split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)))
-	return flags[:]
+ir_collection_flags :: proc(advanced: bool) -> []string {
+ flags := make([dynamic]string)
+ if advanced {
+  root := os.get_env_alloc("RAVEN_SPEC_ROOT", context.allocator)
+  append(&flags, fmt.aprintf("-collection:raven=%s", root if root != "" else "tests/parity_native"))
+ }
+ append(&flags, ..split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)))
+ return flags[:]
 }
 
 cmd_ir :: proc(args: []string) -> int {
@@ -232,16 +212,18 @@ cmd_ir :: proc(args: []string) -> int {
 			fmt.eprintln(IR_USAGE)
 			return EXIT_USAGE
 		}
+		if len(args) > 2 {return EXIT_USAGE}
 		return ensure_ir_worker(force)
 	case !ir_is_command(cmd):
 		fmt.eprintln(IR_USAGE)
 		return EXIT_USAGE
 	}
 
-	for arg in args[1:] {
-		if strings.has_prefix(arg, "--fragment=") && arg != "--fragment=core" && arg != "--fragment=advanced" {
-			return fail(EXIT_USAGE, "unknown fragment %s", arg)
-		}
+	parsed, diagnostic := irargs.parse(cmd, args[1:])
+	if diagnostic != "" {fmt.eprintln(diagnostic); return EXIT_USAGE}
+	has_output := parsed.output != ""
+	if cmd == "quint-vectors" || cmd == "lean-vectors" || ((cmd == "extract-quint" || cmd == "extract-lean") && has_output) {
+		if code := build_paths("prepare"); code != 0 {return code}
 	}
 	if code := ensure_ir_worker(false); code != 0 {
 		return code
@@ -249,9 +231,9 @@ cmd_ir :: proc(args: []string) -> int {
 
 	// The Odin compiler is the first gate: the source must be a valid Odin package.
 	if os.get_env_alloc("RAVEN_IR_NO_ODIN_CHECK", context.allocator) == "" {
-		rest := args[1:]
-		extra := ir_collection_flags(rest)
-		for operand in ir_check_operands(cmd, rest) {
+		extra := ir_collection_flags(parsed.advanced)
+		operands := ir_check_operands(cmd, parsed)
+		for operand in operands {
 			argv := make([dynamic]string)
 			append(&argv, "odin", "check", operand)
 			if !os.is_directory(operand) {

@@ -23,7 +23,7 @@ counts as `FAULT` when the process dies; the evaluator must then fault too (any 
     reject   valid Odin outside the fragment: the frontend must reject it with meta["code"], else DEFECT.
 
 Exit status: 0 no defect, 1 at least one DEFECT, 2 the harness could not measure (BROKEN).
-The complete log is written to .raven/fable-advanced.XXXXXX/run.log; the path is printed last.
+The complete log is written to .raven/fable-advanced.XXXXXX/run.log; retained on failure or opt-in.
 """
 
 import json
@@ -31,6 +31,17 @@ import pathlib
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -187,16 +198,17 @@ def check_case(log, rundir, probe, case):
 
 def main(argv):
     (ROOT / ".raven").mkdir(exist_ok=True)
-    rundir = pathlib.Path(tempfile.mkdtemp(prefix="fable-advanced.", dir=ROOT / ".raven"))
+    rundir = pathlib.Path((_scratch := Scratch(ROOT / ".raven", "fable-advanced.")).path)
     log = Log(rundir / "run.log")
     wanted = set(argv[1:])
     probe = rundir / "probe"
     st, _, err = run(log, ["odin", "build", "tests/adversarial/advanced/probe", "-out:" + str(probe), "-o:minimal", ATTR], timeout=600)
     if st != 0:
         log.write("BROKEN P0: the probe does not build against the production ir package\n" + err, echo=True)
-        log.write("complete log: %s" % log.path, echo=True)
-        log.write("exit 2", echo=True)
-        return 2
+        log.fh.close()
+        status = _scratch.finish(2)
+        print(f"exit {status}")
+        return status
     log.write("PASS    P0 probe builds against the production ir package", echo=True)
 
     counts = {"PASS": 0, "DEFECT": 0, "BROKEN": 0}
@@ -215,8 +227,9 @@ def main(argv):
 
     status = 2 if counts["BROKEN"] else 1 if counts["DEFECT"] else 0
     log.write("\n%d pass, %d defect, %d broken" % (counts["PASS"], counts["DEFECT"], counts["BROKEN"]), echo=True)
-    log.write("complete log: %s" % log.path.relative_to(ROOT), echo=True)
-    log.write("exit %d" % status, echo=True)
+    log.fh.close()
+    status = _scratch.finish(status)
+    print(f"exit {status}")
     return status
 
 

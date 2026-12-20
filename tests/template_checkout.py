@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -10,11 +11,14 @@ TEMPLATE = Path(os.environ.get("RAVEN_TEMPLATE") or ROOT.parent / "ign-template"
 
 def check_sources(project: Path):
     """Detect a missing worker dependency even when the example does not import it."""
+    for host in (".agents", ".claude", ".codex"):
+        if (project / host / "skills/raven-builds/SKILL.md").read_bytes() != (ROOT / "cli/raven-builds.md").read_bytes():
+            raise RuntimeError(f"starter skill drifted from the Raven CLI for {host}")
     for directory in ("cli", "ir", "quint-odin", "lean-odin"):
         for source in (ROOT / directory).rglob("*"):
-            if source.suffix not in {".py", ".odin", ".c", ".lean"} or source.name.endswith("_test.odin"):
+            if source.suffix not in {".py", ".odin", ".c", ".lean", ".md"} or source.name.endswith("_test.odin"):
                 continue
-            if "adv_tests" in source.parts:
+            if "adv_tests" in source.parts or (source.suffix == ".md" and source.name != "raven-builds.md"):
                 continue
             rel = source.relative_to(ROOT)
             if source.read_bytes() != (project / rel).read_bytes():
@@ -59,6 +63,19 @@ def main():
             test_env = dict(env, RAVEN_QUINT_KEEP_ALL="1")
             subprocess.run(["mise", "run", "test"], cwd=project, env=test_env, check=True)
             check_generated(project, output)
+            env.pop("RAVEN_QUINT_KEEP_ALL", None)
+            env.pop("RAVEN_KEEP_TEST_SCRATCH", None)
+            active = (project / ".raven").resolve(strict=True)
+            kept = {f: f.read_bytes() for f in active.glob("traces.*/*.itf.json")}
+            subprocess.run(["bin/raven", "quint", "test"], cwd=project, env=env, check=True)
+            if kept != {f: f.read_bytes() for f in active.glob("traces.*/*.itf.json")}:
+                raise RuntimeError("default replay leaked traces or touched retained evidence")
+            child = "import os; from pathlib import Path; p=Path(os.environ['RAVEN_RUN_DIR']); (p/'fixture').touch(); print(p)"
+            launched = subprocess.check_output(["bin/raven", "builds", "run", "--", sys.executable, "-c", child],
+                                               cwd=project, env=env, text=True)
+            private = Path(launched.strip())
+            if private.parent != active or private.exists():
+                raise RuntimeError("starter did not reclaim its own private run")
         finally:
             subprocess.run(["mise", "trust", "--untrust", "mise.toml"], cwd=project, env=env, check=True)
 

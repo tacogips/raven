@@ -26,7 +26,7 @@ documented.tsv holds calls whose native behaviour is a trap (documented fault
 semantics, ir/eval.odin). A third column `ctl` marks a call that must agree even
 in a finding fixture.
 
-Writes only under a fresh .raven/fable_lean_py_XXXXXX (kept; holds run.log and
+Writes only under a fresh .raven/fable_lean_py_XXXXXX (holds run.log and
 every generated file). Never touches .raven/raven-ir, .raven/olean, proofs/ or
 production sources. No network.
 
@@ -50,6 +50,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 import time
 from pathlib import Path
 
@@ -60,7 +71,7 @@ FXDIR = HERE + "/fixtures"
 FLAGS = ["-custom-attribute:raven_checked,raven_wrap"]
 CMD_TIMEOUT = int(os.environ.get("RAVEN_LEAN_CMD_TIMEOUT", "900"))
 (ROOT / ".raven").mkdir(exist_ok=True)
-TMP = os.path.relpath(tempfile.mkdtemp(prefix="fable_lean_py_", dir=ROOT / ".raven"), ROOT)
+TMP = os.path.relpath((_scratch := Scratch(ROOT / ".raven", "fable_lean_py_")).path, ROOT)
 LOG = TMP + "/run.log"
 IR = TMP + "/raven-ir"
 START = time.monotonic()
@@ -1056,15 +1067,18 @@ def finish() -> int:
     if nb > 0:
         status = 2
     emit()
-    emit(f"summary: {np_} pass, {nd} defect, {nb} broken, {ns} skip, exit {status}, {secs()}s")
+    emit(f"summary: {np_} pass, {nd} defect, {nb} broken, {ns} skip, {secs()}s")
     if nd > 0:
         emit("defects: " + " ".join(DEFECT_IDS) + " ")
     if nb > 0:
         emit("broken: " + " ".join(BROKEN_IDS) + " ")
-    emit(f"log: {LOG}")
     return status
 
 
 if __name__ == "__main__":
     main()
-    sys.exit(finish())
+    code = finish()
+    _logf.close()
+    code = _scratch.finish(code)
+    print(f"exit status: {code}")
+    sys.exit(code)

@@ -230,6 +230,23 @@ cmd_lean :: proc(args: []string) -> int {
 		src_root  = env_or("RAVEN_LEAN_SRC", default_root),
 		olean_dir = absolute(env_or("RAVEN_LEAN_OLEAN", ".raven/olean")),
 	}
+	module_rel := ""
+	if command == "olean" {
+		root, root_err := os.get_absolute_path(ctx.src_root, context.allocator)
+		source, file_err := os.get_absolute_path(file, context.allocator)
+		prefix := join_path(root, "")
+		if root_err != nil || file_err != nil || !strings.has_prefix(source, prefix) || !strings.has_suffix(source, ".lean") {
+			fmt.eprintfln("%s is not under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
+			return EXIT_USAGE
+		}
+		module_rel = strings.trim_prefix(source, prefix)
+		if !valid_module_path(strings.trim_suffix(module_rel, ".lean")) {
+			return fail(EXIT_USAGE, "%s is not a valid module under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
+		}
+	}
+	if command == "prove" || command == "audit" || command == "olean" {
+		if code := build_paths("prepare"); code != 0 {return code}
+	}
 	output := ctx.olean_dir
 	private_modules := command == "prove" || command == "audit" || command == "olean"
 	if private_modules {
@@ -250,18 +267,7 @@ cmd_lean :: proc(args: []string) -> int {
 
 	switch command {
 	case "olean":
-		// Resolve both paths before stripping the root. A relative CLI argument
-		// can name a file under an absolute root, including a linked .raven.
-		// Never reinterpret an outside file as a same-named local module.
-		root, root_err := os.get_absolute_path(ctx.src_root, context.allocator)
-		source, file_err := os.get_absolute_path(file, context.allocator)
-		prefix := join_path(root, "")
-		if root_err != nil || file_err != nil || !strings.has_prefix(source, prefix) || !strings.has_suffix(source, ".lean") {
-			fmt.eprintfln("%s is not under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
-			return EXIT_USAGE
-		}
-		rel := strings.trim_prefix(source, prefix)
-		if code := lean_build_module(&ctx, rel); code != 0 {
+		if code := lean_build_module(&ctx, module_rel); code != 0 {
 			return code
 		}
 		return publish_oleans(output, ctx.olean_dir)
@@ -290,6 +296,7 @@ cmd_lean :: proc(args: []string) -> int {
 		return EXIT_USAGE
 	}
 
+	if code := build_paths("prepare"); code != 0 {return code}
 	out := env_or("RAVEN_LEAN_OUT", ".raven")
 	lib := env_or("RAVEN_LEAN_LIB", "raven")
 	package_name := env_or("RAVEN_LEAN_PACKAGE", "lean_odin")

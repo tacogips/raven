@@ -4,11 +4,11 @@ package main
 
 import "core:fmt"
 import "core:os"
-import "core:slice"
 import "core:strconv"
 import "core:strings"
 
 QUINT_USAGE :: `raven-quint check|simulate|test [spec [invariant [traces [steps [seed]]]]]
+raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROGRAM [ARG...]]
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC [quint verify options]
@@ -17,7 +17,8 @@ raven-quint check-codegen MANIFEST...  fail if generated files are stale or edit
 RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)
 Successful test traces are removed after replay by default.
 Retained evidence is in the printed ITF directory.
-RAVEN_QUINT_KEEP_ALL=1 retains successful test traces`
+RAVEN_QUINT_KEEP_ALL=1 retains successful test traces
+RAVEN_TRACE_DIR provides the absolute trace directory to the after-replay program`
 
 // Resolve only the helper. Manifest, trace, runner and output paths belong
 // to the caller and must keep their original working directory.
@@ -44,6 +45,7 @@ run_with_runner :: proc(args: []string, shrinking: bool) -> int {
 	if pkg == "" {
 		pkg = "replay"
 	}
+	if code := build_paths("prepare"); code != 0 {return code}
 	if !mkdir_p(".raven") {
 		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
@@ -71,7 +73,7 @@ build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> 
 	if shrinking {
 		append(&argv, "python", quint_helper("shrink.py"))
 		append(&argv, ..args)
-		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin)})
+		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin), "RAVEN_PREPARE_CALLBACK="})
 	}
 	append(&argv, bin)
 	append(&argv, ..args)
@@ -81,6 +83,19 @@ build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> 
 cmd_quint :: proc(args: []string) -> int {
 	cmd := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
+	consumer: []string
+	if cmd == "test" {
+		for arg, i in rest {
+			if arg == "--after-replay" {
+				if i > 5 || i + 1 >= len(rest) || rest[i + 1] == "" {
+					return fail(EXIT_USAGE, "--after-replay requires a program after at most five operands")
+				}
+				consumer = rest[i + 1:]
+				rest = rest[:i]
+				break
+			}
+		}
+	}
 	// `${1:-default}`: a missing or empty argument selects the default.
 	arg_or :: proc(rest: []string, i: int, def: string) -> string {
 		return rest[i] if i < len(rest) && rest[i] != "" else def
@@ -103,9 +118,11 @@ cmd_quint :: proc(args: []string) -> int {
 			fmt.eprintln(QUINT_USAGE)
 			return EXIT_USAGE
 		}
+		exe, err := os.get_executable_path(context.allocator)
+		if err != nil {return EXIT_FAILURE}
 		mode := "generate" if cmd == "codegen" else "check"
 		for manifest in rest {
-			if code := run({"python", quint_helper("codegen.py"), mode, manifest}); code != 0 {
+			if code := run({"python", quint_helper("codegen.py"), mode, manifest}, extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)}); code != 0 {
 				return code
 			}
 		}
@@ -115,15 +132,31 @@ cmd_quint :: proc(args: []string) -> int {
 			fmt.eprintln(QUINT_USAGE)
 			return EXIT_USAGE
 		}
-		if slice.contains(rest, "--runner") {
+		shrink_usage :: "usage: shrink.py TRACE NEW_FILE [--runner BIN]"
+		positionals := 0
+		explicit := false
+		runner := ""
+		for i := 0; i < len(rest); i += 1 {
+			if rest[i] == "--runner" {
+				i += 1
+				if i >= len(rest) {fmt.eprintln(shrink_usage); return EXIT_USAGE}
+				runner = rest[i]
+				explicit = true
+			} else {
+				positionals += 1
+			}
+		}
+		if positionals != 2 || (explicit && runner == "") {
+			fmt.eprintln(shrink_usage if explicit else QUINT_USAGE)
+			return EXIT_USAGE
+		}
+		if explicit {
+			exe, err := os.get_executable_path(context.allocator)
+			if err != nil {return EXIT_FAILURE}
 			argv := make([dynamic]string)
 			append(&argv, "python", quint_helper("shrink.py"))
 			append(&argv, ..rest)
-			return run(argv[:])
-		}
-		if len(rest) != 2 {
-			fmt.eprintln(QUINT_USAGE)
-			return EXIT_USAGE
+			return run(argv[:], extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)})
 		}
 		return run_with_runner(rest, true)
 	case "replay":
@@ -152,6 +185,7 @@ cmd_quint :: proc(args: []string) -> int {
 		count = count * 10 + int(c - '0')
 	}
 
+	if code := build_paths("prepare"); code != 0 {return code}
 	if !mkdir_p(".raven") {
 		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
@@ -162,7 +196,7 @@ cmd_quint :: proc(args: []string) -> int {
 	cleanup := cmd == "test" && os.get_env_alloc("RAVEN_QUINT_KEEP_ALL", context.allocator) != "1"
 	owner: Trace_Owner
 	owned := false
-	if cleanup {
+	if cleanup || len(consumer) > 0 {
 		if _, ok := strconv.parse_int(count_s, 10); ok {
 			owner, owned = trace_owner(dir)
 			if owned {
@@ -224,6 +258,16 @@ cmd_quint :: proc(args: []string) -> int {
 		inventory, ready = trace_inventory(owner.dir, files[:])
 	}
 	code = run_with_runner(sorted(files[:]), false)
+	if code == 0 && len(consumer) > 0 {
+		if !ready || !trace_inventory_matches(owner, files[:], inventory) {
+			return fail(EXIT_FAILURE, "Trace consumer skipped: %s", dir)
+		}
+		trace_dir := absolute(owner.dir)
+		if !is_absolute(trace_dir) {
+			return fail(EXIT_FAILURE, "cannot establish absolute trace directory: %s", dir)
+		}
+		code = run(consumer, extra_env = {fmt.aprintf("RAVEN_TRACE_DIR=%s", trace_dir)}, allow_tool_override = false)
+	}
 	if code == 0 && cleanup {
 		if ready {
 			cleanup_test_traces(owner, files[:], inventory)
@@ -239,36 +283,23 @@ Trace_Owner :: struct {
 	placement, parent, child: os.File_Info,
 }
 
-// Resolve the supported checkout link once. Check every target component
-// before using the resulting path, and never adopt a replacement directory.
+// Follow the accepted placement and retain identities to detect replacements.
 trace_owner :: proc(dir: string) -> (Trace_Owner, bool) {
 	placement, err := os.lstat(".raven", context.allocator)
-	if err != nil || placement.inode == 0 {
+	if err != nil || placement.inode == 0 || (placement.type != .Symlink && placement.type != .Directory) {
 		return {}, false
 	}
 	root := ".raven"
 	if placement.type == .Symlink {
-		target, link_err := os.read_link(".raven", context.allocator)
-		if link_err != nil || target == "" {
-			return {}, false
-		}
-		root = "/" if strings.has_prefix(target, "/") else "."
-		for part in strings.split(target, "/") {
-			if part == "" || part == "." {continue}
-			root = join_path(root, part)
-			component, e := os.lstat(root, context.allocator)
-			if e != nil || component.type != .Directory {
-				return {}, false
-			}
-		}
-	} else if placement.type != .Directory {
-		return {}, false
+		target, link_err := os.read_link(root, context.allocator)
+		if link_err != nil || target == "" {return {}, false}
+		root = target
 	}
-
-	parent, parent_err := os.lstat(root, context.allocator)
+	parent, parent_err := os.stat(root, context.allocator)
 	if parent_err != nil || parent.type != .Directory || parent.inode == 0 {
 		return {}, false
 	}
+
 	name := basename(dir)
 	if !strings.has_prefix(name, "traces.") || dirname(dir) != ".raven" {
 		return {}, false
@@ -317,23 +348,21 @@ trace_inventory :: proc(dir: string, files: []string) -> ([]os.File_Info, bool) 
 	return inventory, true
 }
 
-cleanup_test_traces :: proc(owner: Trace_Owner, files: []string, before: []os.File_Info) {
-	if !trace_owner_matches(owner) {
-		fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
-		return
-	}
+trace_inventory_matches :: proc(owner: Trace_Owner, files: []string, before: []os.File_Info) -> bool {
+	if !trace_owner_matches(owner) {return false}
 	after, ok := trace_inventory(owner.dir, files)
-	if !ok || len(before) != len(after) {
-		fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
-		return
-	}
+	if !ok || len(before) != len(after) {return false}
 	for item, i in after {
 		old := before[i]
-		if !same_trace_node(item, old) || item.size != old.size ||
-		   item.modification_time != old.modification_time {
-			fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
-			return
-		}
+		if !same_trace_node(item, old) || item.size != old.size || item.modification_time != old.modification_time {return false}
+	}
+	return true
+}
+
+cleanup_test_traces :: proc(owner: Trace_Owner, files: []string, before: []os.File_Info) {
+	if !trace_inventory_matches(owner, files, before) {
+		fmt.eprintfln("Trace cleanup skipped: %s", owner.dir)
+		return
 	}
 	for info in before {
 		if os.remove(info.fullpath) != nil {

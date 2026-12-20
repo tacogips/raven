@@ -15,9 +15,9 @@ package main
 // PATH is one .odin file or a directory holding one package.
 
 import ir ".."
+import irargs "../args"
 import "core:fmt"
 import "core:os"
-import "core:strconv"
 import "core:strings"
 
 // --check-invariants: the Quint extraction (and its vectors) faults with Invariant_Violation on a false spec.invariant
@@ -59,104 +59,23 @@ main :: proc() {
         os.exit(0 if len(args) > 0 else 2)
     }
     cmd := args[0]
-    opts := ir.Options{}
-    paths: [dynamic]string
-    out_file := ""
-    module_name := ""
-    import_name := ""
-    seed := u64(1)
-    count := 24
-    rest := args[1:]
-    for i := 0; i < len(rest); i += 1 {
-        a := rest[i]
-        switch {
-        case a == "--checked":
-            opts.default_mode = .Checked
-        case a == "--fragment=advanced":
-            opts.fragment = .Advanced
-        case a == "--fragment=core":
-            opts.fragment = .Core
-        case a == "--check-invariants":
-            check_invariants = true
-        case a == "--native" || a == "--native-import":
-            if i + 1 >= len(rest) || rest[i+1] == "" || strings.has_prefix(rest[i+1], "-") {
-                fmt.eprintfln("%s needs a value", a)
-                os.exit(2)
-            }
-            i += 1
-            if a == "--native" {
-                native_prefix = rest[i]
-            } else {
-                native_import = rest[i]
-            }
-        case a == "--quint-bound":
-            if i + 1 >= len(rest) {
-                fmt.eprintfln("%s needs PROC=K", a)
-                os.exit(2)
-            }
-            i += 1
-            eq := strings.index_byte(rest[i], '=')
-            lim, lim_ok := u64(0), false
-            if eq > 0 {
-                lim, lim_ok = strconv.parse_u64(rest[i][eq + 1:])
-            }
-            if !lim_ok || lim == 0 {
-                fmt.eprintfln("--quint-bound needs PROC=K with K > 0, got %s", rest[i])
-                os.exit(2)
-            }
-            append(&quint_bounds, ir.Quint_Bound{rest[i][:eq], lim})
-        case a == "-o" || a == "--module" || a == "--import" || a == "--seed" || a == "--count":
-            if i + 1 >= len(rest) || rest[i+1] == "" || strings.has_prefix(rest[i+1], "-") {
-                fmt.eprintfln("%s needs a value", a)
-                os.exit(2)
-            }
-            i += 1
-            v := rest[i]
-            switch a {
-            case "-o":
-                out_file = v
-            case "--module":
-                module_name = v
-            case "--import":
-                import_name = v
-            case "--seed":
-                n, ok := strconv.parse_u64(v)
-                if !ok {
-                    fmt.eprintfln("--seed needs an unsigned integer, got %s", v)
-                    os.exit(2)
-                }
-                seed = n
-            case "--count":
-                n, ok := strconv.parse_int(v)
-                if !ok || n < 1 || n > 100000 {
-                    fmt.eprintfln("--count needs an integer in 1..100000, got %s", v)
-                    os.exit(2)
-                }
-                count = n
-            }
-        case strings.has_prefix(a, "--"):
-            fmt.eprintfln("unknown option %s", a)
-            os.exit(2)
-        case:
-            append(&paths, a)
+    parsed, diagnostic := irargs.parse(cmd, args[1:])
+    if diagnostic != "" {
+        if strings.has_prefix(diagnostic, "unknown fragment ") {
+            diagnostic = fmt.aprintf("unknown option %s", diagnostic[len("unknown fragment "):])
         }
-    }
-    if native_prefix != "" || native_import != "" {
-        if (cmd != "quint-vectors" && cmd != "lean-vectors") || native_import == "" || native_prefix == "" {
-            fmt.eprintln("--native PREFIX and --native-import PATH require a vector command and both options")
-            os.exit(2)
-        }
-        for c in native_import {
-            if !('A' <= c && c <= 'Z' || 'a' <= c && c <= 'z' || '0' <= c && c <= '9' || c == '_' || c == '-' || c == '/' || c == ':' || c == '.') {
-                fmt.eprintln("invalid --native-import path")
-                os.exit(2)
-            }
-        }
-    }
-    if len(paths) == 0 {
-        fmt.eprintln(USAGE)
+        fmt.eprintln(USAGE if diagnostic == "missing IR operands" || diagnostic == "unknown IR command" else diagnostic)
         os.exit(2)
     }
+    opts := ir.Options{}
+    if parsed.checked {opts.default_mode = .Checked}
+    if parsed.advanced {opts.fragment = .Advanced}
+    paths := parsed.paths
+    out_file, module_name, import_name := parsed.output, parsed.module, parsed.import_name
+    seed, count := parsed.seed, parsed.count
+    check_invariants = parsed.invariants
+    native_prefix, native_import = parsed.native_prefix, parsed.native_import
+    for bound in parsed.bounds {append(&quint_bounds, ir.Quint_Bound{bound.name, bound.limit})}
     switch cmd {
     case "check":
         status := 0
@@ -167,20 +86,12 @@ main :: proc() {
         }
         os.exit(status)
     case "dump":
-        if len(paths) != 1 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         m := load(paths[0], opts)
         if m == nil {
             os.exit(1)
         }
         os.write_string(os.stdout, ir.module_to_json(m))
     case "obligations":
-        if len(paths) != 1 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         m := load(paths[0], opts)
         if m == nil {
             os.exit(1)
@@ -191,10 +102,6 @@ main :: proc() {
     case "bounds":
         // Every dynamic loop and recursive procedure without an explicit finite bound.
         // A backend that cannot prove termination itself (Quint) must refuse these.
-        if len(paths) != 1 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         m := load(paths[0], opts)
         if m == nil {
             os.exit(1)
@@ -206,20 +113,12 @@ main :: proc() {
         }
         fmt.printfln("%d unbounded", len(gaps))
     case "extract-quint":
-        if len(paths) != 1 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         text, ok := extract(paths[0], opts, module_name)
         if !ok {
             os.exit(1)
         }
         write_output(text, out_file)
     case "check-quint":
-        if len(paths) != 2 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         fresh, ok := extract(paths[0], opts, module_name)
         if !ok {
             os.exit(1)
@@ -255,10 +154,6 @@ main :: proc() {
             os.exit(1)
         }
     case "quint-vectors":
-        if len(paths) != 1 || out_file == "" {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         // vectors call the extraction, so a module the extractor refuses gets no vectors
         if _, extractable := extract(paths[0], opts, module_name); !extractable {
             os.exit(1)
@@ -282,20 +177,12 @@ main :: proc() {
         }
         write_output(text, out_file)
     case "extract-lean":
-        if len(paths) != 1 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         text, ok := extract_lean_text(paths[0], opts, module_name)
         if !ok {
             os.exit(1)
         }
         write_output(text, out_file)
     case "check-lean":
-        if len(paths) != 2 {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         fresh, ok := extract_lean_text(paths[0], opts, module_name)
         if !ok {
             os.exit(1)
@@ -329,10 +216,6 @@ main :: proc() {
             os.exit(1)
         }
     case "lean-vectors":
-        if len(paths) != 1 || out_file == "" {
-            fmt.eprintln(USAGE)
-            os.exit(2)
-        }
         // vectors call the extraction, so a module the extractor refuses gets no vectors
         if _, extractable := extract_lean_text(paths[0], opts, module_name); !extractable {
             os.exit(1)

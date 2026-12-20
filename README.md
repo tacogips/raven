@@ -38,8 +38,12 @@ name and path hash automatically. Custom leaf patterns must include
 takes precedence. Run `raven home` at the checkout root for the active output
 directory. It follows the existing `.raven` link or uses the existing local
 directory. Before setup it reports the configured destination without writing.
-A dangling link or file fails the lookup. In scripts that change HOME, capture
-the result first with `output=$(raven home)`.
+A dangling link or file fails the lookup. In scripts that change HOME, run `raven builds prepare` first, then capture
+the result with `output=$(raven home)`. Without an explicit policy, an existing
+live link remains pinned when HOME changes. Explicit policy conflicts with an
+existing local directory or mismatched link stop preparation before writing.
+Inspect `raven home` and `raven builds path`; stop writers before an intended
+migration, and resolve conflicting links manually.
 Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
 existing outputs while idle. The native CLI embeds the same setup script
@@ -62,7 +66,7 @@ For a vendored checkout, run
 `python -B vendor/raven/cli/build_paths.py --project .` before writing
 any verification artifacts.
 
-Existing directories and custom links are preserved during normal builds.
+Without an explicit policy, normal builds preserve existing directories and valid custom links. Explicit policy conflicts and mismatched paired entries are refused before publication.
 Stop verification jobs before using `mise run builds:migrate` to move
 existing local output. Migration refuses to combine two nonempty output
 trees. The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
@@ -440,3 +444,16 @@ In Raven, run `mise run test:template` after reviewing the sibling
 reviewed local template. This test temporarily trusts the generated
 project's mise configuration, runs its test suite and checks both Lean
 modules, both Quint models and the trace directory outside the project.
+
+Disposable verification artifacts can be placed in a private run directory:
+
+```sh
+raven builds run -- your-test-command
+```
+
+The command exposes its directory as `RAVEN_RUN_DIR`, removes it on success,
+and retains it on failure or when `RAVEN_KEEP_TEST_SCRATCH=1`.
+
+Successful test suites remove their private scratch directory after closing their logs. Failed or interrupted runs retain their scratch for inspection; set `RAVEN_KEEP_TEST_SCRATCH=1` to retain successful runs too. Older scratch directories are not removed.
+
+After a successful full replay, `raven quint test --after-replay PROGRAM [ARG...]` runs the program synchronously with `RAVEN_TRACE_DIR` set to the absolute trace directory. A failed consumer retains the traces and returns its exit status; successful cleanup still respects `RAVEN_QUINT_KEEP_ALL=1` and evidence checks.

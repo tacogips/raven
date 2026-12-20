@@ -28,11 +28,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[1] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 OUTPUT_PARENT = ROOT / ".raven" / "advanced_lean"
 OUTPUT_PARENT.mkdir(parents=True, exist_ok=True)
-OUT = pathlib.Path(tempfile.mkdtemp(prefix="run.", dir=OUTPUT_PARENT))
+OUT = pathlib.Path((_scratch := Scratch(OUTPUT_PARENT, "run.")).path)
 LOG = OUT / "log.txt"
 IR = OUT / "raven-ir"
 PK = ROOT / "tests" / "parity_native" / "packages"
@@ -67,8 +78,7 @@ def say(text: str) -> None:
 
 def fail(msg: str) -> None:
     say(f"FAIL: {msg}")
-    say(f"log: {LOG}")
-    sys.exit(1)
+    sys.exit(_scratch.finish(1))
 
 
 def run(args, env=None, timeout=900) -> subprocess.CompletedProcess:
@@ -204,7 +214,6 @@ def check_borrow_mutant() -> None:
 
 
 def main() -> None:
-    say(f"Log file {LOG}")
     say("== build ==")
     r = run(["odin", "build", "ir/cmd", f"-out:{IR}", "-o:minimal", ATTR])
     if r.returncode != 0:
@@ -474,7 +483,6 @@ f :: proc(n: u32) -> u32 {
         say(f"  killed {label}")
 
     say(f"advanced lean ok: {totals['vectors']} vectors ({totals['faults']} expected faults) checked by real Lean")
-    say(f"log: {LOG}")
 
 
 def spec_seed(pkg, spec):
@@ -486,3 +494,4 @@ def spec_seed(pkg, spec):
 
 if __name__ == "__main__":
     main()
+    sys.exit(_scratch.finish(0))

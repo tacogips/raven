@@ -38,11 +38,22 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[1] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PARENT = ROOT / ".raven" / "parity_corpus"
 PARENT.mkdir(parents=True, exist_ok=True)
-OUT = pathlib.Path(tempfile.mkdtemp(prefix="run.", dir=PARENT))
+OUT = pathlib.Path((_scratch := Scratch(PARENT, "run.")).path)
 LOG = OUT / "log.txt"
 IR = OUT / "raven-ir"
 NATIVE = ROOT / "tests" / "parity_native"
@@ -81,8 +92,7 @@ def say(text: str) -> None:
 
 def fail(msg: str) -> None:
     say(f"FAIL: {msg}")
-    say(f"log: {LOG}")
-    sys.exit(1)
+    sys.exit(_scratch.finish(1))
 
 
 def run(args, env=None, timeout=900, allow_fail=True) -> subprocess.CompletedProcess:
@@ -364,7 +374,6 @@ def main() -> None:
     unknown = set(ARGS.only) - {row[0] for row in PACKAGES}
     if unknown:
         fail(f"unknown packages {sorted(unknown)}")
-    say(f"Log file {LOG}")
     say("== build ==")
     r = run(["odin", "build", "ir/cmd", f"-out:{IR}", "-o:minimal", ATTR])
     if r.returncode != 0:
@@ -439,7 +448,6 @@ def main() -> None:
         say(f"  {b}: {t['vectors']} vectors ({t['faults']} faults); native in-domain equal {t['native_in_domain']}, "
             f"native trapped {t['native_trap']}, model-only {t['native_model']}")
     say(f"parity ok: {totals['vectors']} vectors checked by real Quint / real Lean / native Odin against the IR evaluator")
-    say(f"log: {LOG}")
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -625,3 +633,4 @@ def mutants(lean_state, quint_state) -> None:
 
 
 main()
+sys.exit(_scratch.finish(0))

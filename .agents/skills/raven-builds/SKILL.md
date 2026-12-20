@@ -10,25 +10,51 @@ available. Substitute `.raven/raven` or `bin/raven` for `raven` below if
 the project builds a local CLI. Follow the project's bootstrap task first.
 A standalone installation can use `raven builds prepare` before writing.
 
-## Start a verification run
+## Disposable verification artifacts
 
-Resolve the active directory before changing HOME, XDG_CONFIG_HOME or
-the working directory. Capture the command separately so a failed lookup
-stops the script before mktemp runs. Quote each expansion, including paths
-with spaces. Shell strict mode does not require an absolute path.
+For a foreground test, run the complete producer and its consumers inside
+one command. Write disposable binaries and fixtures to the private
+`RAVEN_RUN_DIR` supplied to the child.
+
+```sh
+raven builds run -- sh -eu <<'CHECK'
+odin test replay -out:"$RAVEN_RUN_DIR/replay-tests"
+CHECK
+```
+
+Wait for all children before returning. Raven removes this run directory on
+success. Failures retain it and report its path. Set
+`RAVEN_KEEP_TEST_SCRATCH=1` for one invocation to inspect successful output.
+Put durable reports outside that disposable directory.
+
+`raven quint test` removes its own complete trace set after successful replay.
+For a second check, append `--after-replay PROGRAM [ARG...]` to the test.
+The program runs synchronously with `RAVEN_TRACE_DIR` pointing to the same
+traces. A failed check preserves the evidence and returns its exit status.
+Use `RAVEN_QUINT_KEEP_ALL=1` for one run only when traces must outlive the
+command. Record the printed directory and seed. Failed runs and `raven quint simulate`
+retain their traces. Never pick the newest directory in a shared output tree.
+
+## Persistent evidence and checkout copies
+
+Prepare and capture the output before changing HOME, XDG_CONFIG_HOME or
+the working directory. Resolve each checkout independently. Quote paths,
+including spaces, and check the command status before using the result.
 
 ```sh
 set -eu
+raven builds prepare
 output=$(raven home)
 test -n "$output" && test -d "$output" || exit 1
-run=$(mktemp -d "$output/verify.XXXXXXXX")
-printf '%s\n' "$run"
 ```
 
-Keep verification binaries, traces and logs in this run directory. Pass
-the captured directory to child processes. For concurrent checkouts,
-resolve each checkout separately. Use the project's Odin scratch helper
-for compiler intermediates. Clean up only directories created by your run.
+Keep failure evidence and requested reports in the prepared output.
+Use the project's hashed Odin scratch directory for temporary source
+copies and compiler intermediates. Copy only required sources. Exclude
+`.raven`, `_apalache-out`, workflow sessions and build products at every
+depth. Never nest temporary checkouts under Raven output. Clean up only
+directories created by the current run. Old working copies may contain
+uncommitted edits or evidence.
 
 ## Diagnose placement
 
@@ -43,6 +69,10 @@ for compiler intermediates. Clean up only directories created by your run.
 - Compare existing directories by filesystem identity, for example
   `test "$output" -ef .raven`. Keep machine-specific paths out of tracked
   tests and workflow definitions.
+- Without an explicit policy, preparation preserves an existing local
+  directory or valid link after an isolated HOME change. With an explicit
+  policy, a conflicting directory or link stops preparation. Check both
+  `.raven` and `_apalache-out` before retrying.
 - Use `raven builds migrate` only for an intended migration with writers
   stopped. Recheck both paths afterward. Preserve existing evidence on
   conflicts and report the failure.

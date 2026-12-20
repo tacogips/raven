@@ -38,15 +38,16 @@ os.chmod(out, 0o755)
 FAKE_PYTHON = '''#!/usr/bin/env python3
 import json, os, sys
 with open(os.environ["LOG"], "a") as f:
-    f.write(json.dumps({"python": sys.argv[1:], "bin": os.environ.get("RAVEN_RUNNER_BIN")}) + "\\n")
+    f.write(json.dumps({"python": sys.argv[1:], "bin": os.environ.get("RAVEN_RUNNER_BIN"), "callback": os.environ.get("RAVEN_PREPARE_CALLBACK")}) + "\\n")
 sys.exit(int(os.environ.get("PY_EXIT", "0")))
 '''
 
 
 def run(work, args, **env):
     # RAVEN_RUNNER from the caller must not leak into "unset" cases.
-    base = {k: v for k, v in os.environ.items() if k not in ("RAVEN_RUNNER", "RAVEN_RUNNER_BIN")}
-    full = dict(base, LOG=str(work / "log"), PATH=f"{work}{os.pathsep}{os.environ['PATH']}", **env)
+    base = {k: v for k, v in os.environ.items() if k not in ("RAVEN_RUNNER", "RAVEN_RUNNER_BIN", "RAVEN_BUILD_ROOT")}
+    full = dict(base, HOME=str(work), XDG_CONFIG_HOME=str(work / "config"),
+                LOG=str(work / "log"), PATH=f"{work}{os.pathsep}{os.environ['PATH']}", **env)
     return subprocess.run([CLI, "quint", *args], cwd=work, env=full, text=True,
                           capture_output=True, timeout=60)
 
@@ -105,11 +106,12 @@ def main():
             survivors()
 
         # Implicit shrink: RAVEN_RUNNER_BIN equals the raw -out path, argv verbatim, cleanup.
-        r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay")
+        r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay", RAVEN_PREPARE_CALLBACK="inherited-callback")
         assert r.returncode == 0, r.stderr
         build, shrink = (json.loads(l) for l in (work / "log").read_text().splitlines())
         assert shrink["python"] == ["quint-odin/shrink.py", "t.json", "o.json"], shrink
         assert shrink["bin"] == build["argv"][-1][5:], (shrink, build)
+        assert not shrink["callback"], shrink
         assert scratch(work) == ["runner.keep"]
         records(work)
         r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay", PY_EXIT="7")
@@ -157,11 +159,12 @@ def main():
         finally:
             (work / ".raven").chmod(0o755)
 
-        # Allocation failure: .raven unusable as a directory => existing diagnostic, no build.
+        # Allocation failure: .raven unusable as a directory => placement diagnostic, no build.
         shutil.rmtree(work / ".raven")
         (work / ".raven").write_text("file")
         r = run(work, ["replay", "t.json"], RAVEN_RUNNER="a/replay")
-        assert r.returncode == 1 and "cannot create .raven" in r.stderr, (r.returncode, r.stderr)
+        assert r.returncode == 1 and "conflicts with expected output" in r.stderr and ".raven" in r.stderr, (r.returncode, r.stderr)
+        assert (work / ".raven").read_text() == "file"
         assert records(work) == []
     print("Runner isolation matrix checks passed")
 

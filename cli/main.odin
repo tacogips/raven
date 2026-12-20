@@ -22,6 +22,7 @@ raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the bin
 raven home              capture output=$(raven home) before changing HOME or checkout
 raven builds path       show the configured destination, which can differ from home
 raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
+raven builds run -- PROGRAM [ARG...]   remove private RAVEN_RUN_DIR on success
 raven builds prepare|migrate   manage the current checkout’s verification output
 raven version`
 
@@ -36,24 +37,6 @@ alias_tool :: proc(name: string) -> (tool: string, ok: bool) {
 	if n == "raven-lean" {return "lean", true}
 	if n == "raven-quint" {return "quint", true}
 	return "", false
-}
-
-// Share the bootstrap path resolver with mise. Isolated Python never imports
-// modules from the caller's checkout. Existing builds need no helper process.
-build_paths :: proc(action: string) -> int {
-	script :: #load("build_paths.py", string)
-	// macOS can put its pre-tomllib /usr/bin/python3 ahead of mise.
-	python, found := find_tool("python3.13")
-	if !found {python = "python3"}
-	args := []string{python, "-I", "-B", "-c", script, "--project", ".", ""}
-	switch action {
-	case "home": args[7] = "--print-home"
-	case "path": args[7] = "--print-path"
-	case "prepare": return run(args[:7])
-	case "migrate": args[7] = "--migrate"
-	case: return fail(EXIT_USAGE, "expected builds path, prepare or migrate")
-	}
-	return run(args)
 }
 
 run_tool :: proc(tool: string, args: []string) -> int {
@@ -88,6 +71,7 @@ cmd_verify :: proc() -> int {
 	if code := cmd_quint({"check"}); code != 0 {
 		return code
 	}
+	if code := build_paths("prepare"); code != 0 {return code}
 	endpoint, ok := checker_endpoint()
 	if !ok {
 		return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
@@ -109,7 +93,10 @@ cmd_self_link :: proc(args: []string) -> int {
 		return fail(EXIT_FAILURE, "cannot locate the running binary: %v", err)
 	}
 	dir := args[0] if len(args) > 0 else dirname(exe)
-	return link_aliases(dir, exe)
+	resolved_dir, code := prepare_managed_directory(dir)
+	if code != 0 {return code}
+	dir = resolved_dir
+	return link_aliases(dir, exe, args[0] if len(args) > 0 else dir)
 }
 
 // Bootstrap without a shell: copies the running binary to DIR/raven (default bin/) and
@@ -121,30 +108,191 @@ cmd_install :: proc(args: []string) -> int {
 		return fail(EXIT_FAILURE, "cannot locate the running binary: %v", err)
 	}
 	dir := args[0] if len(args) > 0 else "bin"
+	resolved_dir, code := prepare_managed_directory(dir)
+	if code != 0 {return code}
+	display_dir := dir
+	dir = resolved_dir
 	if !mkdir_p(dir) {
-		return fail(EXIT_FAILURE, "cannot create %s", dir)
+		return fail(EXIT_FAILURE, "cannot create %s", args[0] if len(args) > 0 else "bin")
 	}
 	dest := join_path(dir, "raven")
+	display_dest := join_path(display_dir, "raven")
 	if absolute(dest) != exe {
 		tmp := fmt.aprintf("%s.new.%d", dest, os.get_pid())
 		defer os.remove(tmp)
 		if copy_err := os.copy_file(tmp, exe); copy_err != nil {
-			return fail(EXIT_FAILURE, "cannot write %s: %v", tmp, copy_err)
+			return fail(EXIT_FAILURE, "cannot write %s.new.%d: %v", display_dest, os.get_pid(), copy_err)
 		}
 		if chmod_err := os.chmod(tmp, {.Read_User, .Write_User, .Execute_User, .Read_Group, .Execute_Group, .Read_Other, .Execute_Other}); chmod_err != nil {
-			return fail(EXIT_FAILURE, "cannot make %s executable: %v", tmp, chmod_err)
+			return fail(EXIT_FAILURE, "cannot make %s.new.%d executable: %v", display_dest, os.get_pid(), chmod_err)
 		}
 		if rename_err := os.rename(tmp, dest); rename_err != nil {
-			return fail(EXIT_FAILURE, "cannot publish %s: %v", dest, rename_err)
+			return fail(EXIT_FAILURE, "cannot publish %s: %v", display_dest, rename_err)
 		}
 	}
-	return link_aliases(dir, absolute(dest))
+	return link_aliases(dir, absolute(dest), args[0] if len(args) > 0 else "bin")
 }
 
-link_aliases :: proc(dir, exe: string) -> int {
+// Resolve existing ancestors so aliases and missing descendants of either managed
+// checkout slot are classified before an install or link writes anything.
+valid_link_traversals :: proc(path: string, depth: int) -> bool {
+	if depth > 40 {return false}
+	for i in 1..=len(path) {
+		if i < len(path) && path[i] != '/' {continue}
+		prefix := path[:i]
+		if target, err := os.read_link(prefix, context.allocator); err == nil {
+			if !strings.has_prefix(target, "/") {target = join_path(dirname(prefix), target)}
+			if !valid_link_traversals(target, depth + 1) {return false}
+		}
+	}
+	for i in 0..<len(path) {
+		if strings.has_prefix(path[i:], "/..") && (i + 3 == len(path) || path[i + 3] == '/') {
+			if resolved, err := os.get_absolute_path(path[:i], context.allocator); err != nil || !os.is_directory(resolved) {return false}
+		}
+	}
+	return true
+}
+
+// Find a broken reserved slot through aliases without resolving the broken link.
+// Parent traversals must be checked by the ordinary operand validation first.
+broken_managed_link :: proc(path, root: string, case_insensitive: bool, depth: int) -> bool {
+	if depth > 40 {return false}
+	for i in 0..<len(path) {
+		if strings.has_prefix(path[i:], "/..") && (i + 3 == len(path) || path[i + 3] == '/') {
+			if resolved, err := os.get_absolute_path(path[:i], context.allocator); err != nil || !os.is_directory(resolved) {return false}
+		}
+	}
+	for i in 1..=len(path) {
+		if i < len(path) && path[i] != '/' {continue}
+		prefix := path[:i]
+		target, err := os.read_link(prefix, context.allocator)
+		if err != nil {continue}
+		name := basename(prefix)
+		if case_insensitive {name = strings.to_lower(name)}
+		parent, parent_err := os.get_absolute_path(dirname(prefix), context.allocator)
+		if (name == ".raven" || name == "_apalache-out") && parent_err == nil && parent == root && !os.is_directory(prefix) {return true}
+		if !strings.has_prefix(target, "/") {target = join_path(dirname(prefix), target)}
+		if broken_managed_link(fmt.tprintf("%s%s", target, path[i:]), root, case_insensitive, depth + 1) {return true}
+		return false
+	}
+	return false
+}
+
+prepare_managed_directory :: proc(dir: string) -> (string, int) {
+	if dir == "" {return dir, 0}
+	root, root_err := os.get_absolute_path(".", context.allocator)
+	if root_err != nil {return dir, EXIT_FAILURE}
+	candidate := absolute(dir)
+	original := trim_trailing_slashes(candidate)
+	candidate = original
+	case_insensitive := false
+	probe := root
+	for {
+		probe_name := basename(probe)
+		alternate := strings.to_upper(probe_name)
+		if alternate == probe_name {alternate = strings.to_lower(probe_name)}
+		if alternate != probe_name {
+			alt_path, alt_err := os.get_absolute_path(join_path(dirname(probe), alternate), context.allocator)
+			case_insensitive = alt_err == nil && alt_path == probe
+			break
+		}
+		parent := dirname(probe)
+		if parent == probe {break}
+		probe = parent
+	}
+	link_count := 0
+	dangling_link := false
+	for {
+		if broken_managed_link(candidate, root, case_insensitive, 0) {return dir, build_paths("prepare")}
+		if !valid_link_traversals(candidate, 0) {return dir, fail(EXIT_FAILURE, "cannot create %s", dir)}
+		// Inspect each prefix before a parent traversal before path normalization.
+		for i in 0..<len(candidate) {
+			if strings.has_prefix(candidate[i:], "/..") && (i + 3 == len(candidate) || candidate[i + 3] == '/') {
+				prefix := candidate[:i]
+				if resolved, err := os.get_absolute_path(prefix, context.allocator); err != nil || !os.is_directory(resolved) {
+					return dir, fail(EXIT_FAILURE, "cannot create %s", dir)
+				}
+			}
+		}
+		// Inspect symlink targets before the platform resolver can normalize them.
+		for i in 1..=len(candidate) {
+			if i < len(candidate) && candidate[i] != '/' {continue}
+			prefix := candidate[:i]
+			if target, link_err := os.read_link(prefix, context.allocator); link_err == nil {
+				if !strings.has_prefix(target, "/") {target = join_path(dirname(prefix), target)}
+				for j in 0..<len(target) {
+					if strings.has_prefix(target[j:], "/..") && (j + 3 == len(target) || target[j + 3] == '/') {
+						if resolved, target_err := os.get_absolute_path(target[:j], context.allocator); target_err != nil || !os.is_directory(resolved) {
+							return dir, fail(EXIT_FAILURE, "cannot create %s", dir)
+						}
+					}
+				}
+			}
+		}
+		resolved, err := os.get_absolute_path(candidate, context.allocator)
+		if err == nil {
+			if !os.is_directory(resolved) {
+				slots := []string{".raven", "_apalache-out"}
+				for slot in slots {
+					if resolved == join_path(root, slot) {return dir, build_paths("prepare")}
+				}
+				return dir, fail(EXIT_FAILURE, "cannot create %s", dir)
+			}
+			suffix := original[len(candidate):]
+			joined := join_path(resolved, strings.trim_prefix(suffix, "/")) if suffix != "" else resolved
+			full, clean_err := os.clean_path(joined, context.allocator)
+			if clean_err != nil {return dir, EXIT_FAILURE}
+			// Normalizing a missing segment followed by ".." can expose another
+			// existing alias. Resolve the normalized path before classifying it.
+			if full != joined {
+				original = full
+				candidate = full
+				continue
+			}
+			slots := []string{".raven", "_apalache-out"}
+			for slot in slots {
+				slot_lexical := join_path(root, slot)
+				compare_full := strings.to_lower(full) if case_insensitive else full
+				compare_slot := strings.to_lower(slot_lexical) if case_insensitive else slot_lexical
+				if compare_full == compare_slot || strings.has_prefix(compare_full, fmt.tprintf("%s/", compare_slot)) {
+					return full, build_paths("prepare")
+				}
+				if slot_path, slot_err := os.get_absolute_path(slot, context.allocator); slot_err == nil && (full == slot_path || (slot_path == "/" && strings.has_prefix(full, "/")) || strings.has_prefix(full, fmt.tprintf("%s/", slot_path))) {
+					return full, build_paths("prepare")
+				}
+			}
+			if dangling_link {return dir, fail(EXIT_FAILURE, "cannot create %s", dir)}
+			return full, 0
+		}
+		candidate_parent, parent_err := os.get_absolute_path(dirname(candidate), context.allocator)
+		if parent_err == nil && candidate_parent == root {
+			managed_slots := []string{".raven", "_apalache-out"}
+			for slot in managed_slots {
+				if basename(candidate) == slot || (case_insensitive && strings.to_lower(basename(candidate)) == slot) {
+					return original, build_paths("prepare")
+				}
+			}
+		}
+		if target, link_err := os.read_link(candidate, context.allocator); link_err == nil {
+			link_count += 1
+			if link_count > 40 {return dir, fail(EXIT_FAILURE, "cannot create %s", dir)}
+			suffix := original[len(candidate):]
+			if !strings.has_prefix(target, "/") {target = join_path(dirname(candidate), target)}
+			if _, target_err := os.get_absolute_path(target, context.allocator); target_err != nil {dangling_link = true}
+			original = join_path(target, strings.trim_prefix(suffix, "/")) if suffix != "" else target
+			candidate = original
+			continue
+		}
+		parent := dirname(candidate)
+		if parent == candidate {return dir, EXIT_FAILURE}
+		candidate = parent
+	}
+}
+
+link_aliases :: proc(dir, exe, display_dir: string) -> int {
 	target := basename(exe)
 	if !mkdir_p(dir) {
-		return fail(EXIT_FAILURE, "cannot create %s", dir)
+		return fail(EXIT_FAILURE, "cannot create %s", display_dir)
 	}
 	for alias in ALIASES {
 		path := join_path(dir, alias)
@@ -152,7 +300,7 @@ link_aliases :: proc(dir, exe: string) -> int {
 		link_target := target if absolute(dir) == dirname(exe) else exe
 		if os.symlink(link_target, path) != nil {
 			if copy_err := os.copy_file(path, exe); copy_err != nil {
-				return fail(EXIT_FAILURE, "cannot create %s: %v", path, copy_err)
+				return fail(EXIT_FAILURE, "cannot create %s: %v", join_path(display_dir, alias), copy_err)
 			}
 		}
 	}
@@ -163,6 +311,7 @@ dispatch :: proc(argv: []string) -> int {
 	if len(argv) == 0 {
 		return EXIT_USAGE
 	}
+	if len(argv) == 3 && argv[1] == "builds" && argv[2] == "prepare" && os.get_env_alloc("RAVEN_PREPARE_CALLBACK", context.allocator) != "" {return build_paths("prepare")}
 	if tool, ok := alias_tool(basename(argv[0])); ok {
 		return run_tool(tool, argv[1:])
 	}
@@ -191,6 +340,7 @@ dispatch :: proc(argv: []string) -> int {
 		if len(args) != 1 {return fail(EXIT_USAGE, "expected raven home")}
 		return build_paths("home")
 	case "builds":
+		if len(args) >= 2 && args[1] == "run" {return cmd_builds_run(args[2:])}
 		if len(args) != 2 {return fail(EXIT_USAGE, "expected builds path, prepare or migrate")}
 		return build_paths(args[1])
 	case "verify":

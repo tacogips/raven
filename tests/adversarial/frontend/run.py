@@ -11,7 +11,7 @@ production frontend and run by the production evaluator through a probe built
 for this run. The two outputs must be identical line for line.
 
 Deterministic, runs from any directory, writes only under a fresh
-.raven/fable-frontend.XXXXXX directory (kept; it holds the complete log).
+.raven/fable-frontend.XXXXXX directory (retained on failure or opt-in).
 Production sources and .raven/raven-ir are never touched.
 
 Result lines:
@@ -31,6 +31,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -38,7 +49,7 @@ os.chdir(ROOT)
 HERE = Path("tests/adversarial/frontend")
 FXDIR = HERE / "fixtures"
 (ROOT / ".raven").mkdir(exist_ok=True)
-TMP = Path(tempfile.mkdtemp(prefix="fable-frontend.", dir=ROOT / ".raven")).resolve()
+TMP = Path((_scratch := Scratch(ROOT / ".raven", "fable-frontend.")).path).resolve()
 LOG = TMP / "run.log"
 for sub in ("out", "mut", "tag"):
     (TMP / sub).mkdir()
@@ -529,8 +540,6 @@ def summarize() -> int:
         emit("defects: " + " ".join(DEFECT_IDS) + " ")
     if nb > 0:
         emit("broken: " + " ".join(BROKEN_IDS) + " ")
-    emit(f"log: {LOG}")
-    emit(f"exit: {status}")
     return status
 
 
@@ -540,4 +549,6 @@ if __name__ == "__main__":
     finally:
         code = summarize()
         _logf.close()
+    code = _scratch.finish(code)
+    print(f"exit status: {code}")
     sys.exit(code)

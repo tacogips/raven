@@ -6,7 +6,7 @@ result lines and exit codes). See impl-plans/fable-itf.md for the findings.
     mise exec -- python tests/adversarial/itf/run.py
 
 Deterministic, runs from any directory, writes only under a fresh
-.raven/fable-itf.XXXXXX directory (kept, it holds the complete log).
+.raven/fable-itf.XXXXXX directory (retained on failure or opt-in).
 Production sources are never modified; codegen runs in a sandbox copy.
 
 Result lines:
@@ -26,13 +26,24 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 os.chdir(ROOT)
 HERE = Path("tests/adversarial/itf")
 (ROOT / ".raven").mkdir(exist_ok=True)
-TMP = Path(tempfile.mkdtemp(prefix="fable-itf.trace cases.", dir=ROOT / ".raven"))
+TMP = Path((_scratch := Scratch(ROOT / ".raven", "fable-itf.trace cases.")).path)
 LOG = TMP / "run.log"
 (TMP / "fx").mkdir()
 (TMP / "out").mkdir()
@@ -315,7 +326,7 @@ def odin_build(src: str | Path, out: Path, logfile: Path) -> bool:
 
 def main() -> None:
     global SHRUNK
-    emit(f"adversarial ITF suite; root {ROOT}; work dir {TMP}")
+    emit(f"adversarial ITF suite; root {ROOT}")
 
     section("build")
     for src, name in ((HERE / "probe", "probe"), ((HERE / "runner"), "adv_runner"), (Path("replay"), "legacy_replay")):
@@ -598,8 +609,6 @@ def summarize() -> int:
         status = 1
     if nb > 0 or np_ == 0:
         status = 2
-    emit(f"log: {LOG}")
-    emit(f"exit status: {status}")
     return status
 
 
@@ -609,4 +618,6 @@ if __name__ == "__main__":
     finally:
         code = summarize()
         _logf.close()
+    code = _scratch.finish(code)
+    print(f"exit status: {code}")
     sys.exit(code)

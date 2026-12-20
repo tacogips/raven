@@ -1,5 +1,7 @@
 package main
 
+import irargs "../ir/args"
+
 import "core:fmt"
 import "core:os"
 import "core:testing"
@@ -53,24 +55,30 @@ test_positive_int :: proc(t: ^testing.T) {
 	testing.expect(t, !is_positive_int("1x"))
 }
 
+test_ir_operands :: proc(cmd: string, argv: []string) -> []string {
+ parsed, diagnostic := irargs.parse(cmd, argv)
+ if diagnostic != "" {return nil}
+ return ir_check_operands(cmd, parsed)
+}
+
 @(test)
 test_ir_check_operands :: proc(t: ^testing.T) {
 	// Option values and options are not sources; the trailing operand of check-quint is not.
-	got := ir_check_operands("extract-quint", {"--checked", "--module", "M", "pkg a", "-o", "out file.qnt"})
+	got := test_ir_operands("extract-quint", {"--checked", "--module", "M", "pkg a", "-o", "out file.qnt"})
 	testing.expect_value(t, len(got), 1)
 	if len(got) == 1 {testing.expect_value(t, got[0], "pkg a")}
 
-	got = ir_check_operands("check-quint", {"--fragment=advanced", "--quint-bound", "sum=8", "pkg", "spec.qnt", "--checked"})
+	got = test_ir_operands("check-quint", {"--fragment=advanced", "--quint-bound", "sum=8", "pkg", "spec.qnt", "--checked"})
 	testing.expect_value(t, len(got), 1)
 	if len(got) == 1 {testing.expect_value(t, got[0], "pkg")}
 
-	got = ir_check_operands("check-lean", {"a", "b", "out.lean"})
-	testing.expect_value(t, len(got), 2)
+	got = test_ir_operands("check-lean", {"a", "out.lean"})
+	testing.expect_value(t, len(got), 1)
 
-	got = ir_check_operands("check", {"a", "b", "c.odin"})
+	got = test_ir_operands("check", {"a", "b", "c.odin"})
 	testing.expect_value(t, len(got), 3)
 
-	got = ir_check_operands("lean-vectors", {"--import", "Mod", "--seed", "3", "--count", "9", "--native", "native out", "--native-import", "raven:packages/foo", "pkg", "-o", "x"})
+	got = test_ir_operands("lean-vectors", {"--import", "Mod", "--seed", "3", "--count", "9", "--native", "native out", "--native-import", "raven:packages/foo", "pkg", "-o", "x"})
 	testing.expect_value(t, len(got), 1)
 }
 

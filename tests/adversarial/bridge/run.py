@@ -7,7 +7,7 @@ See impl-plans/fable-bridge.md for the findings.
     mise exec -- python tests/adversarial/bridge/run.py
 
 Deterministic, runs from any directory, writes only under a fresh
-.raven/fable_bridge_py_XXXXXX directory (kept: run.log is the result log,
+.raven/fable_bridge_py_XXXXXX directory (run.log is the result log,
 commands.log has the full output of every command). Production sources are
 never modified; mutants are built from copies in that directory.
 
@@ -28,6 +28,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -49,7 +60,7 @@ RAVEN_LEAN = "bin/raven-lean"
 CMD_TIMEOUT = int(os.environ.get("RAVEN_BRIDGE_CMD_TIMEOUT", "900"))
 
 # raven-lean only accepts module paths made of letters, digits, _ and /.
-TMP = tempfile.mkdtemp(prefix="fable_bridge_py_", dir=ROOT / ".raven")
+TMP = str((_scratch := Scratch(ROOT / ".raven", "fable_bridge_py_")).path)
 TMP = os.path.relpath(TMP, ROOT)
 LOG = TMP + "/run.log"
 for d in ("logs", "lean", "traces"):
@@ -622,7 +633,7 @@ def section_contract() -> None:
 
 
 def main() -> None:
-    emit(f"adversarial bridge suite; root {ROOT}; work dir {TMP}")
+    emit(f"adversarial bridge suite; root {ROOT}")
     for phase in (section_gate, section_semantics, section_abi, section_modules, section_contract):
         phase()
 
@@ -642,8 +653,7 @@ if nd > 0:
     emit("defects: " + " ".join(DEFECT_IDS) + " ")
 if nb > 0:
     emit("broken:  " + " ".join(BROKEN_IDS) + " ")
-emit(f"log: {ROOT}/{LOG}")
-emit(f"command output: {ROOT}/{TMP}/commands.log")
-emit(f"exit status: {status}")
 _logf.close()
+status = _scratch.finish(status)
+print(f"exit status: {status}")
 sys.exit(status)

@@ -14,7 +14,7 @@ Nothing starts Apalache, TLC or the repository suite: quint, lean, python and cc
 everywhere, and only `odin` is real in the bootstrap part.
 
 Exit status: 0 no defect, 1 at least one defect, 2 a positive control failed (the harness is
-broken; never counted as a defect). The complete log is <scratch>/run.log; its path is printed.
+broken; never counted as a defect). The complete log is <scratch>/run.log; it is retained on failure or opt-in.
 """
 
 import hashlib
@@ -25,6 +25,17 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -793,19 +804,19 @@ def bootstrap(lab: Lab) -> None:
 
 
 def main() -> int:
-    global log_file
+    global log_file, _scratch
     os.chdir(ROOT)
     (ROOT / ".raven").mkdir(exist_ok=True)
-    scratch = Path(tempfile.mkdtemp(prefix="fable-cli.", dir=ROOT / ".raven")).resolve()
+    scratch = Path((_scratch := Scratch(ROOT / ".raven", "fable-cli.")).path).resolve()
     log_path = scratch / "run.log"
     log_file = open(log_path, "w")
-    say(f"log: {log_path}")
     lab = Lab(scratch)
 
     odin = shutil.which("odin")
     if not odin:
         say("odin not on PATH; run through `mise exec --`")
-        return 2
+        log_file.close()
+        return _scratch.finish(2)
     lab.bin.mkdir()
     rc, out, err = spawn([odin, "build", "cli", f"-out:{lab.bin / 'raven'}"], ROOT, dict(os.environ))
     if not control("A01", rc == 0 and (lab.bin / "raven").is_file(), "odin build cli (binary under test, built from the current sources)", out + err):
@@ -832,9 +843,9 @@ def finish(log_path: Path) -> int:
     say(" ".join(f"{k}={v}" for k, v in counts.items()))
     if defects:
         say("defects: " + " ".join(defects))
-    say(f"exit status {code}")
-    say(f"log: {log_path}")
     log_file.close()
+    code = _scratch.finish(code)
+    print(f"exit status {code}")
     return code
 
 

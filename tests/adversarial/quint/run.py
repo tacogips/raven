@@ -24,7 +24,7 @@ applied in-process), edits of the generated Quint (the detector must see
 them), `quint run` of a hand-written driver with an independent range
 invariant, check-quint and determinism.
 
-Writes only under a fresh .raven/fable_quint_py_XXXXXX (kept; holds run.log and
+Writes only under a fresh .raven/fable_quint_py_XXXXXX (holds run.log and
 every generated file). Never touches .raven/raven-ir or production sources.
 No Apalache, no TLC, no network. No shell: every subprocess is an argv list.
 A per-command timeout (RAVEN_QUINT_CMD_TIMEOUT, default 900 s; status 124) is a
@@ -45,6 +45,17 @@ import re
 import subprocess
 import sys
 import tempfile
+import importlib.util as _scratch_import
+_scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
+_scratch_module = _scratch_import.module_from_spec(_scratch_spec)
+_scratch_sys = __import__("sys")
+_scratch_bytecode = _scratch_sys.dont_write_bytecode
+try:
+    _scratch_sys.dont_write_bytecode = True
+    _scratch_spec.loader.exec_module(_scratch_module)
+finally:
+    _scratch_sys.dont_write_bytecode = _scratch_bytecode
+Scratch = _scratch_module.Scratch
 import time
 from pathlib import Path
 
@@ -55,7 +66,7 @@ FXDIR = HERE + "/fixtures"
 FLAGS = ["-custom-attribute:raven_checked,raven_wrap"]
 CMD_TIMEOUT = int(os.environ.get("RAVEN_QUINT_CMD_TIMEOUT", "900"))
 (ROOT / ".raven").mkdir(exist_ok=True)
-TMP = os.path.relpath(tempfile.mkdtemp(prefix="fable_quint_py_", dir=ROOT / ".raven"), ROOT)
+TMP = os.path.relpath((_scratch := Scratch(ROOT / ".raven", "fable_quint_py_")).path, ROOT)
 LOG = TMP + "/run.log"
 IR = TMP + "/raven-ir"
 START = time.monotonic()
@@ -830,11 +841,13 @@ def finish() -> int:
         emit("defects: " + " ".join(sorted(DEFECT_IDS)) + " ")
     if BROKEN_IDS:
         emit("broken: " + " ".join(sorted(BROKEN_IDS)) + " ")
-    emit(f"exit status: {status}")
-    emit(f"complete log: {LOG}")
     return status
 
 
 if __name__ == "__main__":
     main()
-    sys.exit(finish())
+    code = finish()
+    _logf.close()
+    code = _scratch.finish(code)
+    print(f"exit status: {code}")
+    sys.exit(code)

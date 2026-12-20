@@ -44,9 +44,11 @@ has_path_separator :: proc(s: string) -> bool {
 	return strings.contains_rune(s, '/') || (ODIN_OS == .Windows && strings.contains_rune(s, '\\'))
 }
 
-find_tool :: proc(name: string) -> (path: string, ok: bool) {
-	if override := os.get_env_alloc(tool_env_name(name), context.allocator); override != "" {
-		return override, true
+find_tool :: proc(name: string, allow_tool_override := true) -> (path: string, ok: bool) {
+	if allow_tool_override {
+		if override := os.get_env_alloc(tool_env_name(name), context.allocator); override != "" {
+			return override, true
+		}
 	}
 	if has_path_separator(name) {
 		return name, true
@@ -96,8 +98,8 @@ env_with :: proc(extra: []string) -> []string {
 // Runs argv[0] with the remaining arguments, inheriting stdio, and returns its exit code
 // (128+signal if it was killed). `stdout` may redirect standard output into a file.
 // extra_env holds KEY=VALUE pairs added to the inherited environment.
-run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil) -> int {
-	exe, found := find_tool(argv[0])
+run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil, allow_tool_override := true) -> int {
+	exe, found := find_tool(argv[0], allow_tool_override)
 	if !found {
 		return fail(
 			EXIT_NOT_FOUND,
@@ -254,13 +256,6 @@ is_positive_int :: proc(s: string) -> bool {
 mkdir_p :: proc(path: string) -> bool {
 	if os.is_directory(path) {
 		return true
-	}
-	// Resolve storage only when a validated command actually needs output.
-	root := absolute(".raven")
-	dest := absolute(path)
-	if dest == root || strings.has_prefix(dest, fmt.tprintf("%s/", root)) {
-		if !os.is_dir(".raven") && build_paths("prepare") != 0 {return false}
-		if dest == root {return os.is_dir(".raven")}
 	}
 	return os.make_directory_all(path) == nil
 }

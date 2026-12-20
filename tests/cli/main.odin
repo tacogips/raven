@@ -134,7 +134,14 @@ exec :: proc(argv: []string, env: []string = nil, dir := "") -> Result {
 		command     = argv,
 		working_dir = dir,
 	}
-	if len(env) > 0 {
+	if dir != "" {
+		// Fixture outputs live with the disposable checkout, even when the
+		// caller uses an explicit build root or a shared fallback store.
+		fixture_env := make([dynamic]string, 0, len(env) + 1)
+		append(&fixture_env, ..env)
+		append(&fixture_env, fmt.aprintf("RAVEN_BUILD_ROOT=%s/build outputs", dir))
+		desc.env = env_with(fixture_env[:])
+	} else if len(env) > 0 {
 		desc.env = env_with(env)
 	}
 	state, out, err_out, err := os.process_exec(desc, context.allocator)
