@@ -189,7 +189,11 @@ cmd_quint :: proc(args: []string) -> int {
 	if !mkdir_p(".raven") {
 		return fail(EXIT_FAILURE, "cannot create .raven")
 	}
-	dir, dir_err := os.make_directory_temp(".raven", "traces.", context.allocator)
+	parent := ".raven"
+	if cmd == "simulate" && os.get_env_alloc("RAVEN_QUINT_KEEP_ALL", context.allocator) != "1" {
+		if managed := managed_run_root(); managed != "" {parent = managed}
+	}
+	dir, dir_err := os.make_directory_temp(parent, "traces.", context.allocator)
 	if dir_err != nil {
 		return fail(EXIT_FAILURE, "cannot create a trace directory under .raven: %v", dir_err)
 	}
@@ -206,7 +210,9 @@ cmd_quint :: proc(args: []string) -> int {
 		}
 	}
 
-	fmt.printfln("ITF directory %s (seed %s)", dir, seed)
+	display_dir := dir
+	if parent != ".raven" {display_dir = join_path(join_path(".raven", basename(parent)), basename(dir))}
+	fmt.printfln("ITF directory %s (seed %s)", display_dir, seed)
 	code := run(
 		{
 			"quint",

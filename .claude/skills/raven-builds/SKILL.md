@@ -76,3 +76,5 @@ uncommitted edits or evidence.
 - Use `raven builds migrate` only for an intended migration with writers
   stopped. Recheck both paths afterward. Preserve existing evidence on
   conflicts and report the failure.
+
+Inside `raven builds run`, Quint simulation traces remain available until the outer command exits and are removed on success. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain the run, or `RAVEN_QUINT_KEEP_ALL=1` to retain simulation traces separately. Standalone simulations retain their traces.

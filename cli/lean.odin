@@ -207,23 +207,6 @@ valid_module_path :: proc(module: string) -> bool {
 	return !strings.contains(module, "//") && !strings.has_suffix(module, "/")
 }
 
-// A run is trusted only when its real directory is an immediate child of this checkout's slot.
-lean_run_root :: proc() -> string {
-	dir := os.get_env_alloc("RAVEN_RUN_DIR", context.allocator)
-	name := basename(dir)
-	if len(name) != 20 || !strings.has_prefix(name, "run.") {return ""}
-	for c in transmute([]byte)name[4:] {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {return ""}
-	}
-	root, e := os.get_absolute_path(".raven", context.allocator)
-	parent, pe := os.get_absolute_path(dirname(dir), context.allocator)
-	if e != nil || pe != nil || parent != root {return ""}
-	run := join_path(root, name)
-	info, ie := os.lstat(run, context.allocator)
-	if ie != nil || info.type != .Directory {return ""}
-	return run
-}
-
 lean_inside :: proc(path, root: string) -> bool {
 	return strings.has_prefix(path, join_path(root, ""))
 }
@@ -281,7 +264,7 @@ cmd_lean :: proc(args: []string) -> int {
 		return EXIT_USAGE
 	}
 
-	run_root := lean_run_root() if command == "olean" || command == "prove" || command == "audit" else ""
+	run_root := managed_run_root() if command == "olean" || command == "prove" || command == "audit" else ""
 	canonical, canonical_err := os.get_absolute_path(file, context.allocator)
 	managed := run_root != "" && canonical_err == nil && lean_inside(canonical, run_root)
 	explicit_src := os.get_env_alloc("RAVEN_LEAN_SRC", context.allocator) != ""

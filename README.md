@@ -457,3 +457,5 @@ and retains it on failure or when `RAVEN_KEEP_TEST_SCRATCH=1`.
 Successful test suites remove their private scratch directory after closing their logs. Failed or interrupted runs retain their scratch for inspection; set `RAVEN_KEEP_TEST_SCRATCH=1` to retain successful runs too. Older scratch directories are not removed.
 
 After a successful full replay, `raven quint test --after-replay PROGRAM [ARG...]` runs the program synchronously with `RAVEN_TRACE_DIR` set to the absolute trace directory. A failed consumer retains the traces and returns its exit status; successful cleanup still respects `RAVEN_QUINT_KEEP_ALL=1` and evidence checks.
+
+Inside `raven builds run`, Quint simulation traces remain available until the outer command exits and are removed on success. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain the run, or `RAVEN_QUINT_KEEP_ALL=1` to retain simulation traces separately. Standalone simulations retain their traces.

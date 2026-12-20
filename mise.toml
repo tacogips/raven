@@ -169,6 +169,7 @@ run = [
   "odin run tests/cli -out:.raven/cli_tests",
   "python -B tests/builds_run.py",
   "python -B tests/lean_run.py",
+  "python -B tests/simulate_managed.py",
   "python -B tests/placement_cli.py",
   "python tests/runner_isolation.py",
   "python tests/runner_isolation_matrix.py",
@@ -205,6 +206,7 @@ run = [
   "python tests/adversarial/lean/run.py",
   "python tests/adversarial/advanced/run.py",
   "python -I -u tests/adversarial/backends/run.py",
+  "python -I -B tests/adversarial/self/test_placement.py",
   "python -I -u tests/adversarial/self/run.py --jobs 2",
 ]
 
