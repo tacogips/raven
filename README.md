@@ -264,7 +264,7 @@ pointer, non-exhaustive switches and unknown calls. Compile such code with
 compiler for every operator and width. The front end is an unverified
 translator; see `impl-plans/frontend.md` for the measured evidence and gaps.
 
-Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both.
+Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both. Standalone Quint verification with Apalache or TLC automatically selects a local endpoint; pass `--server-endpoint` (or `--serverEndpoint`), split or with `=`, to use your own. `--backend` accepts split or `=` forms; `tlc` and `apalache` use managed endpoints, while other explicit values pass through. Empty arguments, `help` alone, and exact `--help` or `--version` switches pass through. Controls are recognized before the first `--`; other arguments are forwarded unchanged.
 
 ### Advanced extraction
 

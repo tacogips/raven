@@ -335,7 +335,7 @@ test_inputs :: proc() {
 	r = run({tool("raven-quint"), "replay", "tr 1.itf.json", "tr2.itf.json"}, env, dir)
 	lines := log_lines(log)
 	want := []string {
-		"fake-quint\tverify\tmy specs/s p.qnt\t--backend\ttlc\t--invariant\tsafe",
+		"fake-quint\tverify\tmy specs/s p.qnt\t--backend\ttlc\t--invariant\tsafe\t--server-endpoint\tlocalhost:",
 		"fake-quint\ttypecheck\tspecs/counter.qnt",
 		"fake-quint\ttypecheck\todd dir/x y.qnt",
 		"fake-python\tquint-odin/codegen.py\tgenerate\tm 1.json",
@@ -351,7 +351,71 @@ test_inputs :: proc() {
 	check_int(len(lines), len(want), "recorded invocation count")
 	for w, i in want {
 		got := lines[i] if i < len(lines) else "<missing>"
-		check(got == w, fmt.tprintf("invocation %d", i), fmt.tprintf("(got %q, want %q)", got, w))
+		if i == 0 {
+			port_text := strings.trim_prefix(got, w)
+			port, parsed := strconv.parse_int(port_text, 10)
+			check(strings.has_prefix(got, w) && parsed && port > 0 && port <= 65535 && port != 8822 && port_text == fmt.tprintf("%d", port), "standalone verify endpoint and argv", got)
+		} else {
+			check(got == w, fmt.tprintf("invocation %d", i), fmt.tprintf("(got %q, want %q)", got, w))
+		}
+	}
+
+	os.remove(log)
+	r = run({tool("raven"), "quint", "verify", "spec path.qnt", "--backend=tlc", "--server-endpoint=custom:12", "--", "tail value"}, env, dir)
+	check_int(r.code, 0, "quint alias explicit endpoint")
+	r = run({tool("raven-quint"), "verify", "spec path.qnt", "--server-endpoint", "custom:34"}, env, dir)
+	check_int(r.code, 0, "quint explicit endpoint")
+	r = run({tool("raven"), "quint", "verify", "spec path.qnt", "--server-endpoint", "custom:56"}, env, dir)
+	check_int(r.code, 0, "quint alias split endpoint")
+	r = run({tool("raven-quint"), "verify", "spec path.qnt", "--server-endpoint=custom:78"}, env, dir)
+	check_int(r.code, 0, "quint standalone equals endpoint")
+	lines = log_lines(log)
+	check_int(len(lines), 4, "explicit endpoint invocation count")
+	if len(lines) == 4 {
+		check(lines[0] == "fake-quint\tverify\tspec path.qnt\t--backend=tlc\t--server-endpoint=custom:12\t--\ttail value", "alias preserves argv", lines[0])
+		check(lines[1] == "fake-quint\tverify\tspec path.qnt\t--server-endpoint\tcustom:34", "standalone preserves override", lines[1])
+		check(lines[2] == "fake-quint\tverify\tspec path.qnt\t--server-endpoint\tcustom:56", "alias preserves split override", lines[2])
+		check(lines[3] == "fake-quint\tverify\tspec path.qnt\t--server-endpoint=custom:78", "standalone preserves equals override", lines[3])
+	}
+	os.remove(log)
+	r = run({tool("raven-quint"), "verify", "spec.qnt", "--serverEndpoint", "custom:90"}, env, dir)
+	check_int(r.code, 0, "camel split endpoint status")
+	r = run({tool("raven"), "quint", "verify", "spec.qnt", "--serverEndpoint=custom:91"}, env, dir)
+	check_int(r.code, 0, "camel joined endpoint status")
+	lines = log_lines(log)
+	check_int(len(lines), 2, "camel endpoint invocation count")
+	if len(lines) == 2 {
+		check(lines[0] == "fake-quint\tverify\tspec.qnt\t--serverEndpoint\tcustom:90", "camel split endpoint argv", lines[0])
+		check(lines[1] == "fake-quint\tverify\tspec.qnt\t--serverEndpoint=custom:91", "camel joined endpoint argv", lines[1])
+	}
+	os.remove(log)
+	r = run({tool("raven-quint"), "verify", "--help"}, env, dir)
+	check_int(r.code, 0, "verify help status")
+	lines = log_lines(log)
+	check_int(len(lines), 1, "verify help invocation count")
+	if len(lines) == 1 {check(lines[0] == "fake-quint\tverify\t--help", "verify help unchanged", lines[0])}
+	os.remove(log)
+	r = run({tool("raven-quint"), "verify", "spec.qnt", "--backend=tlc", "--MAX-STEPS=1", "--maxSteps=2", "--unknown", "value"}, {fmt.aprintf("RAVEN_TOOL_QUINT=%s/fake-quint", dir), fmt.aprintf("RAVEN_FAKE_LOG=%s", log), "RAVEN_FAKE_EXIT=7"}, dir)
+	check_int(r.code, 7, "verify propagates Quint failure")
+	lines = log_lines(log)
+	check_int(len(lines), 1, "verify failure invocation count")
+	if len(lines) == 1 {
+		prefix := "fake-quint\tverify\tspec.qnt\t--backend=tlc\t--MAX-STEPS=1\t--maxSteps=2\t--unknown\tvalue\t--server-endpoint\tlocalhost:"
+		port_text := strings.trim_prefix(lines[0], prefix)
+		port, parsed := strconv.parse_int(port_text, 10)
+		check(strings.has_prefix(lines[0], prefix) && parsed && port > 0 && port <= 65535 && port_text == fmt.tprintf("%d", port), "verify forwards Quint options", lines[0])
+	}
+	os.remove(log)
+	r = run({tool("raven"), "quint", "verify", "spec.qnt", "--backend=tlc", "--", "tail value"}, env, dir)
+	check_int(r.code, 0, "managed separator status")
+	lines = log_lines(log)
+	check_int(len(lines), 1, "managed separator invocation count")
+	if len(lines) == 1 {
+		prefix := "fake-quint\tverify\tspec.qnt\t--backend=tlc\t--server-endpoint\tlocalhost:"
+		suffix := "\t--\ttail value"
+		port_text := strings.trim_suffix(strings.trim_prefix(lines[0], prefix), suffix)
+		port, parsed := strconv.parse_int(port_text, 10)
+		check(strings.has_prefix(lines[0], prefix) && strings.has_suffix(lines[0], suffix) && parsed && port > 0 && port <= 65535 && port_text == fmt.tprintf("%d", port), "managed endpoint precedes separator", lines[0])
 	}
 
 	// A consumer builds raven from its submodule and runs in the app root.
@@ -691,6 +755,11 @@ test_real_compilation :: proc() {
 	check(strings.has_prefix(r.out, "{"), "dump prints JSON")
 
 	// Quint: typecheck, simulate with traces, replay through the real runner.
+	r = exec({tool("raven-quint"), "verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe", "--max-steps", "6"})
+	check_int(r.code, 0, "real standalone managed quint verify")
+	r = exec({tool("raven"), "quint", "verify", "--help"})
+	check_int(r.code, 0, "real quint alias verify help")
+	check_contains(r.out, "verify", "real quint verify help output")
 	r = exec({tool("raven-quint"), "check"})
 	check_int(r.code, 0, "quint typecheck of the default spec")
 	r = exec({tool("raven-quint"), "test", "specs/counter.qnt", "safe", "2", "8", "3"})

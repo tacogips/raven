@@ -168,3 +168,58 @@ test_trace_inventory_rejects_extra_and_link :: proc(t: ^testing.T) {
 	_, ok = trace_inventory(dir, {path})
 	testing.expect(t, !ok)
 }
+
+endpoint_test_calls: int
+endpoint_test_fail: bool
+endpoint_test_allocate :: proc() -> (string, bool) {
+	endpoint_test_calls += 1
+	return "localhost:12345", !endpoint_test_fail
+}
+
+@(test)
+test_quint_verify_args :: proc(t: ^testing.T) {
+	Case :: struct { args: []string, allocate: bool }
+	cases := []Case{
+		{{}, false}, {{"--", "SPEC"}, false}, {{"help"}, false},
+		{{"SPEC", "--help"}, false}, {{"--version"}, false},
+		{{"SPEC"}, true}, {{"--backend=tlc"}, true}, {{"SPEC", "--backend", "apalache"}, true},
+		{{"SPEC", "--backend=veil"}, false}, {{"SPEC", "--backend", "other"}, false},
+		{{"SPEC", "--server-endpoint", "custom"}, false}, {{"SPEC", "--server-endpoint=x"}, false},
+		{{"SPEC", "--serverEndpoint", "custom"}, false}, {{"SPEC", "--serverEndpoint=x"}, false},
+		{{"SPEC", "--main", "help"}, true}, {{"SPEC", "help"}, true},
+		{{"SPEC", "--backend"}, true}, {{"SPEC", "--backend", "--"}, true},
+		{{"SPEC", "--backend="}, false},
+		{{"SPEC", "--unknown", "value", "--", "tail"}, true},
+		{{"SPEC", "", "--", "--server-endpoint=external", "--backend=veil"}, true},
+		{{"SPEC", "--backend", "tlc", "--server-endpoint", "localhost:4567"}, false},
+	}
+	for c in cases {
+		endpoint_test_calls = 0
+		endpoint_test_fail = false
+		got, ok := quint_verify_args(c.args, endpoint_test_allocate)
+		defer delete(got)
+		testing.expect(t, ok)
+		testing.expect_value(t, endpoint_test_calls, 1 if c.allocate else 0)
+		expected := make([dynamic]string)
+		append(&expected, "quint", "verify")
+		inserted := false
+		for arg in c.args {
+			if arg == "--" && c.allocate && !inserted {
+				append(&expected, "--server-endpoint", "localhost:12345")
+				inserted = true
+			}
+			append(&expected, arg)
+		}
+		if c.allocate && !inserted {append(&expected, "--server-endpoint", "localhost:12345")}
+		testing.expect_value(t, len(got), len(expected))
+		if len(got) == len(expected) {for i in 0..<len(got) {testing.expect_value(t, got[i], expected[i])}}
+		delete(expected)
+	}
+	endpoint_test_calls = 0
+	endpoint_test_fail = true
+	got, ok := quint_verify_args({"SPEC", "--backend=tlc", "--unknown"}, endpoint_test_allocate)
+	defer delete(got)
+	testing.expect(t, !ok)
+	testing.expect_value(t, endpoint_test_calls, 1)
+	endpoint_test_fail = false
+}

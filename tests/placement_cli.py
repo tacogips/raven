@@ -709,8 +709,24 @@ sys.exit(17 if sys.argv[1] == "verify" else 0)
         args = ('verify', 'a spec.qnt', '--out', 'a report.json')
         result = self.invoke('quint', *args)
         self.assertEqual(result.returncode, 17, result.stderr)
+        entries = [json.loads(line) for line in log.read_text().splitlines()]
+        self.assertEqual(len(entries), 2)
+        self.assertEqual(entries[0], check)
+        forwarded, home = entries[1]
+        self.assertEqual(home, self.env['HOME'])
+        self.assertEqual(forwarded[:-2], list(args))
+        self.assertEqual(forwarded[-2], '--server-endpoint')
+        endpoint = forwarded[-1]
+        self.assertRegex(endpoint, r'^localhost:[0-9]+$')
+        self.assertTrue(1 <= int(endpoint.removeprefix('localhost:')) <= 65535)
+        self.assert_slots_unchanged(True)
+        self.assertFalse((self.project / 'a report.json').exists())
+
+        explicit_args = (*args, '--server-endpoint', 'localhost:12345')
+        result = self.invoke('quint', *explicit_args)
+        self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()],
-                         [check, [list(args), self.env['HOME']]])
+                         [*entries, [list(explicit_args), self.env['HOME']]])
         self.assert_slots_unchanged(True)
         self.assertFalse((self.project / 'a report.json').exists())
 
