@@ -75,6 +75,10 @@ def run(name: str, argv: list[str], *, cwd: Path = ROOT, env_extra: dict | None 
         env["PATH"] = LEAN_BIN + os.pathsep + env.get("PATH", "")
     if env_extra:
         env.update(env_extra)
+    if cwd.resolve().parent == SHADOWS.resolve():
+        env.pop("RAVEN_BUILD_ROOT", None)
+        env.pop("RAVEN_RUN_DIR", None)
+        env["XDG_CONFIG_HOME"] = str(cwd.resolve() / ".shadow-config")
     start = time.time()
     try:
         proc = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
@@ -432,6 +436,7 @@ def make_shadow(name: str, mutations: dict[str, list[tuple[str, str]]], append: 
     if d.exists():
         shutil.rmtree(d)
     (d / ".raven" / "self" / "olean" / "proofs" / "self").mkdir(parents=True)
+    (d / ".shadow-config").mkdir()
     (d / "tests").mkdir()
     shutil.copytree(ROOT / "ir", d / "ir")
     shutil.copytree(ROOT / "proofs" / "self", d / "proofs" / "self")
