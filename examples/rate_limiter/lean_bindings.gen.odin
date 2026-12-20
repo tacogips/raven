@@ -8,10 +8,10 @@ foreign import verified "system:raven_rl"
 foreign verified {
     @(link_name = "raven_initialize_raven_rl") raven_initialize :: proc "c" () -> i32 ---
     @(link_name = "raven_is_initialized_raven_rl") raven_is_initialized :: proc "c" () -> i32 ---
-    @(link_name = "raven_rl_capacity") c_raven_rl_capacity :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
-    @(link_name = "raven_rl_consumed") c_raven_rl_consumed :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
-    @(link_name = "raven_rl_rejected") c_raven_rl_rejected :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
-    @(link_name = "raven_rl_tokens") c_raven_rl_tokens :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
+    @(private, link_name = "raven_rl_capacity") c_raven_rl_capacity :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
+    @(private, link_name = "raven_rl_consumed") c_raven_rl_consumed :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
+    @(private, link_name = "raven_rl_rejected") c_raven_rl_rejected :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
+    @(private, link_name = "raven_rl_tokens") c_raven_rl_tokens :: proc "c" (a0: u8, a1: u32, a2: u32, a3: u32, a4: u32, a5: u32) -> u32 ---
 }
 
 @(private)

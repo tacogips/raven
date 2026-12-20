@@ -129,7 +129,7 @@ def main(argv):
             fail(f"{where}: result is Lean {e['result']} (C {lean(e['result'])['c']}) but the C prototype says {proto['result']}")
 
         abi_params = ", ".join(f"a{i}: {lean(p)['abi']}" for i, p in enumerate(e["params"]))
-        lines.append(f'    @(link_name = "{e["export"]}") c_{e["export"]} :: proc "c" ({abi_params}) -> {lean(e["result"])["abi"]} ---')
+        lines.append(f'    @(private, link_name = "{e["export"]}") c_{e["export"]} :: proc "c" ({abi_params}) -> {lean(e["result"])["abi"]} ---')
 
         api_params = ", ".join(f"a{i}: {lean(p)['api']}" for i, p in enumerate(e["params"]))
         args = []
