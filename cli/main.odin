@@ -19,12 +19,44 @@ import "core:strings"
 ROOT_USAGE :: `raven verify | quint --help | lean --help | ir --help
 raven install [DIR]     copy this binary to DIR/raven (default bin) and link the aliases there
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
-raven home              capture output=$(raven home) before changing HOME or checkout
-raven builds path       show the configured destination, which can differ from home
+raven home              print the active output directory (follows the .raven link)
+raven builds path       print the configured destination, which can differ from home
+raven builds prepare    set up the output directory for this checkout
+raven builds migrate    move existing output to the destination (stop writers first)
+raven builds run -- PROGRAM [ARG...]   run one program with a private RAVEN_RUN_DIR
+raven builds --help     explain the builds actions and run lifecycle
 raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
-raven builds run -- PROGRAM [ARG...]   remove private RAVEN_RUN_DIR on success
-raven builds prepare|migrate   manage the current checkout’s verification output
 raven version`
+
+BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate or run (see raven builds --help)"
+
+BUILDS_USAGE :: `raven builds path                       print the configured destination
+raven builds prepare                    set up the output directory for this checkout
+raven builds migrate                    move existing output to the destination
+raven builds run -- PROGRAM [ARG...]    run PROGRAM with a private RAVEN_RUN_DIR
+raven builds --help | help              print this help
+
+raven home prints the active output directory, which follows the .raven link.
+raven builds path prints the configured destination, which can differ from it.
+Capture both before changing HOME or the checkout, and check each lookup:
+
+  output="$(raven home)" || exit 1
+  target="$(raven builds path)" || exit 1
+
+migrate moves existing output; stop every process writing to it first.
+run waits for one managed foreground child. Raven removes its private
+RAVEN_RUN_DIR when the child succeeds and keeps it, reporting the path, when
+the child fails so that the output can be diagnosed. Everything after -- belongs
+to the child, including a literal --help.
+Run raven skill or raven skill prompt to print the embedded agent guide.`
+
+BUILDS_RUN_USAGE :: `raven builds run -- PROGRAM [ARG...]
+
+Raven prepares the output directory, creates a private RAVEN_RUN_DIR, runs
+PROGRAM and waits for that one managed foreground child. Its streams and exit
+status pass through unchanged. The directory is removed when the child
+succeeds and retained, with its path reported, when the child fails.
+Everything after -- belongs to the child, including a literal --help.`
 
 VERSION :: "raven-cli 1"
 
@@ -342,9 +374,17 @@ dispatch :: proc(argv: []string) -> int {
 		if len(args) != 1 {return fail(EXIT_USAGE, "expected raven home")}
 		return build_paths("home")
 	case "builds":
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "help") {
+			fmt.println(BUILDS_USAGE)
+			return 0
+		}
 		if len(args) >= 2 && args[1] == "run" {return cmd_builds_run(args[2:])}
-		if len(args) != 2 {return fail(EXIT_USAGE, "expected builds path, prepare or migrate")}
-		return build_paths(args[1])
+		if len(args) != 2 {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
+		switch args[1] {
+		case "path", "prepare", "migrate", "home":
+			return build_paths(args[1])
+		}
+		return fail(EXIT_USAGE, BUILDS_ACTIONS)
 	case "verify":
 		return cmd_verify()
 	case "self-link":

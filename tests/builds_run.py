@@ -96,6 +96,7 @@ print('builds run integration checks passed')
 
 import runpy
 runpy.run_path(str(ROOT / 'tests' / 'builds_run_edges.py'), run_name='__main__')
+runpy.run_path(str(ROOT / 'tests' / 'builds_help.py'), run_name='__main__')
 
 # Prepared managed slots must not materialize a dangling alias target.
 with tempfile.TemporaryDirectory(prefix='placement aliases ', dir=ROOT / '.raven') as tmp:

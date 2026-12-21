@@ -5,6 +5,10 @@ import "core:os"
 import "core:strings"
 
 cmd_builds_run :: proc(args: []string) -> int {
+	if len(args) == 1 && args[0] == "--help" {
+		fmt.println(BUILDS_RUN_USAGE)
+		return 0
+	}
 	if len(args) < 2 || args[0] != "--" || args[1] == "" {
 		return fail(EXIT_USAGE, "expected raven builds run -- PROGRAM [ARG...]")
 	}
@@ -41,7 +45,7 @@ build_paths :: proc(action: string, interpreter := "") -> int {
 	case "path": args[7] = "--print-path"
 	case "prepare": return run(args[:7], allow_tool_override = interpreter == "")
 	case "migrate": args[7] = "--migrate"
-	case: return fail(EXIT_USAGE, "expected builds path, prepare or migrate")
+	case: return fail(EXIT_USAGE, BUILDS_ACTIONS)
 	}
 	return run(args)
 }

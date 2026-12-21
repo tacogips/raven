@@ -243,6 +243,52 @@ test_dispatch :: proc() {
 	r = exec({tool("raven"), "version"})
 	check_int(r.code, 0, "version exit")
 
+	// Root help names every builds action and separates home from path.
+	r = exec({tool("raven"), "--help"})
+	for needle in ([]string{"raven home", "raven builds path", "raven builds prepare", "raven builds migrate", "raven builds run --"}) {
+		check_contains(r.out, needle, "root help lists builds commands")
+	}
+	// Group help: both spellings identical, stdout only, status 0.
+	flag := exec({tool("raven"), "builds", "--help"})
+	word := exec({tool("raven"), "builds", "help"})
+	check(flag.code == 0 && flag.err == "" && flag.out != "", "builds --help succeeds on stdout")
+	check(word.code == 0 && word.out == flag.out && word.err == "", "builds help equals builds --help")
+	check_contains(flag.out, "path", "builds help lists path")
+	check_contains(flag.out, "prepare", "builds help lists prepare")
+	check_contains(flag.out, "migrate", "builds help lists migrate")
+	check_contains(flag.out, "run -- PROGRAM", "builds help lists run")
+	check_contains(flag.out, `output="$(raven home)"`, "builds help quotes home capture")
+	check_contains(flag.out, `target="$(raven builds path)"`, "builds help quotes path capture")
+	check_contains(flag.out, "one managed foreground child", "builds help explains child")
+	check_contains(flag.out, "RAVEN_RUN_DIR", "builds help names run directory")
+	check_contains(flag.out, "keeps it", "builds help explains failure retention")
+	check_contains(flag.out, "raven skill", "builds help points to skill")
+	run_help := exec({tool("raven"), "builds", "run", "--help"})
+	check(run_help.code == 0 && run_help.err == "" && run_help.out != "", "builds run --help succeeds on stdout")
+	check_contains(run_help.out, "run -- PROGRAM", "run help shows syntax")
+	check_contains(run_help.out, "retained", "run help explains retention")
+
+	// Usage errors: shared diagnostic for group problems, run syntax for run problems.
+	group_bad := [][]string{{"builds"}, {"builds", "bogus"}, {"builds", "--bogus"}, {"builds", "path", "extra"}, {"builds", "--help", "extra"}, {"builds", "help", "extra"}}
+	for bad in group_bad {
+		argv := make([dynamic]string)
+		append(&argv, tool("raven"))
+		append(&argv, ..bad)
+		r = exec(argv[:])
+		check(r.code == 2 && r.out == "", fmt.tprintf("builds usage error %v exits 2 with empty stdout", bad))
+		check_contains(r.err, "path, prepare, migrate or run", fmt.tprintf("builds usage error %v lists actions", bad))
+		check_contains(r.err, "raven builds --help", fmt.tprintf("builds usage error %v points to help", bad))
+	}
+	run_bad := [][]string{{"builds", "run"}, {"builds", "run", "--"}, {"builds", "run", "--bogus"}, {"builds", "run", "--help", "--", "marker"}, {"builds", "run", "--help", "extra"}, {"builds", "run", "--", ""}}
+	for bad in run_bad {
+		argv := make([dynamic]string)
+		append(&argv, tool("raven"))
+		append(&argv, ..bad)
+		r = exec(argv[:])
+		check(r.code == 2 && r.out == "", fmt.tprintf("run usage error %v exits 2 with empty stdout", bad))
+		check_contains(r.err, "expected raven builds run -- PROGRAM", fmt.tprintf("run usage error %v keeps run syntax", bad))
+	}
+
 	for t in ([]string{"ir", "lean", "quint"}) {
 		sub := exec({tool("raven"), t, "help"})
 		alias := exec({tool(fmt.aprintf("raven-%s", t)), "help"})

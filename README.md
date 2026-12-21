@@ -44,6 +44,21 @@ live link remains pinned when HOME changes. Explicit policy conflicts with an
 existing local directory or mismatched link stop preparation before writing.
 Inspect `raven home` and `raven builds path`; stop writers before an intended
 migration, and resolve conflicting links manually.
+`raven builds --help` (or `raven builds help`) lists the actions `path`,
+`prepare`, `migrate` and `run`. `raven home` is the active output; `raven builds
+path` is the configured destination, which can differ. Capture both before
+changing HOME or the checkout, checking each lookup:
+
+```sh
+output="$(raven home)" || exit 1
+target="$(raven builds path)" || exit 1
+```
+
+`raven builds run -- PROGRAM [ARG...]` waits for one managed foreground child
+(`raven builds run --help` explains it). Raven removes the private
+`RAVEN_RUN_DIR` on success and retains and reports it on failure for diagnosis.
+Everything after `--` belongs to the child, including a literal `--help`.
+Help needs no Python, configuration or writable checkout.
 Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
 existing outputs while idle. The native CLI embeds the same setup script
