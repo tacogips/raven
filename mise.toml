@@ -239,7 +239,7 @@ description = "Check the core output corpus and advanced Quint and Lean extracti
 depends = ["build:cli"]
 run = [
   "odin test tests/advanced_quint/native -out:.raven/review-debug -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:none",
-  "odin test tests/advanced_quint/native -out:.raven/review-speed -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:speed",
+  'extra=$(python3 -B scripts/check_modes.py extra) || exit 2; for mode in $extra; do odin test tests/advanced_quint/native -out:.raven/review-$mode -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:$mode || exit 1; done',
   "python tests/backend_gate.py",
 ]
 
@@ -268,3 +268,8 @@ python "$deps" replay --require counter --require quint-odin --forbid cli --forb
 odin check replay -vet
 python "$deps" quint-odin --forbid ir --forbid cli
 '''
+
+[tasks."test:release"]
+description = "Run the whole suite as the release check: unoptimized and -o:speed builds"
+env = { ODIN_CHECK_RELEASE = "1" }
+run = "mise run test"
