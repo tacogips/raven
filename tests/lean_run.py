@@ -1,4 +1,5 @@
-"""Managed Lean roots work through a linked scratch checkout."""
+"""Managed Lean roots and native builds work through spaced scratch paths."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -135,6 +136,97 @@ with tempfile.TemporaryDirectory(prefix='lean run ', dir=ROOT / '.raven') as tmp
     assert (retained / 'Core.lean').is_file() and (retained / 'olean' / 'Core.olean').is_file()
 print('managed Lean run check passed')
 
+
+def executable_script(path, body):
+    path.write_text('#!/usr/bin/env python3\n' + body)
+    path.chmod(0o755)
+
+
+def check_tool_selection(base, env, command):
+    # Capture the installed tools before adding the fake mise and PATH lean.
+    where = ['where', 'github:leanprover/lean4']
+    lean_root = subprocess.check_output(['mise', *where], env=env, text=True).strip()
+    lean = str(Path(lean_root) / 'bin' / 'lean')
+    odin = shutil.which('odin', path=env['PATH'])
+    assert os.access(lean, os.X_OK) and odin
+
+    bundle = base / 'Lean bundle'
+    bundle_bin = bundle / 'bin'
+    bundle_bin.mkdir(parents=True)
+    host_bin = base / 'host tools'
+    host_bin.mkdir()
+    log = base / 'tools.jsonl'
+    prelude = (
+        'import json, os, shutil, sys\n'
+        'def record(*entry):\n'
+        f'    with open({str(log)!r}, "a") as stream:\n'
+        '        print(json.dumps(entry), file=stream)\n'
+    )
+    executable_script(host_bin / 'mise', prelude +
+                      'record("mise", sys.argv[1:])\n'
+                      f'assert sys.argv[1:] == {where!r}\n'
+                      'mode = os.environ["TEST_MISE_LOOKUP"]\n'
+                      'assert mode != "forbidden", "explicit Lean override called mise"\n'
+                      'if mode == "fail": sys.exit(1)\n'
+                      f'print({str(bundle)!r})\n')
+    for tool in ('cc', 'clang', 'ld'):
+        executable_script(bundle_bin / tool, prelude +
+                          f'record("bundle {tool}")\n'
+                          f'sys.exit("unexpected bundle {tool}")\n')
+
+    def wrap_lean(path, label):
+        executable_script(path, prelude + f'record({label!r}, sys.argv[1:], os.environ["PATH"])\n'
+                          f'os.execv({lean!r}, [{lean!r}, *sys.argv[1:]])\n')
+
+    wrap_lean(bundle_bin / 'lean', 'bundle lean')
+    override = base / 'explicit compiler' / 'lean'
+    override.parent.mkdir()
+    wrap_lean(override, 'explicit lean')
+    executable_script(host_bin / 'lean', prelude +
+                      'record("decoy lean")\n'
+                      'sys.exit("unexpected PATH lean")\n')
+    host_tools = ('cc', 'clang', 'ld')
+    executable_script(host_bin / 'odin', prelude +
+                      f'record("odin", os.environ["PATH"], [shutil.which(tool) for tool in {host_tools!r}])\n'
+                      f'os.execv({odin!r}, [{odin!r}, *sys.argv[1:]])\n')
+
+    path = os.pathsep.join((str(host_bin), env['PATH']))
+    tool_env = {**env, 'PATH': path, 'TEST_MISE_LOOKUP': 'bundle'}
+    result = subprocess.run(command, cwd=base, env=tool_env, text=True, capture_output=True)
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert result.returncode == 37 and 'built marker' in result.stdout, (
+        result.returncode, result.stdout, result.stderr, events)
+    assert [entry for entry in events if entry[0] == 'mise'] == [['mise', where]], events
+    assert [entry for entry in events if entry[0] == 'odin'] == [
+        ['odin', path, [shutil.which(tool, path=path) for tool in host_tools]]
+    ], events
+    assert all(entry[0] in ('mise', 'bundle lean', 'odin') for entry in events), events
+    calls = [entry[1] for entry in events if entry[0] == 'bundle lean']
+    assert ['-DwarningAsError=true', 'proofs/Verified.lean'] in calls, calls
+    assert sum('-o' in args and args[-1].endswith('/RavenAudited.lean') for args in calls) == 2, calls
+    assert [args[2] for args in calls if args[0] == '--run'] == ['axioms', 'exports'], calls
+    assert any('-c' in args and args[-1] == 'proofs/Verified.lean' for args in calls), calls
+    assert ['bundle lean', ['--print-prefix'], path] in events, events
+
+    proof = [str(RAVEN), 'lean', 'prove', 'proofs/Verified.lean']
+    log.write_text('')
+    explicit_env = {**tool_env, 'RAVEN_TOOL_LEAN': str(override), 'TEST_MISE_LOOKUP': 'forbidden'}
+    subprocess.run(proof, cwd=base, env=explicit_env, check=True)
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert all(entry[0] == 'explicit lean' for entry in events), events
+    labels = [entry[0] for entry in events if entry[1] != ['--print-prefix']]
+    assert labels == ['explicit lean'] * 3, labels
+
+    log.write_text('')
+    wrap_lean(host_bin / 'lean', 'PATH lean')
+    subprocess.run(proof, cwd=base, env={**tool_env, 'TEST_MISE_LOOKUP': 'fail'}, check=True)
+    events = [json.loads(line) for line in log.read_text().splitlines()]
+    assert all(entry[0] in ('mise', 'PATH lean') for entry in events), events
+    labels = [entry[0] for entry in events if entry[1] != ['--print-prefix']]
+    assert labels == ['mise', 'PATH lean', 'PATH lean', 'PATH lean'], labels
+    print('Lean compiler selection preserved host PATH and tool lookup')
+
+
 # Execute the artifact just built even when its bare name has a tool override.
 with tempfile.TemporaryDirectory(prefix='lean binary ', dir=ROOT / '.raven') as tmp:
     base = Path(tmp).resolve()
@@ -152,8 +244,7 @@ with tempfile.TemporaryDirectory(prefix='lean binary ', dir=ROOT / '.raven') as 
     key = 'RAVEN_TOOL_' + str(base / 'bare_app').upper().replace('-', '_').replace('.', '_')
     env[key] = str(base / 'missing')
     command = [str(RAVEN), 'lean', 'run', 'proofs/Verified.lean', 'appsrc']
-    result = subprocess.run(command, cwd=base, env=env, text=True, capture_output=True)
-    assert result.returncode == 37 and 'built marker' in result.stdout, (result.returncode, result.stdout, result.stderr)
+    check_tool_selection(base, env, command)
     source.write_text('package main\nmain :: proc() { invalid_name() }\n')
     result = subprocess.run(command, cwd=base, env=env, text=True, capture_output=True)
     assert result.returncode == 1 and 'invalid_name' in result.stderr and 'built marker' not in result.stdout, (result.returncode, result.stdout, result.stderr)
