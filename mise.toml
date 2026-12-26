@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "build:cli"]
+depends = ["verify:packages", "test:ir-allocation", "build:cli"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -103,6 +103,11 @@ run = "python tests/stage4_lean_abi.py"
 depends = ["build:cli"]
 description = "Stage 5: Quint x Lean x Odin transition contract with three-way mutants"
 run = "python tests/stage5_contract.py"
+
+[tasks."test:ir-allocation"]
+depends = ["builds:prepare"]
+description = "Refuse allocations in the ir package: every refusal rejects and leaves no partial result"
+run = "odin test tests/ir_allocation -vet -o:none -custom-attribute:raven_checked -out:.raven/ir-allocation -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
 
 [tasks."test:ir"]
 depends = ["build:cli"]
