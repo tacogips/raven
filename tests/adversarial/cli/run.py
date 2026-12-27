@@ -156,6 +156,7 @@ class Lab:
         self.scratch = scratch
         self.bin = scratch / "bin"
         self.fakes = scratch / "fakes"
+        self.mise_lean = scratch / "fake mise" / "lean"
         self.serial = 0
 
     def install_fakes(self, directory: Path, names: list) -> None:
@@ -180,6 +181,7 @@ class Lab:
             "LC_ALL": "C",
             "FAKE_LOG": str(tree.parent / "log"),
             "FAKE_CFG": json.dumps(cfg or {}),
+            "FAKE_MISE_DIR": str(self.mise_lean),
         }
         env.update(extra or {})
         return env
@@ -829,6 +831,7 @@ def main() -> int:
     if not control("A02", rc == 0 and all((lab.bin / f"raven-{t}").exists() for t in ("ir", "lean", "quint")), "raven self-link", out + err):
         return finish(log_path)
     lab.install_fakes(lab.fakes, TOOLS)
+    lab.install_fakes(lab.mise_lean / "bin", ["lean"])
 
     differential(lab)
     worker_freshness(lab)

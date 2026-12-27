@@ -39,23 +39,28 @@ Lean_Ctx :: struct {
 	built:     map[string]bool,
 }
 
-// Puts the Lean toolchain installed by mise first on PATH (skipped when mise is not
-// available or RAVEN_TOOL_LEAN names the compiler explicitly).
-use_mise_lean :: proc() {
+// Select the same Lean executable for Raven and the Python audit. Keep PATH
+// intact so Odin links with the caller's native toolchain.
+use_mise_lean :: proc() -> int {
 	if os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator) != "" {
-		return
+		return 0
 	}
 	if _, found := find_tool("mise"); !found {
-		return
+		return 0
 	}
 	out, code := run_capture({"mise", "where", "github:leanprover/lean4"})
 	dir := strings.trim_space(out)
 	if code != 0 || dir == "" {
-		return
+		return 0
 	}
-	path := os.get_env_alloc("PATH", context.allocator)
-	new_path := fmt.aprintf("%s/bin%c%s", dir, PATH_SEP, path) if path != "" else fmt.aprintf("%s/bin", dir)
-	os.set_env("PATH", new_path)
+	lean := join_path(dir, "bin/lean.exe" when ODIN_OS == .Windows else "bin/lean")
+	if !is_executable_file(lean) {
+		return 0
+	}
+	if err := os.set_env("RAVEN_TOOL_LEAN", lean); err != nil {
+		return fail(EXIT_FAILURE, "cannot set RAVEN_TOOL_LEAN: %v", err)
+	}
+	return 0
 }
 
 is_blank :: proc(c: u8) -> bool {
@@ -256,7 +261,9 @@ cmd_lean :: proc(args: []string) -> int {
 		fmt.eprintln(LEAN_USAGE)
 		return EXIT_USAGE
 	}
-	use_mise_lean()
+	if code := use_mise_lean(); code != 0 {
+		return code
+	}
 
 	file := rest[0] if len(rest) > 0 && rest[0] != "" else "proofs/Verified.lean"
 	if !os.is_file(file) {

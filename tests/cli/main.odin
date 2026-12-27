@@ -40,6 +40,15 @@ fake_main :: proc(log_path: string) {
 		os.close(f)
 	}
 	exit_code := atoi(os.get_env_alloc("RAVEN_FAKE_EXIT", context.allocator))
+	if prefix := os.get_env_alloc("RAVEN_FAKE_MISE_PREFIX", context.allocator); prefix != "" {
+		switch name {
+		case "fake-mise":
+			fmt.println(prefix)
+		case "fake-python":
+			fmt.println(os.get_env_alloc("PATH", context.allocator))
+			fmt.println(os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator))
+		}
+	}
 	if name == "fake-odin" && len(rest) > 0 {
 		switch rest[0] {
 		case "version":
@@ -580,6 +589,24 @@ test_inputs :: proc() {
 	// A failing compile propagates its code.
 	r = run({tool("raven-lean"), "prove", fmt.aprintf("%s/B.lean", src)}, {env[1], env[3], env[4], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_FAKE_EXIT=9"}, dir)
 	check_int(r.code, 9, "lean failure code propagated")
+
+	// The mise install can include a native toolchain. Only select its Lean executable.
+	make_fakes(dir, {"mise"})
+	prefix := fmt.aprintf("%s/Lean install", dir)
+	lean_name := "lean.exe" when ODIN_OS == .Windows else "lean"
+	lean := fmt.aprintf("%s/bin/%s", prefix, lean_name)
+	check(os.make_directory_all(dir_of(lean)) == nil, "create mise toolchain fixture")
+	check(os.symlink(fmt.aprintf("%s/fake-lean", dir), lean) == nil, "install fake mise Lean")
+	path := os.get_env_alloc("PATH", context.allocator)
+	os.remove(log)
+	r = run({tool("raven-lean"), "prove", "Outside.lean"}, {
+		env[1], env[4], "RAVEN_TOOL_LEAN=",
+		fmt.aprintf("RAVEN_TOOL_MISE=%s/fake-mise", dir),
+		fmt.aprintf("RAVEN_FAKE_MISE_PREFIX=%s", prefix),
+	}, dir)
+	check_int(r.code, 0, "lean prove with mise discovery")
+	check_contains(read(log), fmt.aprintf("%s\t-DwarningAsError=true\tOutside.lean", lean_name), "proof uses mise Lean")
+	check(r.out == fmt.aprintf("%s\n%s\n", path, lean), "audit receives the original PATH and selected Lean", r.out)
 }
 
 test_ir_linked_sources :: proc() {

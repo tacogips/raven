@@ -40,9 +40,18 @@ def main() -> int:
     env = {k: os.environ[k] for k in ("RAVEN_RUNNER_BIN", "LEAN_PATH") if k in os.environ}
     if env:
         entry["env"] = env
+    mise_dir = cfg.get("mise_dir", os.environ.get("FAKE_MISE_DIR", "/fake mise/lean"))
+    mise_bin = os.path.join(mise_dir, "bin")
+    mise_lean = os.path.join(mise_bin, "lean")
+    path_parts = os.environ.get("PATH", "").split(os.pathsep)
     if name == "lean":
-        head = os.environ.get("PATH", "").split(":")[0]
-        entry["mise_first"] = head == cfg.get("mise_dir", "/fake mise/lean") + "/bin"
+        entry["mise_first"] = (
+            os.path.abspath(sys.argv[0]) == os.path.abspath(mise_lean)
+            and os.environ.get("RAVEN_TOOL_LEAN") == mise_lean
+            and mise_bin not in path_parts
+        )
+    elif name in ("cc", "odin", "python") and mise_bin in path_parts:
+        entry["mise_on_path"] = True
     log = os.environ.get("FAKE_LOG")
     if log:
         fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
@@ -95,7 +104,7 @@ def main() -> int:
     if name == "mise":
         if cfg.get("mise_fail"):
             return 1
-        print(cfg.get("mise_dir", "/fake mise/lean"))
+        print(mise_dir)
         return 0
     return code
 

@@ -37,8 +37,9 @@ files, exit codes). Differences:
   `unknown option --fragment=advanced` after the gate passed, which the advanced worker will accept.
 * `raven-ir build-worker [--force]` is new (see below). `RAVEN_TOOL_<NAME>` (e.g.
   `RAVEN_TOOL_QUINT`, `RAVEN_TOOL_ODIN`) overrides where a tool is found; used by tests.
-* `raven-lean` puts `mise where github:leanprover/lean4`/bin first on `PATH` when `mise` exists
-  (as before) unless `RAVEN_TOOL_LEAN` is set. The `diff -u` on stale bindings is still printed by
+* `raven-lean` sets `RAVEN_TOOL_LEAN` to `mise where github:leanprover/lean4`/bin/lean when `mise`
+  exists and `RAVEN_TOOL_LEAN` is unset, keeping `PATH` intact so `odin` links with the caller's
+  native toolchain. The `diff -u` on stale bindings is still printed by
   the external `diff` when present; the comparison itself is in process.
 * The trace-file glob of `simulate/test` is sorted lexicographically, as the shell glob was.
 
