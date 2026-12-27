@@ -33,9 +33,9 @@ def lookup(root):
                 result = run(project, env, *malformed)
                 assert result.returncode == 2 and list(project.iterdir()) == [tools], result
             if index == 0:
+                # prepare is built in: no interpreter runs, whatever the variables name.
                 result = run(project, env, 'prepare')
-                assert result.returncode == 0 and (project / 'called').is_file(), result
-                (project / 'called').unlink()
+                assert result.returncode == 0 and not (project / 'called').exists(), result
             for program in (interpreter, str(tools / interpreter)):
                 check = """
 import os, sys, json

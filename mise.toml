@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "verify:init", "test:ir-allocation", "build:cli"]
+depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -143,23 +143,28 @@ usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
 run = 'bin/raven-lean prove "$usage_file"'
 
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
-[tasks."builds:prepare"]
-description = "Link Raven and Apalache scratch directories to per-checkout storage"
-run = "python cli/build_paths.py"
-
-[tasks."builds:migrate"]
-description = "Move existing local scratch directories to per-checkout storage while idle"
-run = "python cli/build_paths.py --migrate"
-
-[tasks."build:cli"]
-depends = ["builds:prepare"]
+[tasks."build:raven"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/build_paths.py", "cli/run_dir.py", "cli/raven-builds.md", "support/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "quint-odin/*.py", "lean-odin/*.py", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
+sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -out:cli/raven-boot",
   "cli/raven-boot install bin",
 ]
+
+[tasks."builds:prepare"]
+depends = ["build:raven"]
+description = "Link Raven and Apalache scratch directories to per-checkout storage"
+run = "bin/raven builds prepare"
+
+[tasks."builds:migrate"]
+depends = ["build:raven"]
+description = "Move existing local scratch directories to per-checkout storage while idle"
+run = "bin/raven builds migrate"
+
+[tasks."build:cli"]
+depends = ["builds:prepare"]
+description = "Build bin/raven and prepare the output directory"
 
 [tasks."build:ir"]
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
@@ -187,6 +192,18 @@ run = [
 description = "Compile all native parity packages and compare with the independent Python model"
 depends = ["build:cli"]
 run = "python tests/parity_native/run.py"
+
+[tasks."test:native-helpers"]
+depends = ["build:cli"]
+description = "Compare the Odin helpers with the recorded Python results, inject faults and reject source mutants"
+run = [
+  "odin check cli -vet",
+  "odin check cli -target:linux_amd64",
+  "odin check cli -target:windows_amd64",
+  "odin test cli -o:none -out:.raven/native-helpers-unit -define:ODIN_TEST_TRACK_MEMORY=false",
+  "python -I -B tests/native_helpers/run.py",
+  "python -I -B tests/native_helpers/run.py --mutants",
+]
 
 [tasks."test:helpers"]
 description = "Check the helper programs against the regression corpus with real Lean and Quint"

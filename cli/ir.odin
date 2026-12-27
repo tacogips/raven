@@ -7,7 +7,6 @@ import irargs "../ir/args"
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:strconv"
 
 IR_USAGE :: `usage: raven-ir check|dump|obligations|bounds|extract-quint|check-quint|quint-vectors|extract-lean|check-lean|lean-vectors [options] PATH...
   check PATH...        real 'odin check' first, then the verification-fragment check

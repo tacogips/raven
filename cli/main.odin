@@ -8,7 +8,7 @@ package main
 //   raven self-link [DIR]         create the raven-ir / raven-lean / raven-quint aliases
 //   raven-ir, raven-lean, raven-quint   the same binary invoked under an alias name
 //
-// No shell is involved anywhere: external tools (odin, lean, quint, python, cc, ...) are
+// No shell is involved anywhere: external tools (odin, lean, quint, cc, ...) are
 // spawned with argument arrays and their exit codes are propagated unchanged.
 
 import "core:fmt"
@@ -26,6 +26,8 @@ raven builds path       print the configured destination, which can differ from 
 raven builds prepare    set up the output directory for this checkout
 raven builds migrate    move existing output to the destination (stop writers first)
 raven builds run -- PROGRAM [ARG...]   run one program with a private RAVEN_RUN_DIR
+raven home|builds path|prepare|migrate --project DIR   act on the checkout in DIR
+raven lean audit-file|bindings-file ...   run one audit or binding generation on given files
 raven builds --help     explain the builds actions and run lifecycle
 raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
 raven version`
@@ -343,11 +345,17 @@ link_aliases :: proc(dir, exe, display_dir: string) -> int {
 	return 0
 }
 
+// Nothing, or "--project DIR" once with a non-empty directory.
+project_option :: proc(args: []string) -> (project: string, ok: bool) {
+	if len(args) == 0 {return ".", true}
+	if len(args) != 2 || args[0] != "--project" || args[1] == "" {return "", false}
+	return args[1], true
+}
+
 dispatch :: proc(argv: []string) -> int {
 	if len(argv) == 0 {
 		return EXIT_USAGE
 	}
-	if len(argv) == 3 && argv[1] == "builds" && argv[2] == "prepare" && os.get_env_alloc("RAVEN_PREPARE_CALLBACK", context.allocator) != "" {return build_paths("prepare")}
 	if tool, ok := alias_tool(basename(argv[0])); ok {
 		return run_tool(tool, argv[1:])
 	}
@@ -373,18 +381,21 @@ dispatch :: proc(argv: []string) -> int {
 		fmt.print(#load("raven-builds.md", string))
 		return 0
 	case "home":
-		if len(args) != 1 {return fail(EXIT_USAGE, "expected raven home")}
-		return build_paths("home")
+		project, ok := project_option(args[1:])
+		if !ok {return fail(EXIT_USAGE, "expected raven home")}
+		return build_paths("home", project)
 	case "builds":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "help") {
 			fmt.println(BUILDS_USAGE)
 			return 0
 		}
 		if len(args) >= 2 && args[1] == "run" {return cmd_builds_run(args[2:])}
-		if len(args) != 2 {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
+		if len(args) < 2 {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
+		project, ok := project_option(args[2:])
+		if !ok {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
 		switch args[1] {
 		case "path", "prepare", "migrate", "home":
-			return build_paths(args[1])
+			return build_paths(args[1], project)
 		}
 		return fail(EXIT_USAGE, BUILDS_ACTIONS)
 	case "init":
@@ -406,7 +417,9 @@ dispatch :: proc(argv: []string) -> int {
 main :: proc() {
 	arena: virtual.Arena
 	_ = virtual.arena_init_growing(&arena)
-	context.allocator = virtual.arena_allocator(&arena)
+	// lifetime: faults lives in main's frame, which outlives every allocation.
+	faults := Fatal_Allocator{backing = virtual.arena_allocator(&arena), countdown = fault_countdown()}
+	context.allocator = fatal_allocator(&faults)
 	code := dispatch(os.args)
 	virtual.arena_destroy(&arena)
 	os.exit(code)

@@ -1,4 +1,5 @@
-// Publication of the raven-written directories. Invariants: a file is replaced or removed only
+// Publication of the raven-written directories; files a user names are written by
+// cli/publish.odin (another contract, docs/migration/raven-native.md 14.4). Invariants: a file is replaced or removed only
 // when the manifest records its content; every file raven writes is recorded first; a file
 // becomes visible complete, by rename in its directory. See docs/migration/raven-init.md.
 package support
@@ -592,14 +593,33 @@ extra_sources :: proc(dir, prefix: string, files: []File, allocator: mem.Allocat
 	return "", .None
 }
 
+// Makes parent/.new.<16 random hex digits>. The path is allocated before the directory
+// exists: os.make_directory_temp leaves the directory behind when its last allocation fails.
+@(private)
+make_temp_directory :: proc(parent: string, allocator: mem.Allocator) -> (path: string, err: Error) {
+	digits := "0123456789abcdef"
+	PREFIX :: ".new."
+	name: [len(PREFIX) + 16]byte
+	copy(name[:], PREFIX)
+	full, join_err := join(parent, string(name[:]), allocator)
+	if join_err != .None {return "", join_err}
+	// full is a fresh allocation: its last 16 bytes are filled in for each attempt.
+	suffix := transmute([]byte)full[len(full) - 16:]
+	for _ in 0 ..< 100 {
+		random := rand.uint64()
+		for i in 0 ..< 16 {
+			suffix[i] = digits[(random >> uint(60 - 4 * i)) & 15]
+		}
+		make_err := os.make_directory(full)
+		if make_err == nil {return full, .None}
+		if e, ok := make_err.(os.General_Error); !ok || e != .Exist {return "", os_error(make_err, .Write_Failed)}
+	}
+	return "", .Write_Failed
+}
+
 // Publishes files as parent/<16 hex digits> with one directory rename, or verifies it.
 publish_tree :: proc(parent: string, files: []File, allocator: mem.Allocator) -> (dir: string, bad: string, err: Error) {
-	digits := "0123456789abcdef"
-	hash := tree_hash(files)
-	name: [16]byte
-	for i in 0 ..< 8 {
-		name[2 * i], name[2 * i + 1] = digits[hash[i] >> 4], digits[hash[i] & 15]
-	}
+	name := tree_name(files)
 	final, join_err := join(parent, string(name[:]), allocator)
 	if join_err != .None {return "", "", join_err}
 	kind, _, kind_err := entry_kind(final, allocator)
@@ -611,8 +631,8 @@ publish_tree :: proc(parent: string, files: []File, allocator: mem.Allocator) ->
 	if make_err := os.make_directory_all(parent); make_err != nil && !os.is_directory(parent) {
 		return final, "", .Write_Failed
 	}
-	temp, temp_err := os.make_directory_temp(parent, ".new.", allocator)
-	if temp_err != nil {return final, "", os_error(temp_err, .Write_Failed)}
+	temp, temp_err := make_temp_directory(parent, allocator)
+	if temp_err != .None {return final, "", temp_err}
 	for f in files {
 		path, path_err := join(temp, f.path, allocator)
 		if path_err != .None {

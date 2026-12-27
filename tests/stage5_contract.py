@@ -171,7 +171,7 @@ def run() -> None:
 
         def shrink_and_check(name: str, bad: str, failing: str, regression: str, present: str, absent: str) -> None:
             short = h.path(f"{name}.short.json")
-            h.run(["python", "quint-odin/shrink.py", failing, short, "--runner", bad])
+            h.run([QUINT, "shrink", failing, short, "--runner", bad])
             h.expect_failure(present, [bad, short])
             if absent:
                 h.log_lacks(absent)
@@ -231,7 +231,7 @@ def run() -> None:
         h.log_lacks("ODIN != LEAN")
         print(h.log_text(), end="", flush=True)
         quint_short = h.path("quint.short.json")
-        h.run(["python", "quint-odin/shrink.py", quint_mutant, quint_short, "--runner", verify])
+        h.run([QUINT, "shrink", quint_mutant, quint_short, "--runner", verify])
         h.expect_failure(quint_pat, [verify, quint_short])
         quint_regression = "tests/regression/rate_limiter_quint_mutant.itf.json"
         if UPDATE_REGRESSION:

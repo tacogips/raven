@@ -219,7 +219,7 @@ def shrink_case(i: str, name: str, doc: str, mode: str, why: str) -> None:
         broken(i, f"fixture {name} does not fail cleanly on the runner: '{s_in}'")
         return
     shrink_log = TMP / "out" / f"{name}.shrink.log"
-    st, out = run_bin(["python", "quint-odin/shrink.py", p_in, p_out, "--runner", TMP / "adv_runner"])
+    st, out = run_bin([ROOT / "bin/raven-quint", "shrink", p_in, p_out, "--runner", TMP / "adv_runner"])
     shrink_log.write_text(out + ("\n" if out else ""), encoding="utf-8")
     if st != 0:
         if mode == "faithful" and not p_out.exists():
@@ -302,7 +302,7 @@ def codegen_sandbox(d: str, spec: str, manifest: str) -> None:
     shutil.copy(HERE / "fixtures" / "gen_main.odin", cg / d / "main.odin")
     (cg / d / "raven.model.json").write_text(manifest + "\n", encoding="utf-8")
     G.status, G.out = run_bin(
-        ["python", ROOT / "quint-odin" / "codegen.py", "generate", f"{d}/raven.model.json"], cwd=cg
+        [ROOT / "bin/raven-quint", "codegen", f"{d}/raven.model.json"], cwd=cg
     )
 
 
@@ -421,7 +421,7 @@ def main() -> None:
             emit("        expected: exit 1 with '<path> step N action - kind PARSE|BAD_TRACE|DECODE'")
             emit(f"        observed: exit {R.status}; {' '.join(R.out.splitlines()[:2])} ")
 
-    section("E. shrink.py: the shrunk trace must be a faithful prefix")
+    section("E. shrink: the shrunk trace must be a faithful prefix")
     SHRUNK = None
     shrink_case("E0", "shrink_control", ok4, "must_shrink", "control: plain trace with a seeded failure at step 3")
     shrunk_ok = False

@@ -290,7 +290,7 @@ replay_file :: proc(d: Driver($S, $E, $A), path: string, f: ^Failure) -> bool {
     return replay_trace(d, &tr, path, f)
 }
 
-// Prints a failure in the format shrink.py parses; the first line is
+// Prints a failure in the format `raven quint shrink` parses; the first line is
 // "<path> step <n> action <name> kind <KIND>".
 print_failure :: proc(f: Failure, runner: string) {
     fmt.eprintfln("%s step %d action %s kind %s", f.path, f.step, f.action_name, failure_kind_name(f.kind))

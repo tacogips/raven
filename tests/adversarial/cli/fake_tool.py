@@ -1,4 +1,4 @@
-"""Recording stand-in for odin, quint, python, lean, cc and mise.
+"""Recording stand-in for odin, quint, lean, cc and mise.
 
 run.py installs copies of this file (with an absolute interpreter shebang) under the tool
 names. Each invocation appends one JSON line to $FAKE_LOG and then behaves as $FAKE_CFG says:
@@ -6,11 +6,15 @@ names. Each invocation appends one JSON line to $FAKE_LOG and then behaves as $F
   exit    {"<prefix of 'name arg arg ...'>": code}   longest matching prefix wins
   signal  {"<prefix>": signal number}                the process kills itself
   traces  number of ITF files `quint run` writes (default: --n-traces)
-  lean_c  text `lean -c FILE` writes (default: one module initializer)
-  bindings / odin_version / lean_prefix / mise_dir / mise_fail
+  lean_c  text `lean -c FILE` writes (default: one module initializer); one scalar
+          prototype, or "prototype", follows it
+  exports the export table of the audit program; problems: its findings
+  audit_exit  {"<mode>": code} the audit program fails for that mode
+  odin_version / lean_prefix / mise_dir / mise_fail
 
 `odin build ... -out:P` publishes a copy of this file at P, so the "built" IR worker, replay
 runner and Lean app are recording fakes too (logged under the basename they are run as).
+Probed with a shrink case file, a runner reports a failure at the first state.
 """
 
 import json
@@ -20,7 +24,14 @@ import signal
 import sys
 
 DEFAULT_C = "LEAN_EXPORT lean_object* initialize_Verified(uint8_t builtin) {\n"
-DEFAULT_BINDINGS = "package lean_odin\n// fake bindings\n"
+PROTOTYPE = "LEAN_EXPORT uint8_t raven_f(uint8_t);\n"
+EXPORTS = [{"export": "raven_f", "lean": "f", "params": ["UInt8"], "result": "UInt8"}]
+# The typechecked IR of every spec.
+IR = {"modules": [{"name": "m", "declarations": [
+    {"kind": "typedef", "name": "Act", "type": {"kind": "sum", "fields": {"kind": "row", "other": {"kind": "empty"}, "fields": [
+        {"fieldName": "Inc", "fieldType": {"kind": "tup", "fields": {"kind": "row", "fields": [], "other": {"kind": "empty"}}}}]}}},
+    {"kind": "var", "name": "last", "typeAnnotation": {"kind": "const", "name": "Act"}},
+    {"kind": "var", "name": "count", "typeAnnotation": {"kind": "int"}}]}]}
 
 
 def rule(table: dict, line: str):
@@ -50,7 +61,7 @@ def main() -> int:
             and os.environ.get("RAVEN_TOOL_LEAN") == mise_lean
             and mise_bin not in path_parts
         )
-    elif name in ("cc", "odin", "python") and mise_bin in path_parts:
+    elif name in ("cc", "odin") and mise_bin in path_parts:
         entry["mise_on_path"] = True
     log = os.environ.get("FAKE_LOG")
     if log:
@@ -88,19 +99,27 @@ def main() -> int:
     if name == "lean" and args == ["--print-prefix"]:
         print(cfg.get("lean_prefix", "/fake lean/prefix"))
         return code
+    if name == "quint" and args[:1] == ["typecheck"] and "--out" in args and not code:
+        with open(args[args.index("--out") + 1], "w") as f:
+            json.dump(IR, f)
+    if len(args) == 1 and args[0].endswith("/case.json") and not code:
+        print(f"{args[0]} step 0 action Inc", file=sys.stderr)
+        return 1
+    if name == "lean" and args[:1] == ["--run"] and not code:
+        mode = args[2]
+        status = cfg.get("audit_exit", {}).get(mode, 0)
+        if not status:
+            with open(args[-1], "w") as f:
+                json.dump({"mode": mode, "declarations": 1, "theorems": 1, "problems": cfg.get("problems", []),
+                           "exports": cfg.get("exports", EXPORTS)}, f)
+        return status
     if name == "lean" and not code:
         if "-c" in args:
             with open(args[args.index("-c") + 1], "w") as f:
-                f.write(cfg.get("lean_c", DEFAULT_C))
+                f.write(cfg.get("lean_c", DEFAULT_C) + cfg.get("prototype", PROTOTYPE))
         if "-o" in args:
             with open(args[args.index("-o") + 1], "w") as f:
                 f.write("olean")
-    if name == "python" and not code:
-        if args[:1] == ["lean-odin/bindings.py"]:
-            sys.stdout.write(cfg.get("bindings", DEFAULT_BINDINGS))
-        if args[:2] == ["lean-odin/audit_axioms.py", "exports"]:
-            with open(args[3], "w") as f:
-                f.write("[]")
     if name == "mise":
         if cfg.get("mise_fail"):
             return 1

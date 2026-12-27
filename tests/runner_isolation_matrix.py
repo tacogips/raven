@@ -2,7 +2,7 @@
 
 Independent of tests/runner_isolation.py (the overlap barrier). Uses a fake `odin`
 that records its argv and whether the -out directory already existed, then writes a
-python "runner", plus a fake `python` that records the shrink invocation.
+python "runner" that also records the probes of a shrink.
 Requires `mise run build:cli` first (bin/raven).
 """
 import json
@@ -18,6 +18,12 @@ CLI = ROOT / "bin/raven"
 RUNNER_SRC = (
     "#!/usr/bin/env python3\n"
     "import json, os, sys\n"
+    "if sys.argv[1].endswith('case.json'):\n"
+    "    with open(os.environ['LOG'], 'a') as f:\n"
+    "        f.write(json.dumps({'probe': sys.argv[0], 'bin': os.environ.get('RAVEN_RUNNER_BIN'), 'callback': os.environ.get('RAVEN_PREPARE_CALLBACK')}) + '\\n')\n"
+    "    if os.environ.get('SHRINK_PASS'): sys.exit(0)\n"
+    "    print(sys.argv[1] + ' step 0 action A', file=sys.stderr)\n"
+    "    sys.exit(1)\n"
     "print(json.dumps({'bin': sys.argv[0], 'args': sys.argv[1:]}))\n"
     "sys.exit(int(os.environ.get('RUNNER_EXIT', '0')))\n"
 )
@@ -34,14 +40,6 @@ if os.environ.get("ODIN_MODE") == "partial_fail":
 pathlib.Path(out).write_text(%r)
 os.chmod(out, 0o755)
 ''' % RUNNER_SRC
-
-FAKE_PYTHON = '''#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["LOG"], "a") as f:
-    f.write(json.dumps({"python": sys.argv[1:], "bin": os.environ.get("RAVEN_RUNNER_BIN"), "callback": os.environ.get("RAVEN_PREPARE_CALLBACK")}) + "\\n")
-sys.exit(int(os.environ.get("PY_EXIT", "0")))
-'''
-
 
 def run(work, args, **env):
     # RAVEN_RUNNER from the caller must not leak into "unset" cases.
@@ -68,12 +66,10 @@ def main():
     base.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as temp:
         work = Path(temp).resolve()
-        for name, src in (("odin", FAKE_ODIN), ("python", FAKE_PYTHON)):
+        for name, src in (("odin", FAKE_ODIN),):
             (work / name).write_text(src)
             (work / name).chmod(0o755)
-        (work / "t.json").write_text("{}")
-        (work / "quint-odin").mkdir()
-        (work / "quint-odin/shrink.py").write_text("")
+        (work / "t.json").write_text('{"states":[{}]}')
         (work / ".raven").mkdir()
         # Preseeded siblings that must survive every invocation.
         (work / ".raven/runner.keep").mkdir()
@@ -107,17 +103,20 @@ def main():
             assert scratch(work) == ["runner.keep"], (pkg, scratch(work))
             survivors()
 
-        # Implicit shrink: RAVEN_RUNNER_BIN equals the raw -out path, argv verbatim, cleanup.
+        # Implicit shrink: the probes run the built runner, see it in RAVEN_RUNNER_BIN, cleanup.
         r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay", RAVEN_PREPARE_CALLBACK="inherited-callback")
         assert r.returncode == 0, r.stderr
-        build, shrink = (json.loads(l) for l in (work / "log").read_text().splitlines())
-        assert shrink["python"] == ["quint-odin/shrink.py", "t.json", "o.json"], shrink
-        assert shrink["bin"] == build["argv"][-1][5:], (shrink, build)
-        assert not shrink["callback"], shrink
+        build, *probes = records(work)
+        assert probes, "the built runner was not probed"
+        for probe in probes:
+            assert probe["probe"] == probe["bin"] == build["argv"][-1][5:], (probe, build)
+            assert not probe["callback"], probe
+        assert (work / "o.json").read_text() == '{"states":[{}]}\n'
+        (work / "o.json").unlink()
         assert scratch(work) == ["runner.keep"]
-        records(work)
-        r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay", PY_EXIT="7")
-        assert r.returncode == 7, r.returncode
+        r = run(work, ["shrink", "t.json", "o.json"], RAVEN_RUNNER="a/replay", SHRINK_PASS="1")
+        assert r.returncode == 1 and "Trace passes replay" in r.stderr, (r.returncode, r.stderr)
+        assert not (work / "o.json").exists()
         assert scratch(work) == ["runner.keep"]
         records(work)
 

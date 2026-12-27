@@ -461,7 +461,7 @@ def run() -> None:
                     expect_failure(m.replay_pattern, [mutant_bin, failing])
                     print(h.log_text(), end="", flush=True)
                     short = h.path(f"{ex.name}_{m.name}.short.json")
-                    h.run([sys.executable, "-I", "quint-odin/shrink.py", failing, short, "--runner", mutant_bin])
+                    h.run(["bin/raven-quint", "shrink", failing, short, "--runner", mutant_bin])
                     expect_failure(m.replay_pattern, [mutant_bin, short])
                     h.run([replay_bin, short])  # the clean implementation accepts the shrunk trace
                     if os.environ.get("RAVEN_UPDATE") == "1":

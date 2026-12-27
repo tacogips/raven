@@ -342,3 +342,38 @@ test_u8_sha256 :: proc(t: ^testing.T) {
 	digest(t, "", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
 	digest(t, "abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
 }
+
+// Every refused allocation of a publication is reported and leaves neither the final directory
+// nor a temporary one.
+@(test)
+test_u9_publish_allocation_failure :: proc(t: ^testing.T) {
+	f: Fixture
+	a := setup(t, &f)
+	defer teardown(&f)
+	parent := dir_of(a, f.root, "u9")
+	files := []File{{"ir/a.odin", transmute([]byte)string("package ir\n")}, {"lean-odin/runtime.c", transmute([]byte)string("int x;\n")}}
+	name := tree_name(files)
+	final := dir_of(a, parent, string(name[:]))
+	succeeded := false
+	for at in 1 ..= 500 {
+		// lifetime: scratch owns every allocation of this attempt; failing lives in this iteration.
+		scratch: virtual.Arena
+		testing.expect(t, virtual.arena_init_growing(&scratch) == nil)
+		failing := Failing{virtual.arena_allocator(&scratch), at, 0}
+		keep := context.allocator
+		context.allocator = mem.Allocator{failing_proc, &failing}
+		_, _, err := publish_tree(parent, files, context.allocator)
+		context.allocator = keep
+		virtual.arena_destroy(&scratch)
+		if failing.count < at {
+			testing.expect_value(t, err, Error.None)
+			succeeded = true
+			break
+		}
+		testing.expectf(t, err == .Out_Of_Memory, "allocation %d: %v", at, err)
+		testing.expectf(t, !os.exists(final), "allocation %d left the tree", at)
+		entries, _ := os.read_directory_by_path(parent, -1, a)
+		testing.expectf(t, len(entries) == 0, "allocation %d left %v", at, entries[0].name if len(entries) > 0 else "")
+	}
+	testing.expect(t, succeeded)
+}

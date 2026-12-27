@@ -111,7 +111,7 @@ def run() -> None:
             h.expect_failure(pattern, [bad, failing])
             print(h.log_text(), end="", flush=True)
             short = h.path(f"{name}.short.json")
-            h.run(["python", "quint-odin/shrink.py", failing, short, "--runner", bad])
+            h.run([QUINT, "shrink", failing, short, "--runner", bad])
             # shrunk trace: fails identically on the mutant, passes on the clean build
             h.expect_failure(pattern, [bad, short])
             h.run([clean, short])
@@ -151,14 +151,14 @@ def run() -> None:
         print("== shrink fails closed on a passing trace and on a bad runner ==", flush=True)
         h.expect_failure(
             "Trace passes replay",
-            ["python", "quint-odin/shrink.py", base, h.path("never.json"), "--runner", kv],
+            [QUINT, "shrink", base, h.path("never.json"), "--runner", kv],
         )
         crash = Path(h.path("crash.py"))
         crash.write_text(f"#!{sys.executable}\nraise SystemExit(7)\n", encoding="utf-8")
         crash.chmod(crash.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         h.expect_failure(
             "crashed or failed without a step diagnostic",
-            ["python", "quint-odin/shrink.py", base, h.path("never2.json"), "--runner", str(crash)],
+            [QUINT, "shrink", base, h.path("never2.json"), "--runner", str(crash)],
         )
 
 

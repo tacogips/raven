@@ -7,8 +7,12 @@ shell, and no dependency on the JavaScript or Perl originals. Expected values
 were taken from the originals while they still existed (see
 impl-plans/port-audit.md) and are pinned here as literals and digests.
 
-  --lean   also run lean-odin/audit_axioms.py on the negative fixtures (real Lean)
-  --quint  also run quint-odin/codegen.py check on the checked-in manifests
+  --lean   also run `raven lean audit-file` on the negative fixtures (real Lean)
+  --quint  also run `raven quint check-codegen` on the checked-in manifests
+
+The bindings, audit, codegen and shrink sections run bin/raven (mise run
+build:cli) with fake tools; their expected literals are those of the former
+Python helpers.
 
 Checks whose name starts with a finding id ([F1]...) assert a check of the
 original that the port weakened; they fail until the port is fixed.
@@ -17,18 +21,14 @@ Exit status: 0 all checks pass, 1 otherwise.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import importlib.util
-import io
 import json
 import os
-from unittest.mock import patch
 import shutil
 import subprocess
 import sys
 import tempfile
-import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -39,9 +39,8 @@ Q2L = T / "adversarial/lean/q2l.py"
 TOOLS = T / "adversarial/bridge/tools.py"
 PORTS = [
     DIFF, Q2L, TOOLS, T / "lean_error_theorems.py", T / "replace_once.py", T / "tamper_kv.py", T / "rl_mutate.py",
-    ROOT / "lean-odin/audit_axioms.py", ROOT / "lean-odin/bindings.py",
-    ROOT / "quint-odin/codegen.py", ROOT / "quint-odin/shrink.py",
 ]
+RAVEN = ROOT / "bin/raven"
 
 # Digests of files the JavaScript/Perl originals produced or embedded.
 SHA_JSON_CASES = "41584e9dbf1b6849ca9a03258a8490c4d6282f2baa58b070d01a741b3d1dcba6"  # node diff.mjs gen
@@ -75,24 +74,21 @@ def load(name: str, path: Path):
     return module
 
 
-def call(fn, *args):
-    """Call an in-process entry point; returns (status, stdout, stderr). An
-    exception other than SystemExit is reported as the status string."""
-    out, err = io.StringIO(), io.StringIO()
-    status: object = 0
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        try:
-            r = fn(*args)
-            status = r if isinstance(r, int) else 0
-        except SystemExit as exc:
-            status = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
-        except Exception as exc:  # noqa: BLE001 - the message is what the test inspects
-            status = f"{type(exc).__name__}: {exc}"
-    return status, out.getvalue(), err.getvalue()
-
-
 def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def tool(path: Path, source: str) -> Path:
+    write(path, "#!/usr/bin/env python3\n" + source)
+    path.chmod(0o755)
+    return path
+
+
+def isolated(tmp: Path, **extra: str) -> dict:
+    """The caller's storage policy must not reach the temporary projects."""
+    env = {k: v for k, v in os.environ.items() if k not in ("RAVEN_BUILD_ROOT", "RAVEN_RUNNER", "RAVEN_RUNNER_BIN")}
+    env.update(HOME=str(tmp / "home"), XDG_CONFIG_HOME=str(tmp / "config"), **extra)
+    return env
 
 
 def write(path: Path, data: str | bytes) -> Path:
@@ -103,16 +99,6 @@ def write(path: Path, data: str | bytes) -> Path:
 
 def compact(value) -> bytes:
     return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-@contextlib.contextmanager
-def cwd(path: Path):
-    old = os.getcwd()
-    os.chdir(path)
-    try:
-        yield
-    finally:
-        os.chdir(old)
 
 
 # ---------------------------------------------------------------- static rules
@@ -497,7 +483,7 @@ def t_lean_error_theorems(tmp: Path) -> None:
 
 # ------------------------------------------------------------------ bindings
 def t_bindings(tmp: Path) -> None:
-    script = ROOT / "lean-odin/bindings.py"
+    bindings = [RAVEN, "lean", "bindings-file"]
     good_c = ("#include <lean/lean.h>\nLEAN_EXPORT uint8_t raven_add8(uint8_t, uint8_t);\nLEAN_EXPORT uint32_t raven_neg(uint32_t);\n"
               "LEAN_EXPORT uint8_t raven_is_ok(uint64_t);\nLEAN_EXPORT uint8_t raven_add8(uint8_t x_1, uint8_t x_2) {\n}\n")
     good = [{"export": "raven_neg", "lean": "M.neg", "params": ["Int32"], "result": "Int32"},
@@ -507,7 +493,7 @@ def t_bindings(tmp: Path) -> None:
     def go(c_text: str, exports, *names: str):
         c_file = write(tmp / "Module.c", c_text)
         e_file = write(tmp / "exports.json", json.dumps(exports))
-        return run([PY, script, c_file, e_file, *names])
+        return run([*bindings, c_file, e_file, *names])
 
     def edited(index: int, **changes):
         rows = json.loads(json.dumps(good))
@@ -559,112 +545,104 @@ def t_bindings(tmp: Path) -> None:
     for name, names in [("package name", ["Bad"]), ("package name with newline", ["pkg\n"]), ("library name", ["pkg", "9x"]), ("empty package", [""])]:
         code, out, err = go(good_c, good, *names)
         check(f"bindings: invalid {name} -> exit 2", code == 2 and out == "", (code, err))
-    check("bindings: usage -> exit 2", run([PY, script])[0] == 2 and run([PY, script, tmp / "Module.c"])[0] == 2)
+    check("bindings: usage -> exit 2", run(bindings)[0] == 2 and run([*bindings, tmp / "Module.c"])[0] == 2)
 
 
 # ------------------------------------------------------------- kernel audit
+FAKE_LEAN = '''
+import json, os, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+settings = json.loads((here / "lean.json").read_text())
+with open(here / "lean.log", "a") as log:
+    log.write(json.dumps({"argv": [sys.argv[0], *sys.argv[1:]], "path": os.environ.get("LEAN_PATH", "")}) + "\\n")
+if sys.argv[1] != "--run":
+    if settings["olean"]:
+        Path(sys.argv[sys.argv.index("-o") + 1]).write_bytes(b"olean")
+    print("compile-out")
+    print("compile-err", file=sys.stderr)
+    sys.exit(settings["compile"])
+program = Path(sys.argv[2]).read_bytes()
+(here / "audit_program").write_bytes(program)
+if settings["result"] is not None:
+    Path(sys.argv[-1]).write_text(settings["result"], encoding="utf-8")
+print("audit-out")
+print("audit-err", file=sys.stderr)
+sys.exit(settings["audit"])
+'''
+
+
 def t_audit_static(tmp: Path) -> None:
     audit_lean = ROOT / "lean-odin/Audit.lean"
-    check("audit: Audit.lean exists next to audit_axioms.py", audit_lean.is_file())
+    check("audit: Audit.lean exists", audit_lean.is_file())
     if audit_lean.is_file():
         check("audit: Audit.lean matches the reviewed dependency audit", sha(audit_lean.read_bytes()) == SHA_AUDIT_LEAN)
-    a = load("port_audit", ROOT / "lean-odin/audit_axioms.py")
-    check("audit: the audit program is taken from the script's own directory", Path(a.AUDIT_SOURCE) == audit_lean)
-    real_run_audit, real_subprocess = a.run_audit, a.subprocess
 
-    def decide(result, *argv):
-        a.run_audit = lambda _file, _mode: result
-        try:
-            return call(a.main, list(argv))
-        finally:
-            a.run_audit = real_run_audit
-
-    clean = {"mode": "axioms", "declarations": 3, "theorems": 2, "problems": [], "exports": [{"export": "raven_f", "lean": "f", "params": ["UInt8"], "result": "UInt8"}]}
-    code, out, err = decide(clean, "axioms", "F.lean")
-    check("audit axioms: a clean result passes", (code, out) == (0, "axiom audit ok: F.lean (3 declarations, 2 theorems, only propext/Classical.choice/Quot.sound)\n"), (code, out, err))
-    code, out, err = decide(dict(clean, problems=["t depends on sorryAx", "x is a custom axiom"]), "axioms", "F.lean")
-    check("audit axioms: any problem fails", code == 1 and out == "" and err == "audit: axiom audit failed:\n  t depends on sorryAx\n  x is a custom axiom\n", (code, out, err))
-    code, out, err = decide(dict(clean, theorems=0), "axioms", "F.lean")
-    check("audit axioms: zero theorems fails", code == 1 and out == "" and "F.lean declares no theorems; nothing is proved" in err, (code, out, err))
-    code, out, err = decide(dict(clean, theorems=0), "defs", "F.lean")
-    check("audit defs: zero theorems is accepted", (code, out) == (0, "definition audit ok: F.lean (3 declarations, only propext/Classical.choice/Quot.sound)\n"), (code, out, err))
-    code, out, err = decide(dict(clean, problems=["f is marked @[extern]: ..."]), "defs", "F.lean")
-    check("audit defs: any problem fails", code == 1 and out == "" and "definition audit failed:\n  f is marked @[extern]" in err, (code, out, err))
-    for name, result in [("missing problems", {"declarations": 1, "theorems": 1}), ("missing theorems", {"declarations": 1, "problems": []}), ("null result", None)]:
-        code, out, _ = decide(result, "axioms", "F.lean")
-        check(f"audit axioms: a result with {name} does not pass", code != 0 and "audit ok" not in out, (code, out))
-    exported = tmp / "exports_out.json"
-    code, out, err = decide(clean, "exports", "F.lean", str(exported))
-    check("audit exports: writes the export table", code == 0 and exported.read_text(encoding="utf-8") == json.dumps(clean["exports"], indent=2) + "\n", (code, err))
-    check("audit exports: OUT.json is required", decide(clean, "exports", "F.lean")[0] == 1)
-    check("audit: unknown mode fails", decide(clean, "bogus", "F.lean")[0] == 1 and decide(clean, "axioms")[0] == 1 and decide(clean)[0] == 1)
-
-    # run_audit must fail closed whatever Lean does; Lean is replaced by a stub.
-    def lean_stub(compile_status: int, make_olean: bool, audit_status: int, result_text: str | None):
-        seen = []
-
-        def fake_run(argv, **kwargs):
-            seen.append((list(argv), kwargs.get("env", {}).get("LEAN_PATH", "")))
-            if argv[1] != "--run":
-                if make_olean:
-                    Path(argv[argv.index("-o") + 1]).write_bytes(b"olean")
-                return types.SimpleNamespace(returncode=compile_status, stdout="compile-out\n", stderr="compile-err\n")
-            if result_text is not None:
-                Path(argv[-1]).write_text(result_text, encoding="utf-8")
-            return types.SimpleNamespace(returncode=audit_status, stdout="audit-out\n", stderr="audit-err\n")
-
-        return fake_run, seen
-
+    tools = tmp / "audit tools"
+    lean = tool(tools / "lean", FAKE_LEAN)
     work = tmp / "audit_cwd"
     work.mkdir()
     source = write(work / "Input.lean", "theorem t : True := trivial\n")
-    with cwd(work):
-        for name, stub, needle in [
-            ("Lean rejects the file", (1, True, 0, json.dumps(clean)), "Lean failed while compiling Input.lean:\ncompile-out\ncompile-err"),
-            ("Lean writes no olean", (0, False, 0, json.dumps(clean)), "Lean failed while compiling"),
-            ("the audit program fails", (0, True, 1, json.dumps(clean)), "Lean failed while auditing Input.lean:\naudit-out\naudit-err"),
-            ("the audit program writes no result", (0, True, 0, None), "Lean failed while auditing"),
-        ]:
-            fake, seen = lean_stub(*stub)
-            a.subprocess = types.SimpleNamespace(run=fake)
-            try:
-                code, out, err = call(a.main, ["axioms", "Input.lean"])
-            finally:
-                a.subprocess = real_subprocess
-            check(f"audit run: {name} -> exit 1", code == 1 and out == "" and needle in err, (code, out, err))
-        fake, seen = lean_stub(0, True, 0, '{"problems":[],"theorems":1,"declarations":1,"exports":[],}')
-        a.subprocess = types.SimpleNamespace(run=fake)
-        try:
-            code, out, err = call(a.main, ["axioms", "Input.lean"])
-        finally:
-            a.subprocess = real_subprocess
-        check("audit run: an unparseable result file does not pass", code != 0 and "audit ok" not in out, (code, out))
-        fake, seen = lean_stub(0, True, 0, json.dumps(clean))
-        a.subprocess = types.SimpleNamespace(run=fake)
-        try:
-            code, out, err = call(a.main, ["axioms", "Input.lean"])
-        finally:
-            a.subprocess = real_subprocess
-        check("audit run: clean stub passes", code == 0, (code, err))
-        compile_argv, lean_path = seen[0]
-        run_dir = Path(compile_argv[-1]).parent
-        check("audit run: warnings are errors, the file is compiled alone as RavenAudited",
-              compile_argv[:2] == [os.getenv("RAVEN_TOOL_LEAN") or "lean", "-DwarningAsError=true"] and compile_argv[2] == "--root=" + str(run_dir)
-              and Path(compile_argv[-1]).name == "RavenAudited.lean" and compile_argv[3] == "-o", compile_argv)
-        check("audit run: the run directory is first on LEAN_PATH", lean_path.split(os.pathsep)[0] == str(run_dir), lean_path)
-        audit_argv = seen[1][0]
-        check("audit run: the audit program runs over the olean with a result file",
-              audit_argv[:2] == [os.getenv("RAVEN_TOOL_LEAN") or "lean", "--run"] and Path(audit_argv[2]) == run_dir / "Audit.lean"
-              and audit_argv[3:] == ["axioms", str(run_dir / "RavenAudited.olean"), "RavenAudited", str(run_dir / "result.json")], audit_argv)
-        check("audit run: FILE is untouched and the run directory is removed",
-              source.read_text() == "theorem t : True := trivial\n" and not run_dir.exists() and list((work / ".raven/audit").iterdir()) == [])
+    env = isolated(tmp, RAVEN_TOOL_LEAN=str(lean))
 
-        compiler = "/pinned toolchain/bin/lean"
-        fake, seen = lean_stub(0, True, 0, json.dumps(clean))
-        with patch.dict(os.environ, RAVEN_TOOL_LEAN=compiler), patch.object(a, "subprocess", types.SimpleNamespace(run=fake)):
-            code, out, err = call(a.main, ["axioms", "Input.lean"])
-        check("audit run: compile and audit honor the same explicit tool",
-              code == 0 and [args[0] for args, _ in seen] == [compiler, compiler], (seen, err))
+    def go(argv: list, compile_status=0, make_olean=True, audit_status=0, result_text: str | None = None):
+        write(tools / "lean.json", json.dumps({"compile": compile_status, "olean": make_olean, "audit": audit_status, "result": result_text}))
+        (tools / "lean.log").unlink(missing_ok=True)
+        return run([RAVEN, "lean", "audit-file", *argv], cwd=work, env=env)
+
+    clean = {"mode": "axioms", "declarations": 3, "theorems": 2, "problems": [], "exports": [{"export": "raven_f", "lean": "f", "params": ["UInt8"], "result": "UInt8"}]}
+
+    def decide(result, *argv):
+        return go(list(argv), result_text=json.dumps(result))
+
+    code, out, err = decide(clean, "axioms", "Input.lean")
+    check("audit axioms: a clean result passes", (code, out) == (0, "axiom audit ok: Input.lean (3 declarations, 2 theorems, only propext/Classical.choice/Quot.sound)\n"), (code, out, err))
+    check("audit: the audit program that runs is lean-odin/Audit.lean", (tools / "audit_program").read_bytes() == audit_lean.read_bytes())
+    calls = [json.loads(line) for line in (tools / "lean.log").read_text().splitlines()]
+    compile_argv, lean_path = calls[0]["argv"], calls[0]["path"]
+    run_dir = Path(compile_argv[-1]).parent
+    check("audit run: warnings are errors, the file is compiled alone as RavenAudited",
+          compile_argv[:2] == [str(lean), "-DwarningAsError=true"] and compile_argv[2] == "--root=" + str(run_dir)
+          and Path(compile_argv[-1]).name == "RavenAudited.lean" and compile_argv[3] == "-o", compile_argv)
+    check("audit run: the run directory is first on LEAN_PATH",
+          Path(work, lean_path.split(os.pathsep)[0]).resolve() == Path(work, run_dir).resolve(), lean_path)
+    audit_argv = calls[1]["argv"]
+    check("audit run: the audit program runs over the olean with a result file",
+          audit_argv[:2] == [str(lean), "--run"] and Path(audit_argv[2]) == run_dir / "Audit.lean"
+          and audit_argv[3:] == ["axioms", str(run_dir / "RavenAudited.olean"), "RavenAudited", str(run_dir / "result.json")], audit_argv)
+    check("audit run: compile and audit honor the same explicit tool", [c["argv"][0] for c in calls] == [str(lean), str(lean)], calls)
+    check("audit run: FILE is untouched and the run directory is removed",
+          source.read_text() == "theorem t : True := trivial\n" and not Path(work, run_dir).exists() and list((work / ".raven/audit").iterdir()) == [])
+    code, out, err = decide(dict(clean, problems=["t depends on sorryAx", "x is a custom axiom"]), "axioms", "Input.lean")
+    check("audit axioms: any problem fails", code == 1 and out == "" and err == "audit: axiom audit failed:\n  t depends on sorryAx\n  x is a custom axiom\n", (code, out, err))
+    code, out, err = decide(dict(clean, theorems=0), "axioms", "Input.lean")
+    check("audit axioms: zero theorems fails", code == 1 and out == "" and "Input.lean declares no theorems; nothing is proved" in err, (code, out, err))
+    code, out, err = decide(dict(clean, theorems=0), "defs", "Input.lean")
+    check("audit defs: zero theorems is accepted", (code, out) == (0, "definition audit ok: Input.lean (3 declarations, only propext/Classical.choice/Quot.sound)\n"), (code, out, err))
+    code, out, err = decide(dict(clean, problems=["f is marked @[extern]: ..."]), "defs", "Input.lean")
+    check("audit defs: any problem fails", code == 1 and out == "" and "definition audit failed:\n  f is marked @[extern]" in err, (code, out, err))
+    for name, result in [("missing problems", {"declarations": 1, "theorems": 1}), ("missing theorems", {"declarations": 1, "problems": []}), ("null result", None)]:
+        code, out, _ = decide(result, "axioms", "Input.lean")
+        check(f"audit axioms: a result with {name} does not pass", code != 0 and "audit ok" not in out, (code, out))
+    exported = tmp / "exports_out.json"
+    code, out, err = decide(clean, "exports", "Input.lean", str(exported))
+    check("audit exports: writes the export table", code == 0 and exported.read_text(encoding="utf-8") == json.dumps(clean["exports"], indent=2) + "\n", (code, err))
+    check("audit exports: OUT.json is required", decide(clean, "exports", "Input.lean")[0] == 1)
+    check("audit: unknown mode fails", decide(clean, "bogus", "Input.lean")[0] == 1 and decide(clean, "axioms")[0] == 1 and decide(clean)[0] == 1)
+
+    # The audit must fail closed whatever Lean does.
+    for name, stub, needle in [
+        ("Lean rejects the file", (1, True, 0, json.dumps(clean)), "Lean failed while compiling Input.lean:\ncompile-out\ncompile-err"),
+        ("Lean writes no olean", (0, False, 0, json.dumps(clean)), "Lean failed while compiling"),
+        ("the audit program fails", (0, True, 1, json.dumps(clean)), "Lean failed while auditing Input.lean:\naudit-out\naudit-err"),
+        ("the audit program writes no result", (0, True, 0, None), "Lean failed while auditing"),
+    ]:
+        code, out, err = go(["axioms", "Input.lean"], *stub)
+        check(f"audit run: {name} -> exit 1", code == 1 and out == "" and needle in err, (code, out, err))
+    code, out, err = go(["axioms", "Input.lean"], result_text='{"problems":[],"theorems":1,"declarations":1,"exports":[],}')
+    check("audit run: an unparseable result file does not pass", code != 0 and "audit ok" not in out, (code, out))
+    code, out, err = go(["axioms", "Input.lean"], result_text=json.dumps(clean))
+    check("audit run: clean stub passes", code == 0, (code, err))
 
 
 def t_audit_lean() -> None:
@@ -674,9 +652,9 @@ def t_audit_lean() -> None:
     if not lean:
         return
     env = dict(os.environ, PATH=os.path.dirname(lean) + os.pathsep + os.environ.get("PATH", ""))
-    script = ROOT / "lean-odin/audit_axioms.py"
-    isolated = dict(env, PATH="/no-implicit-lean", RAVEN_TOOL_LEAN=str(Path(lean).resolve()))
-    code, out, err = run([PY, script, "axioms", "tests/adversarial/bridge/fixtures/Clean.lean"], env=isolated)
+    audit = [RAVEN, "lean", "audit-file"]
+    explicit = dict(env, PATH="/no-implicit-lean", RAVEN_TOOL_LEAN=str(Path(lean).resolve()))
+    code, out, err = run([*audit, "axioms", "tests/adversarial/bridge/fixtures/Clean.lean"], env=explicit)
     check("audit --lean: explicit compiler works without lean on PATH",
           code == 0 and "axiom audit ok:" in out, (code, out, err))
     cases = [
@@ -695,7 +673,7 @@ def t_audit_lean() -> None:
         ("axioms", "tests/adversarial/bridge/fixtures/SpoofCount.lean", 1, ["declares no theorems; nothing is proved"]),
     ]
     for mode, fixture, status, needles in cases:
-        code, out, err = run([PY, script, mode, fixture], env=env)
+        code, out, err = run([*audit, mode, fixture], env=env)
         text = out + err
         check(f"audit --lean: {mode} {fixture} -> exit {status}", code == status and all(n in text for n in needles) and ("audit ok" in out) == (status == 0), (code, text))
 
@@ -732,8 +710,19 @@ def q_typedef(name, type_):
     return {"kind": "typedef", "name": name, "type": type_}
 
 
+FAKE_QUINT = '''
+import json, sys
+from pathlib import Path
+settings = json.loads((Path(__file__).resolve().parent / "quint.json").read_text())
+Path(sys.argv[sys.argv.index("--out") + 1]).write_text(settings["ir"], encoding="utf-8")
+sys.exit(settings["status"])
+'''
+
+
 def t_codegen(tmp: Path) -> None:
-    cg = load("port_codegen", ROOT / "quint-odin/codegen.py")
+    tools = tmp / "codegen tools"
+    tool(tools / "quint", FAKE_QUINT)
+    env = isolated(tmp, PATH=str(tools) + os.pathsep + os.environ.get("PATH", ""))
     work = tmp / "codegen"
     (work / "model").mkdir(parents=True)
     spec = write(work / "model/spec.qnt", "module m { var count: int }\n")
@@ -741,26 +730,25 @@ def t_codegen(tmp: Path) -> None:
     base_decls = [act, q_var("last", q_const("Act")), q_var("count", INT), q_var("items", {"kind": "set", "elem": INT}),
                   q_var("pairs", {"kind": "fun", "arg": STR, "res": q_tup(INT, BOOL)})]
     base_manifest = {"spec": "model/spec.qnt", "package": "main", "prefix": "m", "action": {"var": "last"}}
-    real_typecheck = cg.typecheck
+    generated = ["model/m_types.gen.odin", "model/m_adapter.gen.odin"]
+
+    def quint(ir: str, status: int = 0) -> None:
+        write(tools / "quint.json", json.dumps({"ir": ir, "status": status}))
+
+    def codegen(*argv: str):
+        return run([RAVEN, "quint", *argv], cwd=work, env=env)
 
     def gen(decls, manifest=None, modules=None, entry=None):
         m = dict(base_manifest) if manifest is None else manifest
-        path = write(work / "model/raven.model.json", json.dumps(m))
-        ir = {"modules": modules if modules is not None else [{"name": "m", "declarations": decls}]}
-        cg.typecheck = lambda _spec: ir
-        try:
-            with cwd(work):
-                if entry:
-                    return call(cg.main, [entry, "model/raven.model.json"])
-                box = {}
-
-                def produce():
-                    box["files"] = cg.generate("model/raven.model.json")
-
-                status, out, err = call(produce)
-                return status, box.get("files"), err
-        finally:
-            cg.typecheck = real_typecheck
+        write(work / "model/raven.model.json", json.dumps(m))
+        quint(json.dumps({"modules": modules if modules is not None else [{"name": "m", "declarations": decls}]}))
+        if entry:
+            return codegen("codegen" if entry == "generate" else "check-codegen", "model/raven.model.json")
+        for name in generated:
+            (work / name).unlink(missing_ok=True)
+        status, _, err = codegen("codegen", "model/raven.model.json")
+        written = [(name, (work / name).read_text(encoding="utf-8")) for name in generated if (work / name).exists()]
+        return status, written or None, err
 
     status, files, err = gen(base_decls)
     check("codegen: supported schema generates two files", status == 0 and files is not None and [p for p, _ in files] == ["model/m_types.gen.odin", "model/m_adapter.gen.odin"], (status, err))
@@ -849,39 +837,26 @@ def t_codegen(tmp: Path) -> None:
     adapter_file.unlink()
     status, out, err = gen(base_decls, entry="check")
     check("codegen check: a missing file fails", status == 1 and "codegen: missing model/m_adapter.gen.odin" in err, (status, err))
-    with cwd(work):
-        check("codegen: usage and missing manifest fail", call(cg.main, [])[0] == 1 and call(cg.main, ["bogus", "model/raven.model.json"])[0] == 1
-              and call(cg.main, ["check", "model/absent.json"])[0] == 1)
+    check("codegen: usage and missing manifest fail", codegen("codegen")[0] == 2 and codegen("check-codegen")[0] == 2
+          and codegen("check-codegen", "model/absent.json")[0] == 1)
 
     # typecheck itself: a failing or erroring quint must stop generation.
-    def quint_stub(status, ir_text):
-        def fake_run(argv, **_kwargs):
-            if ir_text is not None:
-                Path(argv[argv.index("--out") + 1]).write_text(ir_text, encoding="utf-8")
-            return types.SimpleNamespace(returncode=status, stdout="", stderr="")
-        return types.SimpleNamespace(run=fake_run)
-
-    real_subprocess = cg.subprocess
-    with cwd(work):
-        try:
-            cg.subprocess = quint_stub(1, '{"modules":[]}')
-            status, _, err = call(cg.typecheck, "model/spec.qnt")
-            check("codegen typecheck: quint failure fails closed", status == 1 and "quint typecheck model/spec.qnt failed (status 1)" in err, (status, err))
-            cg.subprocess = quint_stub(0, '{"modules":[],"errors":[{"explanation":"bad"}]}')
-            status, _, err = call(cg.typecheck, "model/spec.qnt")
-            check("codegen typecheck: reported errors fail closed", status == 1 and 'typecheck errors in model/spec.qnt: [{"explanation":"bad"}]' in err, (status, err))
-            cg.subprocess = quint_stub(0, '{"modules":[{"name":"m"}],"errors":[]}')
-            box = {}
-            status, _, err = call(lambda: box.update(ir=cg.typecheck("model/spec.qnt")))
-            check("codegen typecheck: clean IR is returned", status == 0 and box.get("ir") == {"modules": [{"name": "m"}], "errors": []}, (status, err))
-        finally:
-            cg.subprocess = real_subprocess
+    write(work / "model/raven.model.json", json.dumps(base_manifest))
+    quint('{"modules":[]}', 1)
+    status, _, err = codegen("codegen", "model/raven.model.json")
+    check("codegen typecheck: quint failure fails closed", status == 1 and "quint typecheck model/spec.qnt failed (status 1)" in err, (status, err))
+    quint('{"modules":[],"errors":[{"explanation":"bad"}]}')
+    status, _, err = codegen("codegen", "model/raven.model.json")
+    check("codegen typecheck: reported errors fail closed", status == 1 and 'typecheck errors in model/spec.qnt: [{"explanation":"bad"}]' in err, (status, err))
+    quint(json.dumps({"modules": [{"name": "m", "declarations": base_decls}], "errors": []}))
+    status, _, err = codegen("codegen", "model/raven.model.json")
+    check("codegen typecheck: clean IR is used", status == 0, (status, err))
 
 
 def t_codegen_quint() -> None:
     for manifest in ["examples/counter_declarative/raven.model.json", "examples/gate_controller/replay/raven.model.json",
                      "examples/kv_lease/raven.model.json", "examples/rate_limiter/raven.model.json"]:
-        code, out, err = run([PY, ROOT / "quint-odin/codegen.py", "check", manifest])
+        code, out, err = run([RAVEN, "quint", "check-codegen", manifest])
         check(f"codegen --quint: {manifest} is up to date (files generated by codegen.mjs)", (code, out) == (0, "codegen: 2 files up to date\n"), (code, out, err))
 
 
@@ -891,65 +866,82 @@ SHRINK_TRACE = ('{ "#meta": {"a": 12345678901234567890123, "f": 5.0},\n "vars": 
 SHRINK_HEAD = '{"#meta": {"a": 12345678901234567890123, "f": 5.0},"vars": ["i"],"states": [{"i":0,"big":99999999999999999999, "d":1,"d":2}'
 
 
+def fails_from(k: int, kind: str = " kind STATE", action: str = "Step") -> str:
+    """The source of a runner behaviour (n states, call index, case file) -> (status, stderr)."""
+    return (f'lambda n, i, case: (1, "noise\\n" + case + " step {k} action {action}{kind}\\nmore\\n") '
+            f'if n > {k} else (0, "")')
+
+
+FAKE_RUNNER = '''
+import json, os, signal, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+log = here / "calls"
+index = len(log.read_text().splitlines()) if log.exists() else 0
+case = sys.argv[1]
+text = Path(case).read_text(encoding="utf-8")
+status, stderr = BEHAVIOUR(text.count('"i":'), index, case)
+with log.open("a") as out:
+    out.write(json.dumps([sys.argv[0], text]) + "\\n")
+if status < 0:
+    os.kill(os.getpid(), -status)
+sys.stderr.write(stderr)
+sys.exit(status)
+'''
+
+
 def t_shrink(tmp: Path) -> None:
-    sh = load("port_shrink", ROOT / "quint-odin/shrink.py")
     work = tmp / "shrink"
     work.mkdir()
-    real_subprocess = sh.subprocess
-    calls = []
+    env = isolated(tmp)
+    calls: list = []
 
-    def go(trace: str, behaviour, existing_output: bool = False, argv_extra=()):
-        """behaviour(n_states, call_index, case_file) -> (status, stderr)."""
+    def shrink(*argv: str):
+        return run([RAVEN, "quint", "shrink", *argv], cwd=work, env=env)
+
+    def go(trace: str, behaviour: str, existing_output: bool = False):
         calls.clear()
-
-        def fake_run(argv, **_kwargs):
-            text = Path(argv[1]).read_text(encoding="utf-8")
-            status, stderr = behaviour(text.count('"i":'), len(calls), argv[1])
-            calls.append((argv[0], text))
-            return types.SimpleNamespace(returncode=status, stdout="", stderr=stderr)
-
+        runner = tool(work / "fake-runner", FAKE_RUNNER.replace("BEHAVIOUR(", f"({behaviour})("))
+        (work / "calls").unlink(missing_ok=True)
         write(work / "in.json", trace)
         out = work / "out.json"
         out.unlink(missing_ok=True)
         if existing_output:
             out.write_text("keep")
-        sh.subprocess = types.SimpleNamespace(run=fake_run)
-        try:
-            with cwd(work):
-                status, stdout, _ = call(sh.main, ["in.json", "out.json", "--runner", "fake-runner", *argv_extra])
-        finally:
-            sh.subprocess = real_subprocess
+        status, stdout, stderr = shrink("in.json", "out.json", "--runner", "./" + runner.name)
+        if (work / "calls").exists():
+            calls.extend(json.loads(line) for line in (work / "calls").read_text().splitlines())
         leftovers = [p.name for p in (work / ".raven").glob("shrink.*")] if (work / ".raven").exists() else []
-        return status, stdout, (out.read_text(encoding="utf-8") if out.exists() else None), leftovers
+        return status, stdout, (out.read_text(encoding="utf-8") if out.exists() else None), leftovers, stderr
 
-    def fails_from(k: int, kind: str = " kind STATE", action: str = "Step"):
-        return lambda n, _i, case: (1, f"noise\n{case} step {k} action {action}{kind}\nmore\n") if n > k else (0, "")
-
-    status, stdout, produced, leftovers = go(SHRINK_TRACE, fails_from(1))
+    status, stdout, produced, leftovers, _ = go(SHRINK_TRACE, fails_from(1))
     check("shrink: minimal failing prefix, original bytes kept, loop beyond the prefix dropped",
           (status, stdout, produced) == (0, "First failing step 1\nFailure: action Step kind STATE\n", SHRINK_HEAD + ',{"i":1,"x":5.0}]}\n'), (status, stdout, produced))
-    check("shrink: every prefix is probed twice with the chosen runner", len(calls) % 2 == 0 and all(a[1] == b[1] for a, b in zip(calls[0::2], calls[1::2])) and {c[0] for c in calls} == {"fake-runner"})
+    check("shrink: every prefix is probed twice with the chosen runner", len(calls) % 2 == 0 and all(a[1] == b[1] for a, b in zip(calls[0::2], calls[1::2])) and {c[0] for c in calls} == {"./fake-runner"}, calls[:2])
     check("shrink: scratch directory removed", leftovers == [])
-    status, stdout, produced, _ = go(SHRINK_TRACE, fails_from(3, kind=""))
+    status, stdout, produced, _, _ = go(SHRINK_TRACE, fails_from(3, kind=""))
     check("shrink: full-length prefix keeps loop; legacy diagnostic",
           (status, stdout, produced) == (0, "First failing step 3\nFailure: action Step kind LEGACY\n",
                                          SHRINK_HEAD + ',{"i":1,"x":5.0},{"i":2,"s":"}],\\"é"},{"i":3}],"loop": 2}\n'), (status, stdout, produced))
-    status, stdout, produced, _ = go(SHRINK_TRACE, fails_from(0))
+    status, stdout, produced, _, _ = go(SHRINK_TRACE, fails_from(0))
     check("shrink: failure in the first state", (status, produced) == (0, SHRINK_HEAD + "]}\n"), (status, produced))
 
+    def says(line: str, status: int = 1) -> str:
+        return f"lambda n, i, case: ({status}, {line})"
+
     refusals = [
-        ("passing trace", SHRINK_TRACE, lambda n, i, case: (0, ""), "Trace passes replay"),
-        ("nondeterministic diagnostic", SHRINK_TRACE, lambda n, i, case: (1, f"{case} step 1 action A{i % 2} kind STATE\n"), "Nondeterministic failure at prefix 4"),
-        ("nondeterministic verdict", SHRINK_TRACE, lambda n, i, case: (i % 2, f"{case} step 3 action A kind STATE\n"), "Nondeterministic failure at prefix 4"),
+        ("passing trace", SHRINK_TRACE, 'lambda n, i, case: (0, "")', "Trace passes replay"),
+        ("nondeterministic diagnostic", SHRINK_TRACE, says('case + " step 1 action A%d kind STATE\\n" % (i % 2)'), "Nondeterministic failure at prefix 4"),
+        ("nondeterministic verdict", SHRINK_TRACE, says('case + " step 3 action A kind STATE\\n"', "i % 2"), "Nondeterministic failure at prefix 4"),
         ("malformed trace (PARSE)", SHRINK_TRACE, fails_from(0, kind=" kind PARSE"), "Refusing to shrink: the trace is malformed"),
         ("malformed trace (BAD_TRACE)", SHRINK_TRACE, fails_from(0, kind=" kind BAD_TRACE"), "Refusing to shrink: the trace is malformed"),
-        ("runner crash (status 2)", SHRINK_TRACE, lambda n, i, case: (2, f"{case} step 1 action A kind STATE\n"), "Runner crashed or failed without a step diagnostic (status 2)"),
-        ("runner killed by a signal", SHRINK_TRACE, lambda n, i, case: (-9, ""), "Runner crashed or failed without a step diagnostic (status null)"),
-        ("failure without a diagnostic", SHRINK_TRACE, lambda n, i, case: (1, "boom\n"), "Runner crashed or failed without a step diagnostic (status 1)"),
-        ("diagnostic for another file", SHRINK_TRACE, lambda n, i, case: (1, "other.json step 1 action A kind STATE\n"), "Runner crashed or failed without a step diagnostic"),
-        ("unparseable diagnostic", SHRINK_TRACE, lambda n, i, case: (1, f"{case} step x action A\n"), "Unparseable step diagnostic"),
-        ("minimal prefix failing elsewhere", SHRINK_TRACE, lambda n, i, case: (1, f"{case} step {n} action A kind STATE\n"), "does not fail at its last state"),
-        ("minimal prefix failing differently", SHRINK_TRACE, lambda n, i, case: (1, f"{case} step {n - 1} action A kind {'STATE' if n == 4 else 'REJECT'}\n"), "Minimal prefix fails differently from the input"),
+        ("runner crash (status 2)", SHRINK_TRACE, says('case + " step 1 action A kind STATE\\n"', 2), "Runner crashed or failed without a step diagnostic (status 2)"),
+        ("runner killed by a signal", SHRINK_TRACE, 'lambda n, i, case: (-9, "")', "Runner crashed or failed without a step diagnostic (status null)"),
+        ("failure without a diagnostic", SHRINK_TRACE, says('"boom\\n"'), "Runner crashed or failed without a step diagnostic (status 1)"),
+        ("diagnostic for another file", SHRINK_TRACE, says('"other.json step 1 action A kind STATE\\n"'), "Runner crashed or failed without a step diagnostic"),
+        ("unparseable diagnostic", SHRINK_TRACE, says('case + " step x action A\\n"'), "Unparseable step diagnostic"),
+        ("minimal prefix failing elsewhere", SHRINK_TRACE, says('case + " step %d action A kind STATE\\n" % n'), "does not fail at its last state"),
+        ("minimal prefix failing differently", SHRINK_TRACE, says('case + " step %d action A kind %s\\n" % (n - 1, "STATE" if n == 4 else "REJECT")'), "Minimal prefix fails differently from the input"),
         ("duplicate top-level key", SHRINK_TRACE.replace('"vars"', '"states"'), fails_from(1), 'duplicate top-level key "states"'),
         ("duplicate top-level key via an escape", SHRINK_TRACE.replace('"vars"', '"\\u0073tates"'), fails_from(1), 'duplicate top-level key "states"'),
         ("trailing data", SHRINK_TRACE + "{}", fails_from(1), "trailing data after the trace"),
@@ -963,13 +955,12 @@ def t_shrink(tmp: Path) -> None:
         ("nesting too deep", '{"states": [' + "[" * 300 + "]" * 300 + "]}", fails_from(0), "nesting too deep"),
     ]
     for name, trace, behaviour, needle in refusals:
-        status, stdout, produced, leftovers = go(trace, behaviour)
-        check(f"shrink: {name} is refused, nothing written", needle in str(status) and produced is None and stdout == "" and leftovers == [], (status, stdout, produced, leftovers))
-    status, stdout, produced, leftovers = go(SHRINK_TRACE, fails_from(1), existing_output=True)
-    check("shrink: an existing NEW_FILE is never overwritten", str(status).startswith("FileExistsError") and produced == "keep" and leftovers == [], (status, produced))
-    with cwd(work):
-        check("shrink: usage -> exit 2", call(sh.main, ["in.json"])[0] == 2 and call(sh.main, ["a", "b", "c"])[0] == 2 and call(sh.main, ["a", "b", "--runner"])[0] == 2)
-    code, out, err = run([PY, ROOT / "quint-odin/shrink.py", "absent.json", "out.json"], cwd=work)
+        status, stdout, produced, leftovers, stderr = go(trace, behaviour)
+        check(f"shrink: {name} is refused, nothing written", status == 1 and needle in stderr and produced is None and stdout == "" and leftovers == [], (status, stdout, stderr, produced, leftovers))
+    status, stdout, produced, leftovers, stderr = go(SHRINK_TRACE, fails_from(1), existing_output=True)
+    check("shrink: an existing NEW_FILE is never overwritten", status == 1 and "File exists" in stderr and produced == "keep" and leftovers == [], (status, stderr, produced))
+    check("shrink: usage -> exit 2", shrink("in.json")[0] == 2 and shrink("a", "b", "c")[0] == 2 and shrink("a", "b", "--runner")[0] == 2)
+    code, out, err = shrink("absent.json", "out.json", "--runner", "./fake-runner")
     check("shrink: command line errors exit 1 with a message", code == 1 and err.startswith("Error: ") and out == "", (code, out, err))
 
 

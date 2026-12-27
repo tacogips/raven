@@ -52,6 +52,16 @@ tree_hash :: proc(files: []File) -> (h: Hash) {
 	return
 }
 
+// The name of a published tool tree: the first 16 hex digits of its hash.
+tree_name :: proc(files: []File) -> (name: [16]byte) {
+	digits := "0123456789abcdef"
+	hash := tree_hash(files)
+	for i in 0 ..< 8 {
+		name[2 * i], name[2 * i + 1] = digits[hash[i] >> 4], digits[hash[i] & 15]
+	}
+	return
+}
+
 @(private)
 is_source :: proc(name: string) -> bool {
 	return strings.has_suffix(name, ".odin") && !strings.has_suffix(name, "_test.odin")
@@ -100,11 +110,6 @@ tool_files :: proc(allocator: mem.Allocator) -> (files: []File, err: Error) {
 		if is_source(f.name) && !add_file(&list, "ir/kernel/", f.name, f.data, allocator) {return nil, .Out_Of_Memory}
 	}
 	singles := [?]File {
-		{"quint-odin/codegen.py", #load("../quint-odin/codegen.py")},
-		{"quint-odin/shrink.py", #load("../quint-odin/shrink.py")},
-		{"lean-odin/Audit.lean", #load("../lean-odin/Audit.lean")},
-		{"lean-odin/audit_axioms.py", #load("../lean-odin/audit_axioms.py")},
-		{"lean-odin/bindings.py", #load("../lean-odin/bindings.py")},
 		{"lean-odin/runtime.c", #load("../lean-odin/runtime.c")},
 		{"tests/parity_native/spec/spec.odin", #load("../tests/parity_native/spec/spec.odin")},
 	}

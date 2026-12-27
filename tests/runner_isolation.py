@@ -82,8 +82,6 @@ def main():
             pkg = work / name / "replay"
             pkg.mkdir(parents=True)
             (pkg / "main.odin").write_text(DRIVER.replace("OWNER", name))
-        (work / "quint-odin").mkdir()
-        shutil.copy(ROOT / "quint-odin/shrink.py", work / "quint-odin")
         (work / "trace.json").write_text('{"vars":[],"states":[{},{}]}')
         (work / "spec.qnt").write_text("module spec { var x: int action init = x\' = 0 action step = x\' = x + 1 val safe = x >= 0 }")
         overlap(work, ["replay", "trace.json"], False)

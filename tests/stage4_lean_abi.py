@@ -211,20 +211,20 @@ public theorem helper : True := True.intro
             raise TestFailure("tampering the C prototype had no effect")
         h.expect_failure(
             "result is Lean UInt32 .C uint32_t. but the C prototype says uint64_t",
-            ["python", "lean-odin/bindings.py", tampered_c, exports_file],
+            [LEAN, "bindings-file", tampered_c, exports_file],
         )
         exports = json.loads(read_text(exports_file))
         next(e for e in exports if e["export"] == "raven_clamp")["params"][0] = "UInt64"
         Path(h.path("tampered.json")).write_text(json.dumps(exports, separators=(",", ":")), encoding="utf-8")
         h.expect_failure(
-            "parameter 0 is Lean UInt64", ["python", "lean-odin/bindings.py", c_file, h.path("tampered.json")]
+            "parameter 0 is Lean UInt64", [LEAN, "bindings-file", c_file, h.path("tampered.json")]
         )
         exports = json.loads(read_text(exports_file))
         exports.pop()
         Path(h.path("missing.json")).write_text(json.dumps(exports, separators=(",", ":")), encoding="utf-8")
         h.expect_failure(
             r"has no @\[export\]|Lean reports no such",
-            ["python", "lean-odin/bindings.py", c_file, h.path("missing.json")],
+            [LEAN, "bindings-file", c_file, h.path("missing.json")],
         )
 
         print("== stale checked-in bindings are rejected ==", flush=True)

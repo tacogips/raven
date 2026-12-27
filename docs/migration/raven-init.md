@@ -1,7 +1,7 @@
 # Raven without Python, mise tasks and links
 
-Status: step 1 implemented; steps 2 to 4 open. Base commit `32b596f`. This document plans four steps.
-**Only step 1, `raven init [--check]`, is implemented in this slice.**
+Status: steps 1 and 2 implemented; steps 3 and 4 open. Base commit of step 1 `32b596f`. This document plans four steps.
+Step 2 and the joined behaviour are described in [raven-native.md](raven-native.md), section 14.
 
 Goal: the `raven` command alone runs every model check, proof, binding, replay
 and freshness check of a project. mise may install tools. No step may depend on
@@ -14,6 +14,8 @@ There is no Rust reference. The reference is the behaviour at the base commit.
 
 ### 1.1 Python started by the native command
 
+State before step 2. Since step 2 raven starts no Python and the six files are gone.
+
 | Helper | Lines | Started from |
 | --- | --- | --- |
 | `quint-odin/codegen.py` | 501 | `cli/quint.odin:172` |
@@ -24,6 +26,8 @@ There is no Rust reference. The reference is the behaviour at the base commit.
 | `cli/run_dir.py` | 33 | embedded in `cli/run_dir_posix.odin`, run with `-c` |
 
 ### 1.2 Files that must lie in the project
+
+State before steps 1 and 2.
 
 The two `cli/` helpers are embedded already. Everything else is looked up
 relative to the working directory, which is why projects need links:
@@ -103,7 +107,7 @@ Lookup order for each support file:
 
 1. the present path in the project, if it exists. This is the raven checkout
    and layouts A, B and D: the same arguments as today;
-2. for the two `quint-odin` helpers only: `vendor/raven/quint-odin`, as today;
+2. (removed by step 2: the `quint-odin` helpers are part of the binary and no support files;)
 3. the embedded copy, published on first use as
    `.raven/support/<first 16 hex digits of the tree digest>/`, whose inner
    layout equals a Raven checkout.
@@ -131,8 +135,7 @@ byte-identically. The embedded data is below 800 KB.
 
 ### 2.3 What step 1 does not change
 
-Python still runs the six helpers. `raven init` itself needs Python only for
-`raven builds prepare`; `raven init --check` needs none. `raven verify` keeps
+Step 1 alone left the six helpers in Python; step 2 removed them. `raven verify` keeps
 its meaning. No project may delete anything because of step 1 alone, except
 where section 13 says so.
 
@@ -185,7 +188,7 @@ unknown or extra argument gives exit 2 and the usage text on stderr.
 | 0 | set up; or, with `--check`, current |
 | 1 | refused, failed, or, with `--check`, something is missing, stale or refused |
 | 2 | usage |
-| other | the exit code of `raven builds prepare`, unchanged (127 without Python) |
+| other | the exit code of `raven builds prepare`, unchanged |
 
 Output lines, exact. stdout: `created P`, `updated P`, `removed P`,
 `kept P (link)`, then `raven init: N changes` (`1 change`) or
@@ -209,12 +212,13 @@ must import only one of them`.
 4. **Idempotence.** A second `init` writes nothing: same inodes and times.
 5. **Check is read-only.** `--check` creates nothing, also in an empty directory.
 6. **Atomic files.** A file becomes visible complete, by rename in its directory.
-7. **Compatibility.** Where a support file exists at its present path, commands
-   receive the same arguments, exit codes and environment as at the base commit.
+7. **Compatibility.** Where a support file exists at its present path, commands use it. Commands keep the arguments,
+   exit codes and environment they had before; raven-native.md section 3 states what equality means for the ported helpers.
 8. **Tool cache.** A published tool tree equals the embedded data, or the command
    fails and names the directory. It is never used after a change.
 9. **Wrong directory.** Without a present support file and without `.raven`, a
-   command that needs the file fails and creates nothing.
+   command that needs the file fails and creates nothing. Since step 2 only the IR worker and `lean build` and `run`
+   need one.
 
 Limit: between the last read of a file and the rename that replaces it another
 program could write the file. POSIX offers no compare-and-rename. The window is
@@ -247,9 +251,7 @@ tree_hash :: proc(files: []File) -> Hash
 ```
 
 `tool_files` returns `ir/*.odin`, `ir/args/*.odin`, `ir/cmd/*.odin`,
-`ir/kernel/*.odin` (all without `*_test.odin`), `quint-odin/codegen.py`,
-`quint-odin/shrink.py`, `lean-odin/Audit.lean`, `lean-odin/audit_axioms.py`,
-`lean-odin/bindings.py`, `lean-odin/runtime.c` and
+`ir/kernel/*.odin` (all without `*_test.odin`), `lean-odin/runtime.c` and
 `tests/parity_native/spec/spec.odin`. `#load_directory` is not a constant: call
 it inside the procedure. It is not recursive: name each directory. Its data is
 static; only the `[]File` array and joined paths are allocated.
@@ -383,10 +385,11 @@ because prepare creates it. Its failures:
 
 1. Parse the arguments.
 2. Look for old copies, by `lstat` so that links do not count: `ir` real with
-   `ir/cmd/main.odin`; `cli` real with `cli/build_paths.py`; any of the four
-   helper names in `lean-odin` as a regular file while `lean-odin` is not a link.
-   Never mention `lean-odin/lean.odin`. For the last case name the files.
-3. Look at links: `quint-odin`, `ir`, `lean-odin` and its four helper names. One
+   `ir/cmd/main.odin`; `cli` real with `cli/build_paths.py` or `cli/raven-builds.md`;
+   `lean-odin/runtime.c` as a regular file while `lean-odin` is not a link.
+   Never mention `lean-odin/lean.odin`. Leftovers that raven no longer reads are
+   reported as `unused` (raven-native.md 14.3).
+3. Look at links: `quint-odin`, `ir`, `lean-odin` and `lean-odin/runtime.c`. One
    that resolves is `kept`; one that does not is refused. A `quint-odin` link
    must lead to a directory containing `itf.odin`.
 4. `quint-odin` is not a link: `plan_directory`.
@@ -483,8 +486,8 @@ own temporary project whose path contains a space):
 - I3 the embedded tool tree equals a list that Python builds from the repository
   by the rules of 5; `raven init` output contains no path outside the project.
 - I4 layouts A, B and C with links to this repository: snapshot unchanged except
-  storage, `--check` exits 0 for A. A recording fake Python sees the same
-  arguments as at the base commit, `lean-odin/audit_axioms.py` and so on.
+  storage, `--check` exits 0 for A and A names the three `unused` files. `check-codegen`,
+  `shrink --runner`, `lean prove` and (A) `ir build-worker` pass while a failing Python is first on `PATH`.
 - I5 dangling links; I6 old copies of each kind: exit 1, all named, nothing
   written, no storage link.
 - I7 an edited file next to a stale one: refused, the stale one not updated.
@@ -507,8 +510,13 @@ own temporary project whose path contains a space):
   start, abort, crash between files, completed run and obsolete removal.
 - I18 wrong directory: in an empty directory and in a subdirectory of a prepared
   project, `ir check`, `ir extract-quint PKG -o FILE`, `ir build-worker`,
-  `quint codegen`, `quint shrink` with and without `--runner`, and `lean prove`
-  on an existing file each exit 1, name the project root and create nothing.
+  `lean build` and `lean run` each exit 1, name the project root and create nothing.
+- I19 in a directory without `.raven`, `check-codegen`, `shrink --runner` and `lean prove` succeed; a missing
+  manifest or trace exits 1 and creates nothing.
+- I20 every command (the list is read from the sources) runs while `python` on `PATH` records and fails.
+- I21 a project prepared by the `raven` of step 1 (and a fabricated one) is updated; its old tool tree is reported
+  `unused` and left unchanged.
+- M6 `builds run` starting Python is rejected by I20; M7 treating `audit_axioms.py` as a support link again by I4.
 
 Mutation controls. Each copies `support/`, its replay and `quint-odin` to a
 scratch tree, changes one place with the exactly-once rule of
@@ -662,6 +670,8 @@ byte, and other work may be pushed at the same time.
 
 ## 11. Step 2: port the Python helpers
 
+Done; see [raven-native.md](raven-native.md). The plan below is the one made before it.
+
 Order, from small and isolated to large. Each is one commit: port, differential
 test, switch the caller.
 
@@ -719,7 +729,7 @@ Template first, then one project of each class, then the rest.
 
 | Class | After step 1 | May delete after steps 2 and 3 |
 | --- | --- | --- |
-| A | nothing has to change | `scripts/raven-setup.py`, the links and their `.gitignore` lines, tasks that only order raven commands, the copied `raven:spec` |
+| A | when the pin passes step 2: take `Audit.lean`, `audit_axioms.py`, `bindings.py` out of `LINKS` of `raven-setup.py`, which fails on a fresh clone otherwise (raven-native.md, section 10) | `scripts/raven-setup.py`, the links and their `.gitignore` lines, tasks that only order raven commands, the copied `raven:spec` |
 | B | may drop the tracked `lean-odin` link if nothing imports it | the same tasks |
 | C | nothing has to change | the same tasks |
 | D | moves the copies out, then `raven init` | the copies |
@@ -739,7 +749,6 @@ None. This slice contains no window, GPU, text or input code.
 
 ## 15. Deliberately open
 
-- Python remains necessary for all commands of section 1.1 until step 2.
 - `--check` does not compare linked Raven sources with the running binary. Step 3
   should report a version mismatch.
 - User builds of packages that import `raven:spec` still need their own

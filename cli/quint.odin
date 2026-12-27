@@ -22,38 +22,16 @@ Retained evidence is in the printed ITF directory.
 RAVEN_QUINT_KEEP_ALL=1 retains successful test traces
 RAVEN_TRACE_DIR provides the absolute trace directory to the after-replay program`
 
-// Resolve only the helper. Manifest, trace, runner and output paths belong
-// to the caller and must keep their original working directory.
-quint_helper :: proc(name: string) -> (path: string, code: int) {
-	local := join_path("quint-odin", name)
-	if os.exists(local) {
-		return local, 0
-	}
-	vendored := join_path("vendor/raven", local)
-	if os.exists(vendored) {
-		return vendored, 0
-	}
-	return support_path(local)
-}
-
 // Builds the runner package and runs the consumer synchronously. The default package keeps
 // its Stage 1 output path .raven/replay. Any other package builds into a directory made by
 // os.make_directory_temp, so concurrent invocations (even of the same package) never share
 // an output path. The directory is removed when the last consumer has exited, on every path.
-// `shrinking` runs quint-odin/shrink.py with RAVEN_RUNNER_BIN set; otherwise the binary is
-// run directly with `args`.
+// `shrinking` shrinks with RAVEN_RUNNER_BIN set; otherwise the binary is run directly with
+// `args`.
 run_with_runner :: proc(args: []string, shrinking: bool) -> int {
 	pkg := os.get_env_alloc("RAVEN_RUNNER", context.allocator)
 	if pkg == "" {
 		pkg = "replay"
-	}
-	// Resolved before prepare: prepare creates .raven, which would make any directory look like
-	// a prepared project root.
-	shrink := ""
-	if shrinking {
-		helper, helper_code := quint_helper("shrink.py")
-		if helper_code != 0 {return helper_code}
-		shrink = helper
 	}
 	if code := build_paths("prepare"); code != 0 {return code}
 	if !mkdir_p(".raven") {
@@ -70,22 +48,23 @@ run_with_runner :: proc(args: []string, shrinking: bool) -> int {
 		// Scope covers both the build and the consumer; removes exactly this directory.
 		defer os.remove_all(dir)
 		bin = join_path(dir, strings.concatenate({"runner_", basename(pkg)}))
-		return build_and_consume(pkg, bin, args, shrink)
+		return build_and_consume(pkg, bin, args, shrinking)
 	}
-	return build_and_consume(pkg, bin, args, shrink)
+	return build_and_consume(pkg, bin, args, shrinking)
 }
 
-// shrink is the path of shrink.py, "" for a plain run.
-build_and_consume :: proc(pkg, bin: string, args: []string, shrink: string) -> int {
+build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> int {
 	if code := run({"odin", "build", pkg, fmt.aprintf("-out:%s", bin)}); code != 0 {
 		return code
 	}
-	argv := make([dynamic]string)
-	if shrink != "" {
-		append(&argv, "python", shrink)
-		append(&argv, ..args)
-		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin), "RAVEN_PREPARE_CALLBACK="})
+	if shrinking {
+		// The runner of a shrink sees which binary it is.
+		if err := os.set_env("RAVEN_RUNNER_BIN", bin); err != nil {
+			return fail(EXIT_FAILURE, "cannot set RAVEN_RUNNER_BIN: %v", err)
+		}
+		return cmd_shrink(args[0], args[1], bin, true)
 	}
+	argv := make([dynamic]string)
 	append(&argv, bin)
 	append(&argv, ..args)
 	return run(argv[:])
@@ -174,13 +153,10 @@ cmd_quint :: proc(args: []string) -> int {
 			fmt.eprintln(QUINT_USAGE)
 			return EXIT_USAGE
 		}
-		exe, err := os.get_executable_path(context.allocator)
-		if err != nil {return EXIT_FAILURE}
 		mode := "generate" if cmd == "codegen" else "check"
-		codegen, codegen_code := quint_helper("codegen.py")
-		if codegen_code != 0 {return codegen_code}
+		os.unset_env("RAVEN_PREPARE_CALLBACK")
 		for manifest in rest {
-			if code := run({"python", codegen, mode, manifest}, extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)}); code != 0 {
+			if code := cmd_codegen(mode, manifest); code != 0 {
 				return code
 			}
 		}
@@ -209,14 +185,11 @@ cmd_quint :: proc(args: []string) -> int {
 			return EXIT_USAGE
 		}
 		if explicit {
-			exe, err := os.get_executable_path(context.allocator)
-			if err != nil {return EXIT_FAILURE}
-			helper, helper_code := quint_helper("shrink.py")
-			if helper_code != 0 {return helper_code}
-			argv := make([dynamic]string)
-			append(&argv, "python", helper)
-			append(&argv, ..rest)
-			return run(argv[:], extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)})
+			operands := make([dynamic]string)
+			for i := 0; i < len(rest); i += 1 {
+				if rest[i] == "--runner" {i += 1} else {append(&operands, rest[i])}
+			}
+			return cmd_shrink(operands[0], operands[1], runner, false)
 		}
 		return run_with_runner(rest, true)
 	case "replay":

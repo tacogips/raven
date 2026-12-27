@@ -58,14 +58,16 @@ target="$(raven builds path)" || exit 1
 (`raven builds run --help` explains it). Raven removes the private
 `RAVEN_RUN_DIR` on success and retains and reports it on failure for diagnosis.
 Everything after `--` belongs to the child, including a literal `--help`.
-Help needs no Python, configuration or writable checkout.
+Help needs no configuration or writable checkout.
 Use `raven builds path` to inspect the configured migration destination,
 `raven builds prepare` to create links and `raven builds migrate` to move
-existing outputs while idle. The native CLI embeds the same setup script
-used by mise and invokes it with isolated Python 3.11+ on first use.
+existing outputs while idle. The output setup, code generation, trace
+shrinking, Lean audit and Odin bindings are all part of the `raven` binary:
+it needs no Python. `raven home`, `raven builds path`, `raven builds prepare`
+and `raven builds migrate` accept `--project DIR`.
 Run `raven skill prompt` (or `raven skill`) to print the embedded
 `raven-builds` agent skill. It works outside a checkout without reading
-configuration or running Python. The output includes the complete SKILL.md
+configuration. The output includes the complete SKILL.md
 frontmatter. To create a project skill in an empty destination, run
 
 ```sh
@@ -78,7 +80,7 @@ The CLI embeds `cli/raven-builds.md`. The CLI tests compare its output
 byte for byte with the copies in .agents, .codex and .claude.
 
 For a vendored checkout, run
-`python -B vendor/raven/cli/build_paths.py --project .` before writing
+`raven builds prepare --project .` before writing
 any verification artifacts.
 
 Without an explicit policy, normal builds preserve existing directories and valid custom links. Explicit policy conflicts and mismatched paired entries are refused before publication.
@@ -105,9 +107,9 @@ Raven's sources are reported with what to move and are never deleted.
 One program must import `quint-odin` through a single path: keep
 `vendor/raven/quint-odin` imports while the submodule exists, or rewrite all of a
 program to `quint-odin`. Exit codes: 0 set up or current, 1 refused, failed or not
-current, 2 usage; `raven builds prepare` codes pass through. Python is still
-needed by the helpers until the next migration step; see
-[the plan](docs/migration/raven-init.md).
+current, 2 usage; `raven builds prepare` codes pass through. An `unused` line
+names a leftover of an earlier setup that raven no longer reads; it may be
+removed. See [the plan](docs/migration/raven-init.md).
 
 ## Generate Quint and Lean from Odin
 
@@ -213,7 +215,7 @@ result equals the mathematical sum clamped to the Int32 range),
 ABI: Lean 4.36 erases Bool, UIntN and IntN to unsigned C types, so the
 generator takes two sources and requires them to agree: the Lean-elaborated
 type of every `@[export]` (read through the Lean elaborator by
-`lean-odin/audit_axioms.py exports`) and the `LEAN_EXPORT` prototypes in the
+`raven lean audit-file exports`) and the `LEAN_EXPORT` prototypes in the
 generated C. Supported: UInt8/16/32/64, Int8/16/32/64, Bool, USize. Rejected
 before anything is generated: Nat, Int, String, Array, Option, structures,
 IO, closures, polymorphic arguments, Float, Unit, constants, duplicate export
@@ -454,7 +456,7 @@ away.
 Trusted: the host, the C compiler, the Odin compiler, Lean's kernel and
 compiler, Quint (with its Deno runtime and Rust evaluator), Apalache and TLC,
 `runtime.c` and the FFI, and the translators `ir/frontend`, `ir/lower`,
-`ir/emit_quint`, `ir/emit_lean`, `quint-odin/codegen.py` and `lean-odin/bindings.py`. The translators are
+`ir/emit_quint`, `ir/emit_lean`, `cli/codegen*.odin` and `cli/bindings.odin`. The translators are
 corroborated by differential vectors, by replay of real traces on native code
 and by mutants, not proved. Model checking covers the bounded state space of
 the harness. Theorems are about the extracted Lean text and the independent

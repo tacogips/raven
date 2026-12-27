@@ -464,7 +464,7 @@ def run() -> None:
                 expect_failure(pattern, [bin_, failing])
                 print(h.log_text(), end="", flush=True)
                 short = h.path(f"{name}.short.json")
-                h.run([sys.executable, "-I", "quint-odin/shrink.py", failing, short, "--runner", bin_])
+                h.run(["bin/raven-quint", "shrink", failing, short, "--runner", bin_])
                 expect_failure(pattern, [bin_, short])
                 h.run([replay_bin, short])
                 if os.environ.get("RAVEN_UPDATE") == "1":

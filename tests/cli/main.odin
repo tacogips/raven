@@ -41,13 +41,19 @@ fake_main :: proc(log_path: string) {
 	}
 	exit_code := atoi(os.get_env_alloc("RAVEN_FAKE_EXIT", context.allocator))
 	if prefix := os.get_env_alloc("RAVEN_FAKE_MISE_PREFIX", context.allocator); prefix != "" {
-		switch name {
-		case "fake-mise":
+		switch {
+		case name == "fake-mise":
 			fmt.println(prefix)
-		case "fake-python":
-			fmt.println(os.get_env_alloc("PATH", context.allocator))
-			fmt.println(os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator))
+		case len(rest) > 0 && rest[0] == "--run":
+			seen := fmt.aprintf("%s\n%s\n", os.get_env_alloc("PATH", context.allocator), os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator))
+			_ = os.write_entire_file(fmt.aprintf("%s/audit-env", prefix), transmute([]byte)seen)
 		}
+	}
+	if exit_code == 0 {fake_outputs(name, rest)}
+	// A probe of a shrink: the trace fails at its first state.
+	if (name == "run" || name == "replay" || name == "my exe") && len(rest) == 1 && strings.has_suffix(rest[0], "/case.json") {
+		fmt.eprintfln("%s step 0 action A", rest[0])
+		os.exit(1)
 	}
 	if name == "fake-odin" && len(rest) > 0 {
 		switch rest[0] {
@@ -65,6 +71,8 @@ fake_main :: proc(log_path: string) {
 				if strings.has_prefix(a, "-out:") {
 					self, _ := os.get_executable_path(context.allocator)
 					out := a[len("-out:"):]
+					// As the real linker: a new file. macOS kills a program whose file was rewritten in place after it ran.
+					if os.exists(out) && os.remove(out) != nil {os.exit(1)}
 					if os.copy_file(out, self) != nil {os.exit(1)}
 					os.chmod(out, {.Read_User, .Write_User, .Execute_User, .Read_Group, .Execute_Group, .Read_Other, .Execute_Other})
 				}
@@ -75,6 +83,19 @@ fake_main :: proc(log_path: string) {
 		}
 	}
 	os.exit(exit_code)
+}
+
+// The files a successful tool leaves: the typechecked IR, a compiled module and the
+// result of the audit program.
+fake_outputs :: proc(name: string, rest: []string) {
+	IR :: `{"modules":[{"name":"m","declarations":[{"kind":"typedef","name":"Act","type":{"kind":"sum","fields":{"kind":"row","fields":[{"fieldName":"Inc","fieldType":{"kind":"tup","fields":{"kind":"row","fields":[],"other":{"kind":"empty"}}}}],"other":{"kind":"empty"}}}},{"kind":"var","name":"last","typeAnnotation":{"kind":"const","name":"Act"}},{"kind":"var","name":"count","typeAnnotation":{"kind":"int"}}]}]}`
+	CLEAN :: `{"mode":"axioms","declarations":1,"theorems":1,"problems":[],"exports":[]}`
+	for a, i in rest {
+		if i + 1 >= len(rest) {break}
+		if name == "quint" && a == "--out" {_ = os.write_entire_file(rest[i + 1], transmute([]byte)string(IR))}
+		if (name == "fake-lean" || strings.has_prefix(name, "lean")) && a == "-o" {_ = os.write_entire_file(rest[i + 1], transmute([]byte)string("olean"))}
+	}
+	if len(rest) > 0 && rest[0] == "--run" {_ = os.write_entire_file(rest[len(rest) - 1], transmute([]byte)string(CLEAN))}
 }
 
 atoi :: proc(s: string) -> int {
@@ -211,6 +232,45 @@ log_lines :: proc(path: string) -> []string {
 	text := read(path)
 	if text == "" {return nil}
 	return strings.split_lines(strings.trim_right(text, "\n"))
+}
+
+// The log with the random names of probes replaced, each probe and variable line once.
+tool_lines :: proc(path: string) -> []string {
+	out := make([dynamic]string)
+	seen := make(map[string]bool)
+	for line in log_lines(path) {
+		text := line
+		if strings.has_prefix(line, "quint\ttypecheck\t") {
+			if at := strings.index(line, "\t--out\t"); at >= 0 {text = line[:at]}
+		}
+		if strings.contains(line, "/shrink.") {
+			text = fmt.aprintf("%s\tprobe", line[:strings.index_byte(line, '\t')])
+		}
+		if strings.has_prefix(text, "env\t") || strings.has_suffix(text, "\tprobe") {
+			if seen[text] {continue}
+			seen[text] = true
+		}
+		append(&out, text)
+	}
+	return out[:]
+}
+
+// Lean invocations without their variables; the two steps of an audit by name.
+audit_lines :: proc(lines: []string) -> []string {
+	out := make([dynamic]string)
+	for line in lines {
+		fields := strings.split(line, "\t")
+		switch {
+		case fields[0] == "env":
+		case strings.has_suffix(line, "RavenAudited.lean"):
+			append(&out, "audit compile")
+		case len(fields) > 3 && fields[1] == "--run":
+			append(&out, fmt.aprintf("audit run %s", fields[3]))
+		case:
+			append(&out, line)
+		}
+	}
+	return out[:]
 }
 
 count_prefix :: proc(lines: []string, prefix: string) -> int {
@@ -366,43 +426,64 @@ test_errors :: proc() {
 test_inputs :: proc() {
 	fmt.println("== inputs: argument arrays, spaced paths, defaults (fake tools) ==")
 	dir := fresh_dir("inputs")
-	make_fakes(dir, {"quint", "python", "odin", "lean"})
+	make_fakes(dir, {"quint", "odin", "lean"})
 	log := fmt.aprintf("%s/log", dir)
 	env := []string {
 		fmt.aprintf("RAVEN_TOOL_QUINT=%s/fake-quint", dir),
-		fmt.aprintf("RAVEN_TOOL_PYTHON=%s/fake-python", dir),
 		fmt.aprintf("RAVEN_TOOL_ODIN=%s/fake-odin", dir),
 		fmt.aprintf("RAVEN_TOOL_LEAN=%s/fake-lean", dir),
 		fmt.aprintf("RAVEN_FAKE_LOG=%s", log),
-	}
-	// The helpers the commands below find in the project.
-	for helper in ([]string{"quint-odin/codegen.py", "quint-odin/shrink.py", "lean-odin/audit_axioms.py"}) {
-		write(fmt.aprintf("%s/%s", dir, helper), "")
 	}
 	run :: proc(argv: []string, env: []string, dir: string) -> Result {
 		return exec(argv, env, dir)
 	}
 
+	for manifest in ([][2]string{{"m 1", "m one.qnt"}, {"m2", "m two.qnt"}}) {
+		write(fmt.aprintf("%s/%s", dir, manifest[1]), "module m {}\n")
+		write(fmt.aprintf("%s/%s.json", dir, manifest[0]), fmt.aprintf(`{{"spec":"%s","package":"main","prefix":"p_%s","action":{{"var":"last"}}}}`, manifest[1], manifest[0][len(manifest[0]) - 1:]))
+	}
+	write(fmt.aprintf("%s/t 1.json", dir), `{"states":[{}]}`)
+	os.make_directory_all(fmt.aprintf("%s/bin x", dir))
+	make_fakes(fmt.aprintf("%s/bin x", dir), {"run"})
+	check(os.rename(fmt.aprintf("%s/bin x/fake-run", dir), fmt.aprintf("%s/bin x/run", dir)) == nil, "name the fake runner")
+
+	// codegen starts quint from PATH, as the former codegen.py did.
+	self, _ := os.get_executable_path(context.allocator)
+	os.make_directory_all(fmt.aprintf("%s/on path", dir))
+	check(os.symlink(self, fmt.aprintf("%s/on path/quint", dir)) == nil, "install the fake quint on PATH")
+	quint_path := fmt.aprintf("PATH=%s/on path:%s", dir, os.get_env_alloc("PATH", context.allocator))
+	with_path := []string{env[0], env[1], env[2], env[3], quint_path}
+
 	r := run({tool("raven-quint"), "verify", "my specs/s p.qnt", "--backend", "tlc", "--invariant", "safe"}, env, dir)
 	check_int(r.code, 0, "quint verify")
 	r = run({tool("raven-quint"), "check"}, env, dir)
+	check(r.code == 0, "quint check of the default spec", r.err)
 	r = run({tool("raven-quint"), "check", "odd dir/x y.qnt"}, env, dir)
-	r = run({tool("raven-quint"), "codegen", "m 1.json", "m2.json"}, env, dir)
-	r = run({tool("raven-quint"), "check-codegen", "m 1.json"}, env, dir)
+	check(r.code == 0, "quint check of a spaced path", r.err)
+	r = run({tool("raven-quint"), "codegen", "m 1.json", "m2.json"}, with_path, dir)
+	check(r.code == 0, "codegen of two manifests", r.err)
+	check_contains(r.out, "wrote p_1_types.gen.odin", "codegen writes beside the manifest")
+	r = run({tool("raven-quint"), "check-codegen", "m 1.json"}, with_path, dir)
+	check_int(r.code, 0, "generated files are up to date")
 	r = run({tool("raven-quint"), "shrink", "t 1.json", "o 2.json", "--runner", "bin x/run"}, env, dir)
+	check_int(r.code, 0, "shrink with an explicit runner")
+	check(read(fmt.aprintf("%s/o 2.json", dir)) == "{\"states\":[{}]}\n", "shrunk trace")
+	os.remove(fmt.aprintf("%s/o 2.json", dir))
 	r = run({tool("raven-quint"), "shrink", "t 1.json", "o 2.json"}, env, dir)
+	check_int(r.code, 0, "shrink with the built runner")
 	r = run({tool("raven-quint"), "replay", "tr 1.itf.json", "tr2.itf.json"}, env, dir)
-	lines := log_lines(log)
+	check(r.code == 0, "replay with the rebuilt runner", fmt.tprintf("(exit %d) %s", r.code, r.err))
+	lines := tool_lines(log)
 	want := []string {
 		"fake-quint\tverify\tmy specs/s p.qnt\t--backend\ttlc\t--invariant\tsafe\t--server-endpoint\tlocalhost:",
 		"fake-quint\ttypecheck\tspecs/counter.qnt",
 		"fake-quint\ttypecheck\todd dir/x y.qnt",
-		"fake-python\tquint-odin/codegen.py\tgenerate\tm 1.json",
-		"fake-python\tquint-odin/codegen.py\tgenerate\tm2.json",
-		"fake-python\tquint-odin/codegen.py\tcheck\tm 1.json",
-		"fake-python\tquint-odin/shrink.py\tt 1.json\to 2.json\t--runner\tbin x/run",
+		"quint\ttypecheck\tm one.qnt",
+		"quint\ttypecheck\tm two.qnt",
+		"quint\ttypecheck\tm one.qnt",
+		"run\tprobe",
 		"fake-odin\tbuild\treplay\t-out:.raven/replay",
-		"fake-python\tquint-odin/shrink.py\tt 1.json\to 2.json",
+		"replay\tprobe",
 		"env\tRAVEN_RUNNER_BIN\t.raven/replay",
 		"fake-odin\tbuild\treplay\t-out:.raven/replay",
 		"replay\ttr 1.itf.json\ttr2.itf.json",
@@ -477,37 +558,34 @@ test_inputs :: proc() {
 		check(strings.has_prefix(lines[0], prefix) && strings.has_suffix(lines[0], suffix) && parsed && port > 0 && port <= 65535 && port_text == fmt.tprintf("%d", port), "managed endpoint precedes separator", lines[0])
 	}
 
-	// A consumer builds raven from its submodule and runs in the app root.
+	// A consumer builds raven from its submodule and runs in the app root: nothing of the
+	// submodule is needed at run time, and application paths are passed on unchanged.
 	os.remove(log)
-	for helper in ([]string{"codegen.py", "shrink.py"}) {
-		os.remove(fmt.aprintf("%s/quint-odin/%s", dir, helper))
-	}
-	for helper in ([]string{"codegen.py", "shrink.py"}) {
-		write(fmt.aprintf("%s/vendor/raven/quint-odin/%s", dir, helper), "")
-	}
-	r = run({tool("raven-quint"), "check-codegen", "my spec.json"}, env, dir)
-	check_int(r.code, 0, "vendored check-codegen")
+	write(fmt.aprintf("%s/my spec.qnt", dir), "module m {}\n")
+	write(fmt.aprintf("%s/my spec.json", dir), `{"spec":"my spec.qnt","package":"main","prefix":"mine","action":{"var":"last"}}`)
+	write(fmt.aprintf("%s/bad trace", dir), `{"states":[{}]}`)
+	r = run({tool("raven-quint"), "codegen", "my spec.json"}, with_path, dir)
+	check_int(r.code, 0, "application codegen")
+	r = run({tool("raven-quint"), "check-codegen", "my spec.json"}, with_path, dir)
+	check_int(r.code, 0, "application check-codegen")
+	os.make_directory_all(fmt.aprintf("%s/bin", dir))
+	make_fakes(fmt.aprintf("%s/bin", dir), {"my exe"})
+	check(os.rename(fmt.aprintf("%s/bin/fake-my exe", dir), fmt.aprintf("%s/bin/my exe", dir)) == nil, "name the application runner")
 	r = run({tool("raven-quint"), "shrink", "bad trace", "min trace", "--runner", "bin/my exe"}, env, dir)
-	check_int(r.code, 0, "vendored explicit runner")
-	r = run({tool("raven-quint"), "shrink", "bad trace", "min trace"}, env, dir)
-	check_int(r.code, 0, "vendored built runner")
-	check_contains(read(log), "fake-python\tvendor/raven/quint-odin/codegen.py\tcheck\tmy spec.json", "vendored codegen path")
-	check_contains(read(log), "fake-python\tvendor/raven/quint-odin/shrink.py\tbad trace\tmin trace\t--runner\tbin/my exe", "preserve app paths")
-	check_contains(read(log), "fake-python\tvendor/raven/quint-odin/shrink.py\tbad trace\tmin trace\n", "vendored implicit runner path")
-	os.remove(log)
-	write(fmt.aprintf("%s/quint-odin/codegen.py", dir), "")
-	r = run({tool("raven-quint"), "codegen", "local.json"}, env, dir)
-	check_contains(read(log), "fake-python\tquint-odin/codegen.py\tgenerate\tlocal.json", "prefer local helper")
+	check_int(r.code, 0, "application explicit runner")
+	check(os.exists(fmt.aprintf("%s/min trace", dir)), "preserve application paths")
+	check_contains(read(log), "my exe\t.raven/shrink.", "the application runner is probed")
 
-	// A failing codegen step stops the loop and propagates its code.
+	// A failing codegen step stops the loop.
 	os.remove(log)
-	r = run({tool("raven-quint"), "codegen", "a.json", "b.json"}, {env[1], env[4], "RAVEN_FAKE_EXIT=4"}, dir)
-	check_int(r.code, 4, "codegen stops at the first failing manifest")
+	r = run({tool("raven-quint"), "codegen", "m 1.json", "m2.json"}, {env[3], quint_path, "RAVEN_FAKE_EXIT=4"}, dir)
+	check_int(r.code, 1, "codegen stops at the first failing manifest")
+	check_contains(r.err, "failed (status 4)", "codegen reports the Quint status")
 	check_int(len(log_lines(log)), 1, "no manifest runs after a failure")
 
 	// RAVEN_RUNNER selects a differently named runner binary; spaces survive.
 	os.remove(log)
-	r = run({tool("raven-quint"), "replay", "t.json"}, {env[1], env[2], env[4], "RAVEN_RUNNER=pkgs/my runner/"}, dir)
+	r = run({tool("raven-quint"), "replay", "t.json"}, {env[1], env[3], "RAVEN_RUNNER=pkgs/my runner/"}, dir)
 	lines = log_lines(log)
 	build_ok := false
 	if len(lines) > 0 {
@@ -542,7 +620,7 @@ test_inputs :: proc() {
 	}
 	// verify stops at the first failing step with its exit code.
 	os.remove(log)
-	r = run({tool("raven"), "verify"}, {env[0], env[4], "RAVEN_FAKE_EXIT=5"}, dir)
+	r = run({tool("raven"), "verify"}, {env[0], env[3], "RAVEN_FAKE_EXIT=5"}, dir)
 	check_int(r.code, 5, "verify propagates the first failure")
 	check_int(len(log_lines(log)), 1, "verify stops after the first failing step")
 
@@ -555,7 +633,7 @@ test_inputs :: proc() {
 	write(fmt.aprintf("%s/Unrelated.lean", src), "-- not imported\n")
 	cached := fmt.aprintf("%s/oleans x/Unrelated.olean", dir)
 	write(cached, "unrelated output")
-	r = run({tool("raven-lean"), "prove", fmt.aprintf("%s/A.lean", src)}, {env[1], env[3], env[4], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_LEAN_OLEAN=oleans x"}, dir)
+	r = run({tool("raven-lean"), "prove", fmt.aprintf("%s/A.lean", src)}, {env[2], env[3], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_LEAN_OLEAN=oleans x"}, dir)
 	check_int(r.code, 0, "lean prove with local imports")
 	lines = log_lines(log)
 	olean := ""
@@ -568,33 +646,35 @@ test_inputs :: proc() {
 	check(os.is_file(cached), "proof check preserves other compiled modules")
 	wl := []string {
 		fmt.aprintf("fake-lean\t-DwarningAsError=true\t--root=%s\t-o\t%s/sub/C.olean\t%s/sub/C.lean", src, olean, src),
-		fmt.aprintf("env\tLEAN_PATH\t%s", olean),
-		fmt.aprintf("fake-python\tlean-odin/audit_axioms.py\tdefs\t%s/sub/C.lean", src),
-		fmt.aprintf("env\tLEAN_PATH\t%s", olean),
+		"audit compile",
+		"audit run defs",
 		fmt.aprintf("fake-lean\t-DwarningAsError=true\t--root=%s\t-o\t%s/B.olean\t%s/B.lean", src, olean, src),
-		fmt.aprintf("env\tLEAN_PATH\t%s", olean),
-		fmt.aprintf("fake-python\tlean-odin/audit_axioms.py\tdefs\t%s/B.lean", src),
-		fmt.aprintf("env\tLEAN_PATH\t%s", olean),
+		"audit compile",
+		"audit run defs",
 		fmt.aprintf("fake-lean\t-DwarningAsError=true\t%s/A.lean", src),
-		fmt.aprintf("env\tLEAN_PATH\t%s", olean),
-		fmt.aprintf("fake-python\tlean-odin/audit_axioms.py\taxioms\t%s/A.lean", src),
-		fmt.aprintf("env\tLEAN_PATH\t%s", olean),
+		"audit compile",
+		"audit run axioms",
 	}
-	check_int(len(lines), len(wl), "lean prove invocation count")
+	got_lines := audit_lines(lines)
+	check_int(len(got_lines), len(wl), "lean prove invocation count")
 	for w, i in wl {
-		got := lines[i] if i < len(lines) else "<missing>"
+		got := got_lines[i] if i < len(got_lines) else "<missing>"
 		check(got == w, fmt.tprintf("lean invocation %d", i), fmt.tprintf("(got %q, want %q)", got, w))
 	}
 	// audit does not compile the file itself.
 	os.remove(log)
-	r = run({tool("raven-lean"), "audit", fmt.aprintf("%s/B.lean", src)}, {env[1], env[3], env[4], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_LEAN_OLEAN=oleans x"}, dir)
-	check_int(count_prefix(log_lines(log), "fake-lean\t-DwarningAsError=true\t--root"), 1, "audit builds only the imported module")
+	r = run({tool("raven-lean"), "audit", fmt.aprintf("%s/B.lean", src)}, {env[2], env[3], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_LEAN_OLEAN=oleans x"}, dir)
+	compiled := 0
+	for line in log_lines(log) {
+		if strings.has_prefix(line, "fake-lean\t-DwarningAsError=true\t--root") && !strings.has_suffix(line, "RavenAudited.lean") {compiled += 1}
+	}
+	check_int(compiled, 1, "audit builds only the imported module")
 	// olean outside RAVEN_LEAN_SRC is rejected after its imports build.
 	write(fmt.aprintf("%s/Outside.lean", dir), "-- none\n")
-	r = run({tool("raven-lean"), "olean", fmt.aprintf("%s/Outside.lean", dir)}, {env[1], env[3], env[4], fmt.aprintf("RAVEN_LEAN_SRC=%s", src)}, dir)
+	r = run({tool("raven-lean"), "olean", fmt.aprintf("%s/Outside.lean", dir)}, {env[2], env[3], fmt.aprintf("RAVEN_LEAN_SRC=%s", src)}, dir)
 	check_int(r.code, 2, "olean outside RAVEN_LEAN_SRC exits 2")
 	// A failing compile propagates its code.
-	r = run({tool("raven-lean"), "prove", fmt.aprintf("%s/B.lean", src)}, {env[1], env[3], env[4], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_FAKE_EXIT=9"}, dir)
+	r = run({tool("raven-lean"), "prove", fmt.aprintf("%s/B.lean", src)}, {env[2], env[3], fmt.aprintf("RAVEN_LEAN_SRC=%s", src), "RAVEN_FAKE_EXIT=9"}, dir)
 	check_int(r.code, 9, "lean failure code propagated")
 
 	// The mise install can include a native toolchain. Only select its Lean executable.
@@ -607,13 +687,14 @@ test_inputs :: proc() {
 	path := os.get_env_alloc("PATH", context.allocator)
 	os.remove(log)
 	r = run({tool("raven-lean"), "prove", "Outside.lean"}, {
-		env[1], env[4], "RAVEN_TOOL_LEAN=",
+		env[3], "RAVEN_TOOL_LEAN=",
 		fmt.aprintf("RAVEN_TOOL_MISE=%s/fake-mise", dir),
 		fmt.aprintf("RAVEN_FAKE_MISE_PREFIX=%s", prefix),
 	}, dir)
 	check_int(r.code, 0, "lean prove with mise discovery")
 	check_contains(read(log), fmt.aprintf("%s\t-DwarningAsError=true\tOutside.lean", lean_name), "proof uses mise Lean")
-	check(r.out == fmt.aprintf("%s\n%s\n", path, lean), "audit receives the original PATH and selected Lean", r.out)
+	seen := read(fmt.aprintf("%s/audit-env", prefix))
+	check(seen == fmt.aprintf("%s/bin:%s\n%s\n", prefix, path, lean), "Lean receives its own directory before the original PATH, and the selected Lean", seen)
 }
 
 test_ir_linked_sources :: proc() {
