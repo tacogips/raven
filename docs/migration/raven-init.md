@@ -704,24 +704,7 @@ their storage lookup. After step 2 the tool tree holds only `ir`, `Audit.lean`,
 
 ## 12. Step 3: `raven verify` for a project
 
-- One optional file `raven.json` at the root lists extractions, models, proofs,
-  bindings, code generation manifests and replays with their arguments. Without
-  it `raven verify` behaves as today. Unknown keys and missing files are errors.
-- `raven verify --list` also searches for `raven.model.json`, `*.gen.odin` and
-  files whose header says a raven command generated them, and fails on any that
-  the file does not list. Unlisted work must not pass silently.
-- Freshness first, then models and proofs, then builds and replays. Independent
-  parts run at once, at most `--jobs N` (default: the smaller of 4 and the number
-  of cores). Output is collected and printed in file order; all parts finish and
-  every failure is reported.
-- Each part gets a private output. Today `.raven/replay` and `.raven/raven.c` are
-  shared names, and the worker build must happen once before the pool.
-- A stale file is reported with the exact command that renews it.
-- `raven lean bindings --all [--check]` regenerates or compares every listed
-  bindings file; each entry has its own proof file, package and library.
-- `raven init --check` becomes the first part.
-- The scheduler gets a model: bound respected, no part starts before its
-  prerequisites, no failure lost.
+Replaced by [raven-verify.md](raven-verify.md), which is implemented.
 
 ## 13. Step 4: migrate the template and the projects
 

@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init"]
+depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -145,7 +145,7 @@ run = 'bin/raven-lean prove "$usage_file"'
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
 [tasks."build:raven"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
+sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -out:cli/raven-boot",
@@ -289,6 +289,16 @@ run = [
   "python -B tests/init_run.py",
 ]
 
+[tasks."test:project-verify"]
+depends = ["build:cli"]
+description = "raven verify for projects: discovery, schedule model, native replay, stale files, selection and mutants"
+run = [
+  "odin test formal -vet -o:none -out:.raven/formal-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
+  "bin/raven quint verify specs/verify_schedule.qnt --backend tlc --invariant safe",
+  "python -B tests/project_verify.py replay",
+  "python -B tests/project_verify.py",
+]
+
 [tasks."verify:packages"]
 depends = ["builds:prepare"]
 run = '''
@@ -300,6 +310,7 @@ python "$deps" replay --require counter --require quint-odin --forbid cli --forb
 odin check replay -vet
 python "$deps" quint-odin --forbid ir --forbid cli
 python "$deps" support --forbid cli --forbid ir --forbid quint-odin
+python "$deps" formal --forbid cli --forbid ir --forbid quint-odin --forbid support
 '''
 
 [tasks."test:release"]

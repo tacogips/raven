@@ -1,0 +1,293 @@
+#+build !windows
+package main
+
+// Runs a plan with at most `jobs` parts at a time. No threads: every step is one child of
+// this process, awaited with waitpid(-1). Everything lives in the command arena.
+
+import "core:fmt"
+import "core:os"
+import "core:slice"
+import "core:strings"
+import "core:sys/posix"
+import "core:time"
+import "../formal"
+import q "../quint-odin"
+
+@(private = "file")
+Running :: struct {
+	part:    int,
+	steps:   []Step,
+	next:    int,
+	process: os.Process,
+	start:   time.Tick,
+	log:     string,
+}
+
+@(private = "file")
+Run :: struct {
+	plan:     formal.Plan,
+	dirs:     []string,
+	results:  []Part_Result,
+	schedule: formal.Schedule,
+	running:  [dynamic]Running,
+	raven:    string,
+	odin_env: []string,
+}
+
+@(private = "file")
+append_log :: proc(log: string, text: string) -> bool {
+	f, err := os.open(log, {.Write, .Create, .Append}, os.Permissions_Default_File)
+	if err != nil {return false}
+	_, write_err := os.write_string(f, text)
+	close_err := os.close(f)
+	return write_err == nil && close_err == nil
+}
+
+@(private = "file")
+trace_files :: proc(dir: string) -> []string {
+	out := make([dynamic]string)
+	infos, err := os.read_directory_by_path(dir, -1, context.allocator)
+	if err != nil {return out[:]}
+	for info in infos {
+		if strings.has_suffix(info.name, ".itf.json") {append(&out, join_path(dir, info.name))}
+	}
+	slice.sort(out[:])
+	return out[:]
+}
+
+// A run that is only an assertion leaves a trace whose vars array is empty. ok is false
+// when the trace cannot be read or has no vars array.
+@(private = "file")
+stateless :: proc(path: string) -> (empty, ok: bool) {
+	data, err := os.read_entire_file(path, context.allocator)
+	if err != nil {return false, false}
+	value, json_err := q.json_parse(data, context.allocator)
+	if json_err != nil {return false, false}
+	root, is_object := value.(q.Json_Object)
+	if !is_object {return false, false}
+	for member in root {
+		if member.key == "vars" {
+			vars, is_array := member.value.(q.Json_Array)
+			return is_array && len(vars) == 0, is_array
+		}
+	}
+	return false, false
+}
+
+// Appends the traces a runner step is given; message is the reason the step cannot run.
+@(private = "file")
+with_traces :: proc(step: Step, log: string) -> (argv: []string, message: string) {
+	out := make([dynamic]string)
+	append(&out, ..step.argv)
+	for dir in step.runner_traces {
+		append(&out, ..trace_files(dir))
+	}
+	if step.run_traces != "" {
+		for path in trace_files(step.run_traces) {
+			empty, ok := stateless(path)
+			if !ok {return nil, fmt.aprintf("unreadable trace of a run: %s", path)}
+			if empty {
+				append_log(log, fmt.aprintf("not replayed: %s has no state variables\n", basename(path)))
+			} else {
+				append(&out, path)
+			}
+		}
+	}
+	if (len(step.runner_traces) > 0 || step.run_traces != "") && len(out) == len(step.argv) {
+		return nil, "no trace with state variables"
+	}
+	// safety: the result lives in the caller's arena or the command arena and is never deleted alone
+	return out[:], ""
+}
+
+// Starts the process of the next step that has one. done is true when the part ended.
+@(private = "file")
+advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
+	for p.next < len(p.steps) {
+		step := p.steps[p.next]
+		if step.make_dir != "" && !mkdir_p(step.make_dir) {
+			append_log(p.log, fmt.aprintf("cannot create %s\n", step.make_dir))
+			return true, EXIT_FAILURE
+		}
+		if step.write_path != "" {
+			if err := os.write_entire_file(step.write_path, transmute([]byte)step.write_text); err != nil {
+				append_log(p.log, fmt.aprintf("cannot write %s: %v\n", step.write_path, err))
+				return true, EXIT_FAILURE
+			}
+		}
+		if step.copy_from != "" {
+			if err := os.copy_file(step.copy_to, step.copy_from); err != nil {
+				append_log(p.log, fmt.aprintf("cannot copy %s to %s: %v\n", step.copy_from, step.copy_to, err))
+				return true, EXIT_FAILURE
+			}
+		}
+		if len(step.argv) == 0 {
+			p.next += 1
+			continue
+		}
+		argv, message := with_traces(step, p.log)
+		if message != "" {
+			append_log(p.log, fmt.aprintf("%s\n", message))
+			return true, EXIT_FAILURE
+		}
+		header := strings.concatenate({"$ ", strings.join(argv, " "), "\n"})
+		if !append_log(p.log, header) {return true, EXIT_FAILURE}
+		program := argv[0]
+		if !strings.contains_rune(program, '/') {
+			found := false
+			program, found = find_tool(program)
+			if !found {
+				append_log(p.log, fmt.aprintf("cannot find %q on PATH\n", argv[0]))
+				return true, EXIT_NOT_FOUND
+			}
+		}
+		log, log_err := os.open(p.log, {.Write, .Append})
+		if log_err != nil {return true, EXIT_FAILURE}
+		null_in, null_err := os.open("/dev/null", {.Read})
+		if null_err != nil {
+			os.close(log)
+			return true, EXIT_FAILURE
+		}
+		command := make([]string, len(argv))
+		copy(command, argv)
+		command[0] = program
+		desc := os.Process_Desc{command = command, stdin = null_in, stdout = log, stderr = log}
+		if len(step.env) > 0 {desc.env = env_with(step.env)}
+		process, start_err := os.process_start(desc)
+		os.close(null_in)
+		os.close(log)
+		if start_err != nil {
+			append_log(p.log, fmt.aprintf("cannot start %q: %v\n", program, start_err))
+			missing := !os.exists(program)
+			return true, EXIT_NOT_FOUND if missing else EXIT_NOT_EXECUTABLE
+		}
+		p.process = process
+		return false, 0
+	}
+	return true, 0
+}
+
+// The process of the current step ended with `code`.
+@(private = "file")
+after_step :: proc(r: ^Run, p: ^Running, code: int) -> (done: bool, part_code: int) {
+	step := p.steps[p.next]
+	if code != 0 {return true, code}
+	if step.count_dir != "" {
+		found := len(trace_files(step.count_dir))
+		if (step.count < 0 && found == 0) || (step.count >= 0 && found != step.count) {
+			expected := "at least 1" if step.count < 0 else fmt.aprint(step.count)
+			append_log(p.log, fmt.aprintf("Incomplete trace set: found %d, expected %s\n", found, expected))
+			return true, EXIT_FAILURE
+		}
+	}
+	p.next += 1
+	return advance(r, p)
+}
+
+@(private = "file")
+report :: proc(r: ^Run, part: int, passed: bool) {
+	p := r.plan.parts[part]
+	if p.kind == .Tool && passed {return}
+	fmt.printfln("%s %s (%.1f s)", "ok     " if passed else "FAIL   ", part_label(r.plan, part), r.results[part].seconds)
+}
+
+@(private = "file")
+finish_part :: proc(r: ^Run, p: Running, code: int) {
+	passed := code == 0
+	r.results[p.part] = Part_Result{.Passed if passed else .Failed, code, time.duration_seconds(time.tick_since(p.start)), p.log}
+	formal.schedule_finish(&r.schedule, p.part, passed)
+	report(r, p.part, passed)
+}
+
+// Starts parts while the schedule allows it.
+@(private = "file")
+fill :: proc(r: ^Run) {
+	for {
+		part, ok := formal.schedule_next(&r.schedule)
+		if !ok {return}
+		p := Running{part = part, start = time.tick_now(), log = join_path(r.dirs[part], "log.txt")}
+		if !mkdir_p(r.dirs[part]) || !append_log(p.log, "") {
+			finish_part(r, p, EXIT_FAILURE)
+			continue
+		}
+		p.steps = part_steps(r.plan.parts[part], r.plan, r.dirs, part, r.raven, r.odin_env)
+		done, code := advance(r, &p)
+		if done {
+			finish_part(r, p, code)
+		} else {
+			append(&r.running, p)
+		}
+	}
+}
+
+// The results in plan order; blocked parts have no log. ok is false after a lost child.
+run_plan :: proc(plan: formal.Plan, dir: string, jobs: int) -> (results: []Part_Result, ok: bool) {
+	exe, exe_err := os.get_executable_path(context.allocator)
+	if exe_err != nil {
+		fail(EXIT_FAILURE, "cannot locate the running binary: %v", exe_err)
+		return nil, false
+	}
+	after := make([][]int, len(plan.parts))
+	dirs := make([]string, len(plan.parts))
+	for part, i in plan.parts {
+		after[i] = part.after
+		dirs[i] = part_directory(dir, plan, i)
+	}
+	schedule, made := formal.schedule_make(after, jobs, context.allocator)
+	if !made {
+		fail(EXIT_FAILURE, "cannot make the schedule")
+		return nil, false
+	}
+	r := Run {
+		plan     = plan,
+		dirs     = dirs,
+		results  = make([]Part_Result, len(plan.parts)),
+		schedule = schedule,
+		running  = make([dynamic]Running),
+		raven    = exe,
+		odin_env = split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)),
+	}
+	for name in VERIFY_REMOVED_ENV {os.unset_env(name)}
+	fill(&r)
+	for !formal.schedule_settled(r.schedule) {
+		if len(r.running) == 0 {
+			fail(EXIT_FAILURE, "internal error: parts wait but none runs")
+			return r.results, false
+		}
+		status: i32
+		pid := posix.waitpid(-1, &status, {})
+		if pid == -1 && posix.errno() == .EINTR {continue}
+		if pid == -1 {
+			fail(EXIT_FAILURE, "waiting for the children failed")
+			for p in r.running {fail(EXIT_FAILURE, "still running: %s", part_label(plan, p.part))}
+			return r.results, false
+		}
+		if !posix.WIFEXITED(status) && !posix.WIFSIGNALED(status) {continue}
+		at := -1
+		for p, i in r.running {
+			if posix.pid_t(p.process.pid) == pid {at = i}
+		}
+		if at < 0 {
+			fail(EXIT_FAILURE, "internal error: an unknown child ended")
+			return r.results, false
+		}
+		code := 128 + int(posix.WTERMSIG(status)) if posix.WIFSIGNALED(status) else int(posix.WEXITSTATUS(status))
+		p := r.running[at]
+		// On Linux the handle of a process is a pidfd that the caller of waitpid closes.
+		when ODIN_OS == .Linux {
+			if p.process.handle != max(uintptr) {posix.close(posix.FD(p.process.handle))}
+		}
+		done, part_code := after_step(&r, &p, code)
+		if done {
+			unordered_remove(&r.running, at)
+			finish_part(&r, p, part_code)
+		} else {
+			r.running[at] = p
+		}
+		fill(&r)
+	}
+	for state, i in r.schedule.states {
+		if state == .Blocked {r.results[i] = Part_Result{state = .Blocked}}
+	}
+	return r.results, true
+}

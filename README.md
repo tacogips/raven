@@ -111,6 +111,47 @@ current, 2 usage; `raven builds prepare` codes pass through. An `unused` line
 names a leftover of an earlier setup that raven no longer reads; it may be
 removed. See [the plan](docs/migration/raven-init.md).
 
+## Verify a project
+
+```text
+$ raven verify --list          # what would run, what is skipped, what is unresolved
+$ raven verify --jobs 4        # run it; `raven verify .` is the same
+$ raven verify odin/lease      # only what lies below the path, and what that needs
+$ raven lean bindings --all    # renew stale generated files (also codegen and extract-*)
+```
+
+`raven verify` finds the models (`*.qnt`), proofs and definitions (`*.lean`), checked-in
+Lean bindings, Quint decoders (`raven.model.json`), extractions, replay programs that import
+`quint-odin` and checked-in traces from the files git tracks or does not ignore. Each
+formal file ends as a part, as `skipped` with a reason or as `unresolved`; an unresolved
+file or an empty result is a failure. Independent parts run at most `--jobs` at a time, each
+with a private directory below `.raven/verify.*`; a failure stops only what needs it, and the
+summary gives a log path per failure and the command that renews a stale file. Exit 0 all
+passed, 1 failed, blocked, unresolved or nothing found, 2 usage or an invalid `raven.json`.
+It builds without optimization. Project mode needs POSIX.
+
+Without `raven.json` and without arguments the four starter steps run as before
+(`raven verify --starter` runs them in any project). `raven init --verify` writes a
+`raven.json` with each open question as a `skip` entry whose reason you fill in:
+
+```json
+{
+  "version": 1,
+  "odin_flags": ["-collection:lib=odin/lib"],
+  "models": {"odin/s3/upload.qnt": {"invariant": "inv_all", "steps": 40, "verify": ["--backend", "tlc"]}},
+  "replays": {"odin/ui/replay": {"models": ["odin/ui/table.qnt"], "flags": ["-define:SMALL=true"]}},
+  "traces": {"tests/regression": "odin/ui/replay"},
+  "lean": {"tests/oracle/Oracle.lean": {"root": "odin/ui/proofs"}},
+  "bindings": {"tests/vectors/bindings.odin": {"lean": "odin/ui/proofs/Verified.lean"}},
+  "extractions": {"specs/extracted/grid.qnt": {"flags": ["--fragment=advanced"]}},
+  "skip": {"tests/broken": "negative fixtures"}
+}
+```
+
+Models are simulated 1000 times with 60 steps and seed 12345; `verify` adds a model
+checker. It runs no `odin test`, mutation controls or oracle programs. See
+[the design](docs/migration/raven-verify.md).
+
 ## Generate Quint and Lean from Odin
 
 The same Odin package feeds both targets. Start with Quint for model checking.

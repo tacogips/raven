@@ -1,0 +1,79 @@
+// Package formal holds the parts of `raven verify` that do no input or output: the scanners
+// of the sources, the discovery of the parts and the schedule. See docs/migration/raven-verify.md.
+package formal
+
+import "core:mem"
+
+State :: enum {
+	Waiting,
+	Running,
+	Passed,
+	Failed,
+	Blocked,
+}
+
+Schedule :: struct {
+	states:  []State, // owned
+	after:   [][]int, // lifetime: borrowed from the caller until schedule_destroy
+	jobs:    int,
+	running: int,
+}
+
+// ok is false for jobs < 1, an index in after that is not smaller than its part, or no memory.
+schedule_make :: proc(after: [][]int, jobs: int, allocator: mem.Allocator) -> (s: Schedule, ok: bool) {
+	if jobs < 1 {return {}, false}
+	for needs, part in after {
+		for need in needs {
+			if need < 0 || need >= part {return {}, false}
+		}
+	}
+	states, err := make([]State, len(after), allocator)
+	if err != nil {return {}, false}
+	return Schedule{states = states, after = after, jobs = jobs}, true
+}
+
+schedule_destroy :: proc(s: ^Schedule, allocator: mem.Allocator) {
+	delete(s.states, allocator)
+	s^ = {}
+}
+
+// The first waiting part whose needs all passed, now Running; ok is false when none may start.
+schedule_next :: proc(s: ^Schedule) -> (part: int, ok: bool) {
+	if s.running >= s.jobs {return 0, false}
+	outer: for state, i in s.states {
+		if state != .Waiting {continue}
+		for need in s.after[i] {
+			if s.states[need] != .Passed {continue outer}
+		}
+		s.states[i] = .Running
+		s.running += 1
+		return i, true
+	}
+	return 0, false
+}
+
+// ok is false, and nothing changes, unless part is Running. A failure blocks all that waits
+// for it, also indirectly: needs have smaller indexes, so one pass upwards is complete.
+schedule_finish :: proc(s: ^Schedule, part: int, passed: bool) -> (ok: bool) {
+	if part < 0 || part >= len(s.states) || s.states[part] != .Running {return false}
+	s.states[part] = .Passed if passed else .Failed
+	s.running -= 1
+	if passed {return true}
+	for i in part + 1 ..< len(s.states) {
+		if s.states[i] != .Waiting {continue}
+		for need in s.after[i] {
+			if s.states[need] == .Failed || s.states[need] == .Blocked {
+				s.states[i] = .Blocked
+				break
+			}
+		}
+	}
+	return true
+}
+
+schedule_settled :: proc(s: Schedule) -> bool {
+	for state in s.states {
+		if state == .Waiting || state == .Running {return false}
+	}
+	return true
+}

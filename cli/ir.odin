@@ -15,6 +15,7 @@ IR_USAGE :: `usage: raven-ir check|dump|obligations|bounds|extract-quint|check-q
   bounds PATH          loops / recursion without an explicit finite bound
   extract-quint PATH   executable Quint (stdout, or -o FILE)
   check-quint PATH FILE  fail unless FILE is the current extraction of PATH
+  extract-quint --all [PATH...], extract-lean --all [PATH...]   renew every checked-in extraction
   quint-vectors PATH -o FILE  Quint tests with the IR evaluator's results as expectations
   extract-lean PATH    standalone Lean 4 definitions (stdout, or -o FILE)
   check-lean PATH FILE   fail unless FILE is the current Lean extraction of PATH
@@ -252,6 +253,10 @@ cmd_ir :: proc(args: []string) -> int {
 	case !ir_is_command(cmd):
 		fmt.eprintln(IR_USAGE)
 		return EXIT_USAGE
+	}
+
+	if (cmd == "extract-quint" || cmd == "extract-lean") && len(args) > 1 && args[1] == "--all" {
+		return cmd_renew(.Extraction, cmd == "extract-lean", args[2:])
 	}
 
 	parsed, diagnostic := irargs.parse(cmd, args[1:])

@@ -9,6 +9,8 @@ import "core:strings"
 LEAN_USAGE :: `raven-lean prove [file]            compile with warnings as errors, then audit axioms
 raven-lean audit [file]            axiom audit only
 raven-lean bindings [file]         regenerate the checked-in Odin bindings
+raven-lean bindings --check [file] fail unless the checked-in bindings are current
+raven-lean bindings --all [PATH...]  renew every checked-in bindings file of the project
 raven-lean build [file] [package]  check bindings, build the Lean library and the Odin package
 raven-lean run [file] [package]    build, then run the Odin binary
 raven-lean olean file              compile file (and the local modules it imports) to $RAVEN_LEAN_OLEAN
@@ -250,6 +252,17 @@ lean_preflight :: proc(root, output, file, rel: string, sources, outputs: bool, 
 	return true
 }
 
+// Whether the checked-in file equals the generated one; the difference is printed.
+same_bindings :: proc(checked_in, generated: string) -> bool {
+	old, old_ok := read_text(checked_in)
+	new_text, new_ok := read_text(generated)
+	if old_ok && new_ok && old == new_text {return true}
+	if _, have_diff := find_tool("diff"); have_diff {
+		run({"diff", "-u", checked_in, generated})
+	}
+	return false
+}
+
 cmd_lean :: proc(args: []string) -> int {
 	command := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
@@ -270,6 +283,11 @@ cmd_lean :: proc(args: []string) -> int {
 		fmt.eprintln(LEAN_USAGE)
 		return EXIT_USAGE
 	}
+	if command == "bindings" && len(rest) > 0 && rest[0] == "--all" {
+		return cmd_renew(.Bindings, false, rest[1:])
+	}
+	check_bindings := command == "bindings" && len(rest) > 0 && rest[0] == "--check"
+	if check_bindings {rest = rest[1:]}
 	if code := use_mise_lean(); code != 0 {
 		return code
 	}
@@ -429,6 +447,11 @@ cmd_lean :: proc(args: []string) -> int {
 	if err := publish_files({{bindings, generated}}); err.kind != "" {
 		return fail(EXIT_FAILURE, "cannot write %s: %s", bindings, err.message)
 	}
+	if check_bindings {
+		if same_bindings(checked_in, bindings) {return 0}
+		fmt.eprintfln("stale: %s; renew it with raven lean bindings --all %s", checked_in, checked_in)
+		return 1
+	}
 	if command == "bindings" {
 		// A new project has no lean-odin directory yet. An explicit RAVEN_LEAN_BINDINGS keeps
 		// failing when its directory is missing.
@@ -440,16 +463,9 @@ cmd_lean :: proc(args: []string) -> int {
 		}
 		return 0
 	}
-	{
-		old, old_ok := read_text(checked_in)
-		new_text, new_ok := read_text(bindings)
-		if !old_ok || !new_ok || old != new_text {
-			if _, have_diff := find_tool("diff"); have_diff {
-				run({"diff", "-u", checked_in, bindings})
-			}
-			fmt.eprintfln("Review ABI changes and run raven-lean bindings (stale: %s)", checked_in)
-			return 1
-		}
+	if !same_bindings(checked_in, bindings) {
+		fmt.eprintfln("Review ABI changes and run raven-lean bindings (stale: %s)", checked_in)
+		return 1
 	}
 
 	// The module initializer must be unique in the generated C.

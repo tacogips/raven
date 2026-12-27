@@ -1,0 +1,849 @@
+"""Acceptance tests of `raven verify` in a project (docs/migration/raven-verify.md, section 9).
+
+  python -B tests/project_verify.py            cases P1-P13 and P15, then the mutation controls
+  python -B tests/project_verify.py replay     scheduler model replay, then its coverage (P14)
+  python -B tests/project_verify.py coverage   the consumer of `replay`; reads RAVEN_TRACE_DIR
+  python -B tests/project_verify.py cases P2 M4  only the named ones
+
+Run from the repository root with bin/raven built. Expected values are literals from the rules of
+the design, never output of `raven verify`. Independent cases run in at most three workers, each
+in its own scratch project below .raven with a space in its path.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as futures
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import traceback
+
+ROOT = Path(__file__).resolve().parents[1]
+RAVEN = ROOT / "bin/raven"
+TIMEOUT = 1800
+WORKERS = 3
+MODEL = "specs/verify_schedule.qnt"
+ATTRIBUTE = "-custom-attribute:raven_checked,raven_wrap"
+
+
+class Failed(Exception):
+    pass
+
+
+def require(condition, what: str) -> None:
+    if not condition:
+        raise Failed(what)
+
+
+def real_tool(name: str) -> str:
+    found = subprocess.run(["mise", "which", name], cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT)
+    path = found.stdout.strip() if found.returncode == 0 else shutil.which(name)
+    require(bool(path), f"cannot find {name}")
+    return path
+
+
+# A stand-in for odin, quint and lean: it records its arguments and behaves as $FAKE_CFG says.
+FAKE = r'''
+import json, os, re, shutil, signal, sys, time
+name = os.path.basename(sys.argv[0])
+args = sys.argv[1:]
+cfg = json.loads(os.environ.get("FAKE_CFG") or "{}")
+log = os.environ["FAKE_LOG"]
+env = {k: v for k, v in os.environ.items() if k.startswith("RAVEN_LEAN_") or k == "LEAN_PATH"}
+fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+os.write(fd, (json.dumps({"tool": name, "args": args, "env": env}) + "\n").encode())
+os.close(fd)
+line = " ".join([name, *args])
+for key, value in cfg.get("fail", {}).items():
+    if key in line:
+        sys.stderr.write("FAKE FAILURE of " + key + "\n")
+        sys.exit(value)
+for key in cfg.get("signal", []):
+    if key in line:
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(60)
+
+def overlap(gate):
+    """Holds each proof until as many are inside as the pool can hold, without timing it."""
+    base = os.environ["FAKE_OVERLAP"]
+    inside, done, free = (os.path.join(base, n) for n in ("inside", "done", "free"))
+    me = str(os.getppid())
+    if not gate:
+        open(os.path.join(done, me), "w").close()
+        os.remove(os.path.join(inside, me))
+        return
+    open(os.path.join(inside, me), "w").close()
+    jobs, total = cfg["overlap"]["jobs"], cfg["overlap"]["total"]
+    deadline = time.time() + 600
+    while not os.path.exists(os.path.join(free, me)):
+        waiting = [n for n in os.listdir(inside) if not os.path.exists(os.path.join(done, n))]
+        with open(os.path.join(base, "seen." + me), "a") as f:
+            f.write("%d\n" % len(waiting))
+        if len(waiting) >= min(jobs, total - len(os.listdir(done))):
+            for n in waiting:
+                open(os.path.join(free, n), "w").close()
+        elif time.time() > deadline:
+            sys.stderr.write("overlap: the pool never filled\n")
+            sys.exit(1)
+        time.sleep(0.02)
+
+if name == "odin":
+    if args[:1] == ["version"]:
+        print("fake-odin 1")
+        sys.exit(0)
+    for a in args:
+        if a.startswith("-out:"):
+            out = a[5:]
+            shutil.copyfile(os.path.abspath(__file__), out)
+            os.chmod(out, 0o755)
+    sys.exit(0)
+if name == "quint":
+    if "--out-itf" in args:
+        pattern = args[args.index("--out-itf") + 1]
+        trace = cfg.get("trace", {"vars": ["x"], "states": [{"x": {"#bigint": "1"}}]})
+        if args[0] == "test":
+            match = args[args.index("--match") + 1]
+            names = match[2:-2].split("|")
+            trace = cfg.get("run_trace", trace)
+        else:
+            names = [str(i) for i in range(int(cfg.get("traces", args[args.index("--n-traces") + 1])))]
+        for n in names:
+            with open(pattern.replace("{seq}", n).replace("{test}", n), "w") as f:
+                json.dump(trace, f)
+    sys.exit(0)
+if name == "lean":
+    if args[:1] == ["--run"]:
+        with open(args[-1], "w") as f:
+            json.dump({"declarations": 1, "theorems": 1, "problems": [], "exports": []}, f)
+        if "overlap" in cfg:
+            overlap(False)
+        sys.exit(0)
+    if "overlap" in cfg and "-o" not in args:
+        overlap(True)
+    if "-o" in args:
+        with open(args[args.index("-o") + 1], "w") as f:
+            f.write("olean")
+    sys.exit(0)
+sys.exit(0)
+'''
+
+PROOF = "theorem t : True := trivial\n"
+RUNNER = 'package main\nimport q "../quint-odin"\nmain :: proc() {}\n'
+
+
+def model(name: str, extra: str = "") -> str:
+    return f"module {name} {{\n  var x: int\n  action init = x' = 0\n  action step = x' = x\n  val safe = true\n{extra}}}\n"
+
+
+class Lab:
+    def __init__(self, scratch: Path, raven: Path = RAVEN):
+        self.scratch = scratch
+        self.raven = raven
+        self.tools = {name: real_tool(name) for name in ("python", "odin", "quint", "lean", "java")}
+        base = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_")}
+        directories = list(dict.fromkeys(str(Path(p).parent) for p in self.tools.values()))
+        base["PATH"] = os.pathsep.join(directories + [base.get("PATH", "")])
+        base["QUINT_HOME"] = os.environ.get("QUINT_HOME") or str(Path.home() / ".quint")
+        home = scratch / "home"
+        home.mkdir(exist_ok=True)
+        base.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), RAVEN_BUILD_ROOT=str(scratch / "builds"), RAVEN_TOOL_LEAN=self.tools["lean"], GIT_CONFIG_GLOBAL=os.devnull)
+        self.env = base
+        fakes = scratch / "fakes"
+        fakes.mkdir(exist_ok=True)
+        for name in ("odin", "quint", "lean"):
+            target = fakes / name
+            if not target.exists():
+                target.write_text(f"#!{self.tools['python']} -I\n{FAKE}")
+                target.chmod(0o755)
+        self.fakes = fakes
+
+    def with_raven(self, raven: Path) -> "Lab":
+        return Lab(self.scratch, raven)
+
+    def project(self, name: str, git: bool = True) -> Path:
+        path = Path(tempfile.mkdtemp(prefix=f"{name} ", dir=self.scratch)) / "my project"
+        path.mkdir()
+        if git:
+            self.command(["git", "init", "-q"], path)
+        return path
+
+    def fake_env(self, project: Path, cfg: dict | None = None, extra: dict | None = None) -> dict:
+        env = dict(self.env)
+        env.update({f"RAVEN_TOOL_{n.upper()}": str(self.fakes / n) for n in ("odin", "quint", "lean")})
+        env.update(FAKE_LOG=str(project.parent / "fake.log"), FAKE_CFG=json.dumps(cfg or {}))
+        env.update(extra or {})
+        return env
+
+    def command(self, argv: list, cwd: Path, env: dict | None = None):
+        return subprocess.run([str(a) for a in argv], cwd=cwd, env=env or self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+
+    def run(self, args: list, cwd: Path, env: dict | None = None):
+        return self.command([self.raven, *args], cwd, env)
+
+    def fake_run(self, args: list, project: Path, cfg: dict | None = None, extra: dict | None = None):
+        log = project.parent / "fake.log"
+        if log.exists():
+            log.unlink()
+        return self.run(args, project, self.fake_env(project, cfg, extra))
+
+
+def calls(project: Path, tool: str | None = None) -> list:
+    log = project.parent / "fake.log"
+    entries = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+    return [e for e in entries if tool is None or e["tool"] == tool]
+
+
+def shown(r) -> str:
+    return f"exit {r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def files(project: Path, entries: dict) -> None:
+    for name, text in entries.items():
+        write(project / name, text)
+
+
+def leftovers(project: Path) -> list:
+    storage = project / ".raven"
+    return sorted(p.name for p in storage.iterdir() if p.name.startswith(("verify.", "renew."))) if storage.is_dir() else []
+
+
+def logs(project: Path, r) -> dict:
+    """The log of each failed part by its label."""
+    found = {}
+    for label, path in re.findall(r"^failed (.+?): exit \d+, log (\S+)$", r.stdout, re.M):
+        found[label] = (project / path).read_text()
+    return found
+
+
+# ------------------------------------------------------------------ cases with the real tools
+
+COPIED = [
+    "examples/kv_lease", "examples/gate_controller", "examples/tab_focus", "counter", "replay",
+    "specs/kv_lease.qnt", "specs/gate_controller_spec.qnt", "specs/tab_focus_spec.qnt", "specs/counter.qnt",
+    "specs/extracted/gate_controller.qnt", "specs/extracted/tab_focus.qnt",
+    "proofs/Verified.lean", "proofs/GateControllerProofs.lean", "proofs/TabFocusProofs.lean",
+    "proofs/extracted/GateController.lean", "proofs/extracted/TabFocus.lean", "lean-odin/lean.odin",
+]
+
+REAL_CONFIG = {
+    "version": 1,
+    "models": {"specs/counter.qnt": {"verify": ["--backend", "tlc"]}},
+    "replays": {"replay": {"models": ["specs/counter.qnt"]}},
+}
+
+REAL_INVENTORY = """setup        quint-odin
+bindings     lean-odin/lean.odin (from proofs/Verified.lean)
+codegen      examples/gate_controller/replay/raven.model.json (specs/gate_controller_spec.qnt)
+codegen      examples/kv_lease/raven.model.json (specs/kv_lease.qnt)
+codegen      examples/tab_focus/replay/raven.model.json (specs/tab_focus_spec.qnt)
+extraction   proofs/extracted/GateController.lean (from examples/gate_controller)
+extraction   proofs/extracted/TabFocus.lean (from examples/tab_focus)
+extraction   specs/extracted/gate_controller.qnt (from examples/gate_controller)
+extraction   specs/extracted/tab_focus.qnt (from examples/tab_focus)
+proof        proofs/GateControllerProofs.lean
+proof        proofs/TabFocusProofs.lean
+proof        proofs/Verified.lean
+definitions  proofs/extracted/GateController.lean
+definitions  proofs/extracted/TabFocus.lean
+build        examples/gate_controller/replay
+build        examples/kv_lease
+build        examples/tab_focus/replay
+build        replay
+model        specs/counter.qnt (simulate 1000x60)
+model        specs/extracted/gate_controller.qnt (typecheck only)
+model        specs/extracted/tab_focus.qnt (typecheck only)
+model        specs/gate_controller_spec.qnt (simulate 1000x60)
+model        specs/kv_lease.qnt (simulate 1000x60)
+model        specs/tab_focus_spec.qnt (simulate 1000x60)
+check        specs/counter.qnt (--backend tlc)
+vectors      proofs/extracted/GateController.lean (from examples/gate_controller)
+vectors      proofs/extracted/TabFocus.lean (from examples/tab_focus)
+vectors      specs/extracted/gate_controller.qnt (from examples/gate_controller)
+vectors      specs/extracted/tab_focus.qnt (from examples/tab_focus)
+replay       examples/gate_controller/replay (specs/gate_controller_spec.qnt)
+replay       examples/kv_lease (specs/kv_lease.qnt)
+replay       examples/tab_focus/replay (specs/tab_focus_spec.qnt)
+replay       replay (specs/counter.qnt)
+raven verify: 33 parts, 0 skipped, 0 unresolved
+"""
+
+
+def real_project(lab: Lab, name: str) -> Path:
+    project = lab.project(name)
+    for item in COPIED:
+        source = ROOT / item
+        target = project / item
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if source.is_dir():
+            shutil.copytree(source, target)
+        else:
+            shutil.copyfile(source, target)
+    r = lab.run(["init"], project)
+    require(r.returncode == 0, shown(r))
+    write(project / "raven.json", json.dumps(REAL_CONFIG, indent=2) + "\n")
+    write(project / ".gitignore", ".raven\n_apalache-out\n")
+    lab.command(["git", "add", "-A"], project)
+    return project
+
+
+def git_status(lab: Lab, project: Path) -> str:
+    return lab.command(["git", "status", "--porcelain"], project).stdout
+
+
+def p1(lab: Lab) -> None:
+    project = real_project(lab, "p1")
+    before = git_status(lab, project)
+    r = lab.run(["verify", "--list"], project)
+    require(r.returncode == 0, shown(r))
+    require(r.stdout.startswith(REAL_INVENTORY), "inventory differs:\n" + r.stdout)
+    r = lab.run(["verify"], project)
+    require(r.returncode == 0, shown(r))
+    require("raven verify: 33 passed, 0 failed, 0 blocked, 0 unresolved, 0 skipped\n" in r.stdout, shown(r))
+    require(not leftovers(project), f"left over: {leftovers(project)}")
+    require(git_status(lab, project) == before, "the run changed the sources:\n" + git_status(lab, project))
+
+
+def change_line(path: Path, prefix: str) -> None:
+    lines = path.read_text().splitlines(keepends=True)
+    at = next(i for i, line in enumerate(lines) if line.lstrip().startswith(prefix))
+    lines[at] = lines[at].rstrip("\n") + " stale\n"
+    path.write_text("".join(lines))
+
+
+def p2(lab: Lab) -> None:
+    """The case of 2026-12-27: generated files that no longer match their sources."""
+    project = real_project(lab, "p2")
+    changed = {
+        "lean-odin/lean.odin": "// Lean: ",
+        "specs/extracted/tab_focus.qnt": "// tab_focus.odin:",
+        "examples/gate_controller/replay/gate_types.gen.odin": "// raven-codegen-fingerprint",
+    }
+    originals = {name: (project / name).read_bytes() for name in changed}
+    for name, prefix in changed.items():
+        change_line(project / name, prefix)
+    # The bindings, one extraction and one decoder, and what is built on them.
+    selection = ["lean-odin", "specs/extracted/tab_focus.qnt", "examples/gate_controller/replay/raven.model.json"]
+    r = lab.run(["verify", *selection], project)
+    require(r.returncode == 1, shown(r))
+    failed = sorted(re.findall(r"^failed (.+?): exit", r.stdout, re.M))
+    require(failed == [
+        "bindings lean-odin/lean.odin",
+        "codegen examples/gate_controller/replay/raven.model.json",
+        "extraction specs/extracted/tab_focus.qnt",
+    ], f"failed: {failed}\n{shown(r)}")
+    blocked = re.findall(r"^blocked (.+?): needs (.+)$", r.stdout, re.M)
+    require(blocked == [("vectors specs/extracted/tab_focus.qnt", "extraction specs/extracted/tab_focus.qnt")], f"blocked: {blocked}")
+    renewals = re.findall(r"^  renew: (.+)$", r.stdout, re.M)
+    require(sorted(renewals) == [
+        "raven ir extract-quint --all specs/extracted/tab_focus.qnt",
+        "raven lean bindings --all lean-odin/lean.odin",
+        "raven quint codegen --all examples/gate_controller/replay/raven.model.json",
+    ], f"renewals: {renewals}")
+    for command in renewals:
+        words = command.split()
+        require(words[0] == "raven", command)
+        done = lab.run(words[1:], project)
+        require(done.returncode == 0 and "updated " in done.stdout, command + "\n" + shown(done))
+    for name, data in originals.items():
+        require((project / name).read_bytes() == data, f"{name} differs from the original after renewal")
+    r = lab.run(["verify", *selection], project)
+    require(r.returncode == 0, shown(r))
+    again = lab.run(["lean", "bindings", "--all"], project)
+    require(again.returncode == 0 and again.stdout == "current lean-odin/lean.odin\n", shown(again))
+
+
+def p15(lab: Lab) -> None:
+    project = lab.project("p15")
+    for item in ("examples/bounded_layout", "specs/bounded_layout_spec.qnt", "specs/extracted/bounded_layout.qnt"):
+        target = project / item
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if (ROOT / item).is_dir():
+            shutil.copytree(ROOT / item, target)
+        else:
+            shutil.copyfile(ROOT / item, target)
+    r = lab.run(["init"], project)
+    require(r.returncode == 0, shown(r))
+    r = lab.run(["verify", "examples/bounded_layout"], project, dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
+    require(r.returncode == 0, shown(r))
+    run_dir = project / ".raven" / leftovers(project)[0]
+    replays = [p / "log.txt" for p in run_dir.iterdir() if p.name.endswith("-replay")]
+    require(len(replays) == 1, f"replays: {replays}")
+    text = replays[0].read_text()
+    require("not replayed: layoutExhaustiveTest.itf.json has no state variables\n" in text, text)
+    command = next(line for line in text.splitlines() if line.startswith("$ "))
+    traces = [w for w in command.split() if w.endswith(".itf.json")]
+    require(len(traces) == 100 and all("/random/" in t for t in traces), f"{len(traces)} traces: {command[:400]}")
+
+    # With fakes: what reaches the runner.
+    fake = lab.project("p15 fakes")
+    files(fake, {"r/m.qnt": model("m", "  run one = init\n"), "r/p/main.odin": RUNNER.replace('"../quint-odin"', '"../../quint-odin"')})
+    ran = lab.fake_run(["verify", "."], fake)
+    require(ran.returncode == 0, shown(ran))
+    runner = calls(fake, "runner")
+    require(len(runner) == 1 and any(a.endswith("/runs/one.itf.json") for a in runner[0]["args"]), f"the run trace did not reach the runner: {runner}")
+    # A model whose only runs are assertions: nothing to replay, the runner is never started.
+    only = lab.project("p15 assertions")
+    files(only, {"r/m.qnt": "module m { run one = init\n}\n", "r/p/main.odin": RUNNER.replace('"../quint-odin"', '"../../quint-odin"')})
+    ran = lab.fake_run(["verify", "."], only, {"run_trace": {"vars": [], "states": [{}]}})
+    require(ran.returncode == 1 and not calls(only, "runner"), shown(ran))
+    require("no trace with state variables" in "".join(logs(only, ran).values()), shown(ran))
+    ran = lab.fake_run(["verify", "."], only, {"run_trace": {"states": [{}]}})
+    require(ran.returncode == 1 and not calls(only, "runner"), shown(ran))
+    require("unreadable trace of a run" in "".join(logs(only, ran).values()), shown(ran))
+
+
+# ------------------------------------------------------------------ cases with fakes
+
+def p3(lab: Lab) -> None:
+    for name, contents, args, code, message in (
+        ("empty", {}, ["."], 1, "raven: nothing to verify under ."),
+        ("no formal", {"readme.txt": "x\n", "src/a.odin": "package a\n"}, ["."], 1, "raven: nothing to verify under ."),
+        ("selection", {"proofs/P.lean": PROOF, "docs/x.txt": "x\n"}, ["docs"], 1, "raven: nothing to verify under docs"),
+        ("missing", {"proofs/P.lean": PROOF}, ["proofz"], 2, "raven: no such path: proofz"),
+        ("outside", {"proofs/P.lean": PROOF}, ["../x"], 2, "raven: not a path below the root"),
+        ("listed", {}, ["--list"], 1, "raven: nothing to verify under ."),
+    ):
+        project = lab.project(f"p3 {name}")
+        files(project, contents)
+        r = lab.fake_run(["verify", *args], project)
+        require(r.returncode == code and message in r.stderr, f"{name}: {shown(r)}")
+        require(not calls(project), f"{name}: a tool ran: {calls(project)}")
+
+
+UNRESOLVED = {
+    "m/two.qnt": "module a {}\nmodule b {}\n",
+    "m/nosafe.qnt": "module nosafe {\n  action init = a\n  action step = b\n}\n",
+    "l/Lost.lean": "import Nowhere\ntheorem t : True := trivial\n",
+    "g/dec.gen.odin": "// Code generated by raven-quint codegen from x.qnt\npackage main\n",
+    "x/ext.lean": "-- raven-ir extract-lean (raven-ir/1 lean)\n-- source: gone\nnamespace Gone\nend Gone\n",
+    "w/t.itf.json": '{"vars": ["x"], "states": []}',
+    "bind/lean.odin": '// Generated by raven-lean bindings from raven.exports.json and x\npackage lean_odin\n@(link_name = "raven_new") f\n',
+    "r/p/main.odin": RUNNER.replace('"../quint-odin"', '"../../quint-odin"'),
+}
+
+
+def p4(lab: Lab) -> None:
+    for path, text in UNRESOLVED.items():
+        project = lab.project("p4")
+        files(project, {"proofs/P.lean": PROOF, path: text})
+        r = lab.fake_run(["verify", "."], project)
+        named = path.rsplit("/", 1)[0] if path.startswith(("w/", "r/p/")) else path
+        require(r.returncode == 1 and f"unresolved   {named}: " in r.stdout, f"{path}: {shown(r)}")
+        require(" 0 failed, 0 blocked, " in r.stdout and "0 unresolved, 0 skipped" not in r.stdout.splitlines()[-1], f"{path}: {shown(r)}")
+
+
+def p5(lab: Lab) -> None:
+    contents = {"proofs/P.lean": PROOF, "r/m.qnt": model("m")}
+    errors = [
+        ('{"version": 1,}', "raven.json: "),
+        ('{"version": 1, "version": 1}', "version"),
+        ('{}', "version: missing"),
+        ('{"version": 2}', "only version 1 is known"),
+        ('{"version": 1, "colour": 1}', 'unknown key "colour"'),
+        ('{"version": 1, "models": {"r/m.qnt": {"colour": 1}}}', 'unknown key "colour"'),
+        ('{"version": 1, "models": {"r/m.qnt": {"steps": 0}}}', "expected a positive integer"),
+        ('{"version": 1, "models": {"r/m.qnt": {"steps": "6"}}}', "expected a positive integer"),
+        ('{"version": 1, "odin_flags": "x"}', "expected an array of strings"),
+        ('{"version": 1, "skip": {"proofs": ""}}', "needs a non-empty reason"),
+        ('{"version": 1, "skip": {"/etc": "x"}}', "not a path below the root"),
+        ('{"version": 1, "skip": {"r/../proofs": "x"}}', "not a path below the root"),
+        ('{"version": 1, "skip": {"nowhere": "x"}}', "no such file or directory: nowhere"),
+        ('{"version": 1, "models": {"proofs": {}}}', "no such file: proofs"),
+        ('{"version": 1, "models": {"r/m.qnt": {"init": "other"}}}', "no action other"),
+        ('{"version": 1, "replays": {"r": {}}}', "replays names no replay program"),
+        ('{"version": 1, "bindings": {"r/m.qnt": {"lean": "proofs/P.lean"}}}', "bindings names no generated bindings file"),
+        ('{"version": 1, "extractions": {"r/m.qnt": {"flags": []}}}', "extractions names no extraction"),
+    ]
+    project = lab.project("p5")
+    files(project, contents)
+    for text, message in errors:
+        write(project / "raven.json", text)
+        r = lab.fake_run(["verify"], project)
+        require(r.returncode == 2 and message in r.stderr and not calls(project), f"{text}: {shown(r)}")
+    write(project / "raven.json", '{"version": 9, "colour": 1, "odin_flags": 1, "skip": {"proofs": ""}}')
+    r = lab.fake_run(["verify"], project)
+    for message in ("only version 1", 'unknown key "colour"', "array of strings", "non-empty reason"):
+        require(message in r.stderr, f"all errors at once lack {message}: {shown(r)}")
+
+    project = lab.project("p5 init")
+    files(project, {"proofs/P.lean": PROOF, "m/two.qnt": UNRESOLVED["m/two.qnt"]})
+    r = lab.fake_run(["init", "--verify"], project)
+    require(r.returncode == 0 and r.stdout.startswith("created raven.json\nopen m/two.qnt: "), shown(r))
+    written = (project / "raven.json").read_text()
+    require(json.loads(written) == {"version": 1, "skip": {"m/two.qnt": ""}}, written)
+    for _ in range(2):
+        r = lab.fake_run(["init", "--verify"], project)
+        require(r.returncode == 0 and r.stdout == "kept raven.json\n" and (project / "raven.json").read_text() == written, shown(r))
+    r = lab.fake_run(["verify"], project)
+    require(r.returncode == 2 and "needs a non-empty reason" in r.stderr, shown(r))
+    write(project / "raven.json", written.replace('""', '"two modules on purpose"'))
+    r = lab.fake_run(["verify"], project)
+    require(r.returncode == 0 and "skipped      m/two.qnt: two modules on purpose" in r.stdout, shown(r))
+    r = lab.fake_run(["init", "--verify", "--check"], project)
+    require(r.returncode == 2, shown(r))
+
+
+def p6(lab: Lab) -> None:
+    for jobs in (1, 3, 5):
+        project = lab.project(f"p6 {jobs}")
+        files(project, {f"proofs/P{i:02}.lean": PROOF for i in range(12)})
+        base = project.parent / "overlap"
+        for name in ("inside", "done", "free"):
+            (base / name).mkdir(parents=True)
+        r = lab.fake_run(["verify", "--jobs", str(jobs), "."], project, {"overlap": {"jobs": jobs, "total": 12}}, {"FAKE_OVERLAP": str(base)})
+        require(r.returncode == 0 and "12 passed" in r.stdout, shown(r))
+        seen = [int(v) for f in base.glob("seen.*") for v in f.read_text().split()]
+        require(max(seen) == jobs, f"--jobs {jobs}: at most {max(seen)} overlapped")
+
+
+def goes_on_project(lab: Lab, name: str) -> Path:
+    project = lab.project(name)
+    files(project, {
+        "proofs/A.lean": PROOF, "proofs/B.lean": PROOF, "proofs/C.lean": PROOF,
+        "specs/bad.qnt": model("bad"), "specs/good.qnt": model("good"),
+        "r/main.odin": RUNNER + "// specs/good.qnt\n",
+    })
+    return project
+
+
+def p7(lab: Lab) -> None:
+    project = goes_on_project(lab, "p7")
+    cfg = {"fail": {"proofs/B.lean": 7, "quint run specs/bad.qnt": 8, "build r": 9}}
+    r = lab.fake_run(["verify", "--jobs", "2", "."], project, cfg)
+    require(r.returncode == 1, shown(r))
+    require("raven verify: 3 passed, 3 failed, 1 blocked, 0 unresolved, 0 skipped\n" in r.stdout, shown(r))
+    require("blocked replay r: needs build r\n" in r.stdout, shown(r))
+    require(not calls(project, "runner"), "the replay was started")
+    found = logs(project, r)
+    require(sorted(found) == ["build r", "model specs/bad.qnt", "proof proofs/B.lean"], f"logs of {sorted(found)}")
+    for label, key in (("build r", "build r"), ("model specs/bad.qnt", "quint run specs/bad.qnt"), ("proof proofs/B.lean", "proofs/B.lean")):
+        require(f"FAKE FAILURE of {key}" in found[label], f"{label}:\n{found[label]}")
+    compiled = {a for c in calls(project, "lean") for a in c["args"] if a.startswith("proofs/")}
+    require(compiled == {"proofs/A.lean", "proofs/B.lean", "proofs/C.lean"}, f"proofs run: {compiled}")
+    # A failure that nothing waits for decides the exit code by itself.
+    r = lab.fake_run(["verify", "."], project, {"fail": {"proofs/A.lean": 7}})
+    require(r.returncode == 1 and " 1 failed, 0 blocked," in r.stdout, shown(r))
+    # A blocked part alone is a failure too: build fails, replay is blocked.
+    r = lab.fake_run(["verify", "."], project, {"fail": {"build r": 9}})
+    require(r.returncode == 1 and " 1 failed, 1 blocked," in r.stdout, shown(r))
+
+
+def replay_project(lab: Lab, name: str) -> Path:
+    project = lab.project(name)
+    files(project, {
+        "specs/a.qnt": model("a"), "specs/b.qnt": model("b"),
+        "r/main.odin": RUNNER, "r/saved.itf.json": '{"vars": ["x"], "states": []}',
+        "proofs/P.lean": PROOF,
+        "raven.json": json.dumps({"version": 1, "replays": {"r": {"models": ["specs/a.qnt", "specs/b.qnt"], "flags": ["-define:SMALL=true"]}}}),
+    })
+    return project
+
+
+def p8(lab: Lab) -> None:
+    project = replay_project(lab, "p8")
+    r = lab.fake_run(["verify"], project)
+    require(r.returncode == 0, shown(r))
+    builds = [c["args"] for c in calls(project, "odin") if c["args"][:1] == ["build"]]
+    require(len(builds) == 1, f"builds: {builds}")
+    require(builds[0][1] == "r" and "-o:none" in builds[0] and ATTRIBUTE in builds[0] and "-define:SMALL=true" in builds[0], str(builds[0]))
+    require(not any(a in ("-o:speed", "-o:minimal") for a in builds[0]), str(builds[0]))
+    runs = calls(project, "runner")
+    require(len(runs) == 3, f"replays: {[len(c['args']) for c in runs]}")
+    require(sorted(len(c["args"]) for c in runs) == [1, 100, 100], f"replays: {[len(c['args']) for c in runs]}")
+
+
+def p9(lab: Lab) -> None:
+    project = replay_project(lab, "p9")
+    foreign = {f"RAVEN_LEAN_{n}": "/nowhere" for n in ("SRC", "OLEAN", "OUT", "LIB", "PACKAGE", "BINDINGS", "BIN")}
+    foreign.update(RAVEN_RUNNER="nowhere", RAVEN_TRACE_DIR="/nowhere", RAVEN_IR_NO_ODIN_CHECK="1")
+    r = lab.fake_run(["verify"], project, extra=foreign)
+    require(r.returncode == 0, shown(r))
+    outputs = []
+    for call in calls(project):
+        require(not any(v == "/nowhere" for v in call["env"].values()), f"a variable of the caller reached {call}")
+        for i, a in enumerate(call["args"]):
+            if a.startswith("-out:"):
+                outputs.append(a[5:])
+            if a == "--out-itf" and call["tool"] == "quint":
+                outputs.append(call["args"][i + 1])
+    require(len(outputs) == len(set(outputs)) == 3, f"outputs: {outputs}")
+    require(all(re.match(r"\.raven/verify\.[^/]+/\d{3}-(build|model)/", o) for o in outputs), f"outputs: {outputs}")
+    require(len({o.split("/")[2] for o in outputs}) == 3, f"two parts share a directory: {outputs}")
+    r = lab.fake_run(["verify"], project, {"signal": ["quint run specs/a.qnt"]})
+    require(r.returncode == 1 and "failed model specs/a.qnt: exit 143," in r.stdout, shown(r))
+
+
+def p10(lab: Lab) -> None:
+    project = replay_project(lab, "p10")
+    files(project, {"proofs/Bad.lean": PROOF})
+    cfg = {"fail": {"proofs/Bad.lean": 5}}
+    for operand, parts in (("specs/a.qnt", ["build", "model", "replay"]), ("r", ["build", "model", "model", "replay", "replay", "replay"])):
+        r = lab.fake_run(["verify", "--list", operand], project, cfg)
+        kinds = [line.split()[0] for line in r.stdout.splitlines() if not line.startswith(("raven", "note"))]
+        require(r.returncode == 0 and kinds == parts, f"{operand}: {kinds}\n{shown(r)}")
+        r = lab.fake_run(["verify", operand], project, cfg)
+        require(r.returncode == 0 and not any("Bad.lean" in " ".join(c["args"]) for c in calls(project)), shown(r))
+
+
+def adversarial_suite():
+    spec = importlib.util.spec_from_file_location("cli_adversarial", ROOT / "tests/adversarial/cli/run.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def p11(lab: Lab) -> None:
+    suite = adversarial_suite()
+    expected = json.loads((ROOT / "tests/adversarial/cli/expected.json").read_text())["R13"]
+    area = Path(tempfile.mkdtemp(prefix="p11 ", dir=lab.scratch))
+    old = suite.Lab(area)
+    old.bin = lab.raven.parent
+    old.install_fakes(old.fakes, suite.TOOLS)
+    old.install_fakes(old.mise_lean / "bin", ["lean"])
+    for args, config, note in ((["verify"], False, True), (["verify", "--starter"], True, False)):
+        tree = old.new_tree("starter")
+        if config:
+            suite.write(tree / "raven.json", '{"version": 1}')
+        result = old.run("native", tree, "raven", args)
+        require([result.rc, result.log] == expected, f"{args}: {result.rc} {result.log}\n{result.err}")
+        require(("only the starter steps run" in result.err) == note and "only the starter" not in result.out, result.err)
+
+
+def p12(lab: Lab) -> None:
+    plain = lab.project("p12 plain", git=False)
+    files(plain, {"proofs/P.lean": PROOF, "nested/.git/x": "", "nested/Q.lean": PROOF, ".hidden/H.lean": PROOF})
+    r = lab.fake_run(["verify", "--list", "."], plain)
+    require(r.returncode == 0 and "proof        proofs/P.lean" in r.stdout and "nested/Q.lean" not in r.stdout, shown(r))
+    require("not searched nested: another checkout" in r.stdout and "skipped      .hidden: formal files in a dot directory" in r.stdout, shown(r))
+
+    ignored = lab.project("p12 ignored")
+    files(ignored, {"proofs/P.lean": PROOF, "out/Q.lean": PROOF, ".gitignore": "out/\n"})
+    r = lab.fake_run(["verify", "--list", "."], ignored)
+    require(r.returncode == 0 and "out/Q.lean" not in r.stdout and "proofs/P.lean" in r.stdout, shown(r))
+
+    nested = lab.project("p12 nested")
+    files(nested, {"proofs/P.lean": PROOF, "other/Q.lean": PROOF})
+    lab.command(["git", "init", "-q"], nested / "other")
+    r = lab.fake_run(["verify", "--list", "."], nested)
+    require(r.returncode == 0 and "not searched other: another checkout; run raven verify there" in r.stdout and "other/Q.lean" not in r.stdout, shown(r))
+
+    broken = lab.project("p12 broken", git=False)
+    files(broken, {"proofs/P.lean": PROOF, ".git": "gitdir: /nowhere\n"})
+    r = lab.fake_run(["verify", "--list", "."], broken)
+    require(r.returncode == 1 and "git ls-files" in r.stderr and "proof " not in r.stdout, shown(r))
+
+
+def p13(lab: Lab) -> None:
+    project = replay_project(lab, "p13")
+    traps = project.parent / "traps"
+    seen = project.parent / "python.log"
+    for name in ("python", "python3"):
+        write(traps / name, f"#!/bin/sh\necho {name} >> '{seen}'\nexit 97\n")
+        (traps / name).chmod(0o755)
+    r = lab.fake_run(["verify"], project, extra={"PATH": f"{traps}{os.pathsep}{lab.env['PATH']}"})
+    require(r.returncode == 0 and not seen.exists(), shown(r))
+
+
+# ------------------------------------------------------------------ the model (P14)
+
+def coverage() -> int:
+    traces = sorted(Path(os.environ["RAVEN_TRACE_DIR"]).glob("*.itf.json"))
+    value = lambda v: int(v["#bigint"]) if isinstance(v, dict) else v
+    full = blocked = failed_end = clean_end = 0
+    for path in traces:
+        states = json.loads(path.read_text())["states"]
+        rows = [[value(s[f"s{i}"]) for i in range(6)] for s in states]
+        full += any(row.count(1) == 2 for row in rows)
+        blocked += any(4 in row for row in rows)
+        if all(v >= 2 for v in rows[-1]):
+            if 3 in rows[-1]:
+                failed_end += 1
+            else:
+                clean_end += 1
+    print(f"traces={len(traces)} full={full} blocked={blocked} failed={failed_end} clean={clean_end}")
+    return 0 if full and blocked and failed_end and clean_end else 1
+
+
+def replay() -> int:
+    env = dict(os.environ, RAVEN_RUNNER="tests/verify_schedule/replay")
+    argv = [str(RAVEN), "quint", "test", MODEL, "safe", "200", "30", "42", "--after-replay", sys.executable, "-B", str(Path(__file__)), "coverage"]
+    return subprocess.run(argv, cwd=ROOT, env=env, timeout=TIMEOUT).returncode
+
+
+# ------------------------------------------------------------------ mutation controls
+
+PACKAGES = ["cli", "formal", "support", "ir", "quint-odin", "lean-odin", "tests/parity_native/spec", "tests/verify_schedule"]
+
+
+def mutant_tree(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
+    tree = Path(tempfile.mkdtemp(prefix=f"{name} ", dir=lab.scratch)) / "tree"
+    for package in PACKAGES:
+        shutil.copytree(ROOT / package, tree / package)
+    r = lab.command([sys.executable, "-B", ROOT / "tests/replace_once.py", ROOT / file, tree / file, old, new], ROOT)
+    require(r.returncode == 0, r.stderr)
+    return tree
+
+
+def odin(lab: Lab, argv: list, cwd: Path):
+    return lab.command([lab.tools["odin"], *argv], cwd)
+
+
+def unit_tests(lab: Lab, tree: Path, names: str):
+    return odin(lab, ["test", "formal", "-o:none", "-out:unit", f"-define:ODIN_TEST_NAMES={names}", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"], tree)
+
+
+def model_replay(lab: Lab, tree: Path):
+    built = odin(lab, ["build", "tests/verify_schedule/replay", "-o:none", "-out:runner"], tree)
+    require(built.returncode == 0, shown(built))
+    traces = tree / "traces"
+    traces.mkdir()
+    made = lab.command([lab.tools["quint"], "run", ROOT / MODEL, "--backend", "rust", "--invariant", "safe", "--max-samples", "200", "--n-traces", "200", "--max-steps", "30", "--seed", "42", "--out-itf", traces / "{seq}.itf.json", "--verbosity", "1"], tree)
+    require(made.returncode == 0, shown(made))
+    return lab.command([tree / "runner", *sorted(traces.glob("*.itf.json"))], tree)
+
+
+def binary(lab: Lab, tree: Path) -> Lab:
+    built = odin(lab, ["build", "cli", "-o:none", "-out:raven"], tree)
+    require(built.returncode == 0, shown(built))
+    return lab.with_raven(tree / "raven")
+
+
+def caught(case, lab: Lab, what: str) -> None:
+    try:
+        case(lab)
+    except Failed:
+        return
+    raise Failed(f"the mutant passes {what}")
+
+
+def schedule_mutant(lab: Lab, name: str, old: str, new: str) -> None:
+    tree = mutant_tree(lab, name, "formal/schedule.odin", old, new)
+    r = unit_tests(lab, tree, "formal.f6_schedule_exhaustive")
+    require(r.returncode != 0 and "f6_schedule_exhaustive" in r.stdout + r.stderr, shown(r))
+    r = model_replay(lab, tree)
+    require(r.returncode != 0 and ("model" in r.stderr or "step" in r.stderr.lower()), shown(r))
+
+
+def m1(lab: Lab) -> None:
+    schedule_mutant(lab, "m1", "if s.states[need] == .Failed || s.states[need] == .Blocked {", "if s.states[need] == .Failed {")
+
+
+def m2(lab: Lab) -> None:
+    schedule_mutant(lab, "m2", "if s.running >= s.jobs {return 0, false}", "if false {return 0, false}")
+
+
+def m3(lab: Lab) -> None:
+    tree = mutant_tree(lab, "m3", "formal/discover.odin", "plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator) or_return", "plan.unresolved = nil")
+    r = unit_tests(lab, tree, "formal.f5_partition")
+    require(r.returncode != 0 and "f5_partition" in r.stdout + r.stderr, shown(r))
+    caught(p4, binary(lab, tree), "P4")
+
+
+def m4(lab: Lab) -> None:
+    tree = mutant_tree(lab, "m4", "cli/lean.odin", "if same_bindings(checked_in, bindings) {return 0}", "if true {return 0}")
+    caught(p2, binary(lab, tree), "P2")
+
+
+def m5(lab: Lab) -> None:
+    tree = mutant_tree(lab, "m5", "cli/verify.odin", "if failed > 0 || blocked > 0 || ", "if results[len(results) - 1].state == .Failed || ")
+    caught(p7, binary(lab, tree), "P7")
+
+
+def m6(lab: Lab) -> None:
+    for invariant in ("neverSettled", "neverBlocked", "neverFull"):
+        r = lab.command([RAVEN, "quint", "verify", MODEL, "--backend", "tlc", "--invariant", invariant], ROOT, dict(os.environ))
+        require(r.returncode != 0 and "violat" in (r.stdout + r.stderr).lower(), f"{invariant}: {shown(r)}")
+
+
+def m7(lab: Lab) -> None:
+    tree = mutant_tree(lab, "m7", "cli/verify_run_posix.odin", "if empty {", "if false && empty {")
+    caught(p15, binary(lab, tree), "P15")
+
+
+def m8(lab: Lab) -> None:
+    tree = mutant_tree(lab, "m8", "formal/replay.odin", "if s.kind == .Manifest && path_dir(s.path) == dir", "if false && path_dir(s.path) == dir")
+    r = unit_tests(lab, tree, "formal.f4_discovery")
+    require(r.returncode != 0 and "f4_discovery" in r.stdout + r.stderr, shown(r))
+
+
+def unchanged(lab: Lab) -> None:
+    """The copies the mutants are made from pass what each mutant must fail."""
+    tree = mutant_tree(lab, "control", "formal/schedule.odin", "jobs:    int,", "jobs:    int,")
+    r = unit_tests(lab, tree, "formal.f4_discovery,formal.f5_partition,formal.f6_schedule_exhaustive")
+    require(r.returncode == 0, shown(r))
+    r = model_replay(lab, tree)
+    require(r.returncode == 0, shown(r))
+    control = binary(lab, tree)
+    for case in (p4, p7):
+        case(control)
+
+
+CASES = {f.__name__.upper(): f for f in (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15)}
+MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8)}}
+
+
+def run_cases(lab: Lab, cases: dict) -> list:
+    failures = []
+    with futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
+        running = {pool.submit(case, lab): name for name, case in cases.items()}
+        for done in futures.as_completed(running):
+            name = running[done]
+            try:
+                done.result()
+                print(f"ok   {name}", flush=True)
+            except Exception as error:
+                failures.append(name)
+                detail = str(error) if isinstance(error, Failed) else traceback.format_exc()
+                print(f"FAIL {name}: {detail}", flush=True)
+    return failures
+
+
+def main(argv: list) -> int:
+    os.chdir(ROOT)
+    if argv[1:] == ["coverage"]:
+        return coverage()
+    if argv[1:] == ["replay"]:
+        return replay()
+    require(RAVEN.is_file(), "bin/raven is missing; run mise run build:cli")
+    named = argv[2:] if argv[1:2] == ["cases"] else None
+    if named is None and len(argv) != 1:
+        print(__doc__, file=sys.stderr)
+        return 2
+    scratch = Path(tempfile.mkdtemp(prefix="project verify ", dir=ROOT / ".raven")).resolve()
+    try:
+        lab = Lab(scratch)
+        if named is None:
+            failures = run_cases(lab, CASES)
+            # The mutants run only when the unchanged copy passes what they must fail.
+            failures += run_cases(lab, {"M0": unchanged})
+            if "M0" not in failures:
+                failures += run_cases(lab, {k: v for k, v in MUTANTS.items() if k != "M0"})
+        else:
+            unknown = [n for n in named if n not in CASES and n not in MUTANTS]
+            require(not unknown, f"unknown cases: {unknown}")
+            failures = run_cases(lab, {n: CASES.get(n) or MUTANTS[n] for n in named})
+    finally:
+        if os.environ.get("RAVEN_KEEP_TEST_SCRATCH") != "1":
+            shutil.rmtree(scratch, ignore_errors=True)
+        else:
+            print(f"kept {scratch}")
+    if failures:
+        print(f"FAILED: {' '.join(sorted(failures))}")
+        return 1
+    print("project verify: all cases passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

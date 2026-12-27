@@ -22,5 +22,6 @@
 "real-quint/specs/kv_lease.qnt": {"exit": 1, "files": {}, "stderr": "codegen: action var store must have a named sum type\n", "stdout": ""},
 "real-quint/specs/lamp_timer_spec.qnt": {"exit": 1, "files": {}, "stderr": "codegen: module not found or ambiguous in specs/lamp_timer_spec.qnt\n", "stdout": ""},
 "real-quint/specs/rate_limiter.qnt": {"exit": 1, "files": {}, "stderr": "codegen: action var tokens must have a named sum type\n", "stdout": ""},
-"real-quint/specs/tab_focus_spec.qnt": {"exit": 1, "files": {}, "stderr": "codegen: module not found or ambiguous in specs/tab_focus_spec.qnt\n", "stdout": ""}
+"real-quint/specs/tab_focus_spec.qnt": {"exit": 1, "files": {}, "stderr": "codegen: module not found or ambiguous in specs/tab_focus_spec.qnt\n", "stdout": ""},
+"real-quint/specs/verify_schedule.qnt": {"exit": 1, "files": {}, "stderr": "codegen: action var op must have a named sum type\n", "stdout": ""}
 }

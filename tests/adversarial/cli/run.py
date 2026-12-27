@@ -309,6 +309,7 @@ CASES = [
     case("R11", "raven", "ir", "check", "sp ace/pkg"),
     case("R12", "raven", "lean", "audit"),
     case("R13", "raven", "verify"),
+    # An operand selects; one that does not exist is a usage error and nothing runs.
     case("R14", "raven", "verify", "ignored"),
     case("R15", "raven", "verify", cfg={"exit": {"quint typecheck": 5}}),
     case("R16", "raven", "verify", cfg={"exit": {"quint verify": 6}}),
@@ -795,7 +796,7 @@ def bootstrap(lab: Lab) -> None:
     tree = lab.scratch / "bootstrap" / "clean tree"
     tree.mkdir(parents=True)
     # The binary embeds support, quint-odin, lean-odin and raven:spec.
-    for name in ("cli", "ir", "support", "quint-odin", "lean-odin", "tests/parity_native/spec"):
+    for name in ("cli", "ir", "support", "formal", "quint-odin", "lean-odin", "tests/parity_native/spec"):
         shutil.copytree(ROOT / name, tree / name)
     # ir/ir_test.odin imports the gate controller example.
     shutil.copytree(ROOT / "examples/gate_controller", tree / "examples/gate_controller")

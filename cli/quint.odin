@@ -16,6 +16,7 @@ raven-quint verify SPEC [quint verify options]
   No arguments, help, --help, and --version do not prepare output.
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
+raven-quint codegen --all [PATH...]    renew the files of every manifest of the project
 RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)
 Successful test traces are removed after replay by default.
 Retained evidence is in the printed ITF directory.
@@ -149,6 +150,9 @@ cmd_quint :: proc(args: []string) -> int {
 		}
 		return run(argv[:])
 	case "codegen", "check-codegen":
+		if cmd == "codegen" && len(rest) > 0 && rest[0] == "--all" {
+			return cmd_renew(.Codegen, false, rest[1:])
+		}
 		if len(rest) == 0 {
 			fmt.eprintln(QUINT_USAGE)
 			return EXIT_USAGE

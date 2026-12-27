@@ -828,6 +828,7 @@ def cli_mutant(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
     """raven built from a copy of the sources with one edit."""
     tree = support_tree(lab, name)
     shutil.copytree(ROOT / "cli", tree / "cli", ignore=shutil.ignore_patterns("raven-boot"))
+    shutil.copytree(ROOT / "formal", tree / "formal")
     shutil.copytree(ROOT / "ir/args", tree / "ir/args", dirs_exist_ok=True)
     shutil.copy(ROOT / "lean-odin/Audit.lean", tree / "lean-odin/Audit.lean")
     replace_once(tree / file, old, new)

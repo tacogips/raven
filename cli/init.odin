@@ -11,10 +11,14 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "../support"
+import "../formal"
 
 INIT_USAGE :: `raven init [--check]
+raven init --verify
 Prepares the project in the working directory: the output storage and the quint-odin import
 directory. --check changes nothing and fails when something is missing or stale.
+--verify writes raven.json when there is none, with every question that raven verify cannot
+answer as a skip entry without a reason; nothing else is touched.
 Exit 0 set up or current, 1 refused, failed or not current, 2 usage; other codes are those of
 raven builds prepare.`
 
@@ -103,6 +107,41 @@ support_path :: proc(rel: string) -> (path: string, code: int) {
 	tree, tree_code := tool_tree()
 	if tree_code != 0 {return "", tree_code}
 	return join_path(tree, rel), 0
+}
+
+// ---------------------------------------------------------------- init --verify
+
+// The empty reasons are refused by raven verify, so the file never turns a question into a pass.
+init_verify :: proc() -> int {
+	if path_lexists(CONFIG_FILE) {
+		fmt.println("kept", CONFIG_FILE)
+		return 0
+	}
+	sources, _, code := project_sources()
+	if code != 0 {return code}
+	plan, _, err := formal.discover(sources, {}, {}, context.allocator)
+	if err != nil {return fail(EXIT_FAILURE, "out of memory")}
+	text := strings.builder_make()
+	strings.write_string(&text, "{\n  \"version\": 1")
+	paths := make([dynamic]string)
+	for f in plan.unresolved {
+		if !slice.contains(paths[:], f.path) {append(&paths, f.path)}
+	}
+	if len(paths) > 0 {
+		strings.write_string(&text, ",\n  \"skip\": {")
+		for path, i in paths {
+			strings.write_string(&text, "," if i > 0 else "")
+			fmt.sbprintf(&text, "\n    %s: \"\"", json_dumps(Json_Data(path)))
+		}
+		strings.write_string(&text, "\n  }")
+	}
+	strings.write_string(&text, "\n}\n")
+	if publish_err := publish_exclusive(CONFIG_FILE, transmute([]byte)strings.to_string(text)); publish_err.kind != "" {
+		return fail(EXIT_FAILURE, "cannot write %s: %s", CONFIG_FILE, publish_err.message)
+	}
+	fmt.println("created", CONFIG_FILE)
+	for f in plan.unresolved {fmt.printfln("open %s: %s", f.path, f.reason)}
+	return 0
 }
 
 // ---------------------------------------------------------------- init
@@ -258,6 +297,8 @@ cmd_init :: proc(args: []string) -> int {
 		} else if len(args) == 1 && args[0] == "--help" {
 			fmt.println(INIT_USAGE)
 			return 0
+		} else if len(args) == 1 && args[0] == "--verify" {
+			return init_verify()
 		} else {
 			fmt.eprintln(INIT_USAGE)
 			return EXIT_USAGE

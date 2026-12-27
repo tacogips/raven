@@ -4,7 +4,7 @@ package main
 //
 //   raven ir|lean|quint ARGS...   tool subcommands
 //   raven init [--check]          prepare a project (embedded support files)
-//   raven verify                  quint check, quint verify (tlc), quint test, lean run
+//   raven verify [PATH...]        the formal work of a project; without raven.json the starter steps
 //   raven self-link [DIR]         create the raven-ir / raven-lean / raven-quint aliases
 //   raven-ir, raven-lean, raven-quint   the same binary invoked under an alias name
 //
@@ -21,6 +21,7 @@ ROOT_USAGE :: `raven verify | quint --help | lean --help | ir --help
 raven install [DIR]     copy this binary to DIR/raven (default bin) and link the aliases there
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
 raven init [--check]    prepare a project: output storage and the quint-odin imports
+raven verify [--list] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
 raven home              print the active output directory (follows the .raven link)
 raven builds path       print the configured destination, which can differ from home
 raven builds prepare    set up the output directory for this checkout
@@ -101,19 +102,6 @@ checker_endpoint :: proc() -> (string, bool) {
 		return "", false
 	}
 	return fmt.aprintf("localhost:%d", bound.port), true
-}
-
-cmd_verify :: proc() -> int {
-	if code := cmd_quint({"check"}); code != 0 {
-		return code
-	}
-	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"}); code != 0 {
-		return code
-	}
-	if code := cmd_quint({"test"}); code != 0 {
-		return code
-	}
-	return cmd_lean({"run"})
 }
 
 // Creates the alias names next to the running binary: relative symlinks, or copies where
@@ -401,7 +389,7 @@ dispatch :: proc(argv: []string) -> int {
 	case "init":
 		return cmd_init(args[1:])
 	case "verify":
-		return cmd_verify()
+		return cmd_verify(args[1:])
 	case "self-link":
 		return cmd_self_link(args[1:])
 	case "install":

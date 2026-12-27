@@ -76,7 +76,7 @@ MUTANTS = [
 def copy_sources(root: Path, target: Path) -> None:
     shutil.copytree(root / "cli", target / "cli", ignore=shutil.ignore_patterns("raven-boot"))
     # The binary embeds these (support/files.odin).
-    for name in ("support", "ir", "quint-odin", "tests/parity_native/spec"):
+    for name in ("support", "formal", "ir", "quint-odin", "tests/parity_native/spec"):
         shutil.copytree(root / name, target / name)
     (target / "lean-odin").mkdir(parents=True)
     for name in ("Audit.lean", "runtime.c"):
