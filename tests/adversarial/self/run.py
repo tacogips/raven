@@ -622,7 +622,7 @@ def vacuity(cid: str, name: str, mutations: dict, want: str) -> None:
 
 SOURCE_MUTANTS = [
     ("P0", "names_loop_disabled", "gate", "emit_proc stops searching for a fresh name (the fixed shadowing bug is back)",
-     {"ir/emit_lean.odin": [("    for n := id; (name in used^); n += 1 {", "    for n := id; n == id && (name in used^); n += 1 {")]}),
+     {"ir/emit_lean.odin": [("    for n := id; name != \"\" && (name in used^); n += 1 {", "    for n := id; n == id && (name in used^); n += 1 {")]}),
     ("P1", "emit_div_elision_any_literal", "probe", "ir/emit_lean.odin drops the `/ %` guard for every literal divisor (ignores the kernel predicate, so `x / -1` loses its MIN guard)",
      {"ir/emit_lean.odin": [("        if !kernel_can_elide_div(k, is_lit, lit) {", "        if !is_lit {")]}),
     ("P2", "bridge_div_elision_unsigned_rule", "probe", "ir/kernel_bridge.odin asks the unsigned predicate for signed kinds (`x / -1` elided although the kernel proof forbids it)",
