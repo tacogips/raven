@@ -210,6 +210,11 @@ def make_tree(tree: Path) -> None:
     write(tree / "proofs/Verified.lean", "import proofs.Dep\n-- root\n")
     write(tree / "proofs/Dep.lean", "-- dep\n")
     write(tree / "lean-odin/lean.odin", BINDINGS)
+    # Support files present in the project, so that no embedded copy is used.
+    for helper in ("quint-odin/codegen.py", "quint-odin/shrink.py", "lean-odin/audit_axioms.py",
+                   "lean-odin/bindings.py", "lean-odin/runtime.c"):
+        write(tree / helper, "")
+    write(tree / "tests/parity_native/spec/spec.odin", "package spec\n")
     write(tree / "src/main.odin", "package main\n")
     write(tree / "my pkg/main.odin", "package main\n")
     write(tree / "pkg/p.odin", "package p\n")
@@ -744,7 +749,8 @@ def bootstrap(lab: Lab) -> None:
         return
     tree = lab.scratch / "bootstrap" / "clean tree"
     tree.mkdir(parents=True)
-    for name in ("cli", "ir"):
+    # The binary embeds support, quint-odin, lean-odin and raven:spec.
+    for name in ("cli", "ir", "support", "quint-odin", "lean-odin", "tests/parity_native/spec"):
         shutil.copytree(ROOT / name, tree / name)
     # ir/ir_test.odin imports the gate controller example.
     shutil.copytree(ROOT / "examples/gate_controller", tree / "examples/gate_controller")

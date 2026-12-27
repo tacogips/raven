@@ -1,0 +1,700 @@
+"""Acceptance tests of `raven init` (docs/migration/raven-init.md, section 8).
+
+  python -B tests/init_run.py           cases I1-I16 and I18, then the mutation controls M1-M5
+  python -B tests/init_run.py replay    model trace replay, then its coverage (I17)
+  python -B tests/init_run.py coverage  the consumer of `replay`; reads RAVEN_TRACE_DIR
+  python -B tests/init_run.py cases I4 M2  only the named ones
+
+Run from the repository root with bin/raven built. Expected values come from the repository
+files, hashlib and literals, never from the output of `raven init`. Independent cases run in
+at most three workers, each in its own directory below .raven with a space in its path.
+"""
+
+from __future__ import annotations
+
+import concurrent.futures as futures
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import traceback
+
+ROOT = Path(__file__).resolve().parents[1]
+RAVEN = ROOT / "bin/raven"
+TIMEOUT = 1800
+WORKERS = 3
+MODEL = "specs/init_publish.qnt"
+
+FRESH_OUTPUT = """created .raven
+created _apalache-out
+created quint-odin/.gitignore
+created quint-odin/contract.odin
+created quint-odin/driver.odin
+created quint-odin/itf.odin
+created quint-odin/json_strict.odin
+created quint-odin/replay.odin
+raven init: 8 changes
+"""
+IMPORT_NAMES = [".gitignore", "contract.odin", "driver.odin", "itf.odin", "json_strict.odin", "replay.odin"]
+NOTE = "note: vendor/raven/quint-odin is a second copy; one program must import only one of them\n"
+
+
+class Failed(Exception):
+    pass
+
+
+def require(condition: bool, what: str) -> None:
+    if not condition:
+        raise Failed(what)
+
+
+def real_tool(name: str) -> str:
+    found = subprocess.run(["mise", "which", name], cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT)
+    path = found.stdout.strip() if found.returncode == 0 else shutil.which(name)
+    require(bool(path), f"cannot find {name}")
+    return path
+
+
+class Lab:
+    def __init__(self, scratch: Path):
+        self.scratch = scratch
+        self.tools = {name: real_tool(name) for name in ("python", "odin", "quint", "lean")}
+        self.quint_home = os.environ.get("QUINT_HOME") or str(Path.home() / ".quint")
+        base = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_")}
+        directories = list(dict.fromkeys(str(Path(p).parent) for p in self.tools.values()))
+        base["PATH"] = os.pathsep.join(directories + [base.get("PATH", "")])
+        home = scratch / "home"
+        home.mkdir()
+        base.update(
+            HOME=str(home),
+            XDG_CONFIG_HOME=str(home / "config"),
+            RAVEN_BUILD_ROOT=str(scratch / "builds"),
+            RAVEN_TOOL_LEAN=self.tools["lean"],
+            QUINT_HOME=self.quint_home,
+        )
+        self.env = base
+
+    def project(self, name: str) -> Path:
+        path = Path(tempfile.mkdtemp(prefix=f"{name} ", dir=self.scratch)) / "my project"
+        path.mkdir()
+        return path
+
+    def run(self, args: list, cwd: Path, env: dict | None = None, raven: Path = RAVEN):
+        return subprocess.run([str(raven), *map(str, args)], cwd=cwd, env=env or self.env, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+
+    def command(self, argv: list, cwd: Path, env: dict | None = None):
+        return subprocess.run([str(a) for a in argv], cwd=cwd, env=env or self.env, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+
+    def ok(self, args: list, cwd: Path, env: dict | None = None, **kw):
+        r = self.run(args, cwd, env, **kw)
+        require(r.returncode == 0, f"raven {' '.join(map(str, args))} exit {r.returncode}\n{r.stdout}\n{r.stderr}")
+        return r
+
+
+def shown(r) -> str:
+    return f"exit {r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+
+
+def snapshot(root: Path, identity: bool = False, skip: tuple = ()) -> dict:
+    """Every entry below root without following links; identity adds inode and time."""
+    out = {}
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for name in dirs + files:
+            path = Path(directory) / name
+            rel = str(path.relative_to(root))
+            if rel.split(os.sep)[0] in skip:
+                continue
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode):
+                value = ("link", os.readlink(path))
+            elif stat.S_ISREG(info.st_mode):
+                value = ("file", hashlib.sha256(path.read_bytes()).hexdigest())
+            else:
+                value = ("other", stat.S_IFMT(info.st_mode))
+            out[rel] = value + ((info.st_ino, info.st_mtime_ns) if identity else ())
+    return out
+
+
+def write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def import_source(name: str) -> bytes:
+    return b"*\n" if name == ".gitignore" else (ROOT / "quint-odin" / name).read_bytes()
+
+
+def manifest_of(entries: dict, state: str = "ready") -> str:
+    lines = sorted((name, digest) for name, digests in entries.items() for digest in digests)
+    return f"raven-support 1\nstate {state}\n" + "".join(f"{digest} {name}\n" for name, digest in lines)
+
+
+def shipped_entries() -> dict:
+    return {name: [hashlib.sha256(import_source(name)).hexdigest()] for name in IMPORT_NAMES}
+
+
+# ------------------------------------------------------------------ cases
+
+def i1(lab: Lab) -> None:
+    project = lab.project("i1")
+    r = lab.ok(["init"], project)
+    require(r.stdout == FRESH_OUTPUT and r.stderr == "", shown(r))
+    for name in IMPORT_NAMES:
+        require((project / "quint-odin" / name).read_bytes() == import_source(name), f"{name} differs from the repository")
+    require(sorted(os.listdir(project / "quint-odin")) == sorted(IMPORT_NAMES + [".raven-support"]), "unexpected entries")
+    require((project / "quint-odin/.raven-support").read_text() == manifest_of(shipped_entries()), "manifest differs from hashlib")
+    before = snapshot(project, identity=True)
+    r = lab.ok(["init"], project)
+    require(r.stdout == "raven init: up to date\n", shown(r))
+    require(snapshot(project, identity=True) == before, "the second init wrote something")
+    r = lab.ok(["init", "--check"], project)
+    require(r.stdout == "raven init: up to date\n" and r.stderr == "", shown(r))
+    (project / "quint-odin/driver.odin").write_text("old driver\n")
+    entries = shipped_entries()
+    entries["driver.odin"] = [hashlib.sha256(b"old driver\n").hexdigest()]
+    (project / "quint-odin/.raven-support").write_text(manifest_of(entries))
+    r = lab.run(["init", "--check"], project)
+    require(r.returncode == 1 and r.stderr == "stale quint-odin/driver.odin\nraven: project setup is not current; run raven init\n", shown(r))
+
+
+def i2(lab: Lab) -> None:
+    project = lab.project("i2")
+    builds = lab.scratch / "builds-i2"
+    builds.mkdir()
+    empty = lab.scratch / "no tools"
+    empty.mkdir(exist_ok=True)
+    for path in (None, str(empty)):
+        env = dict(lab.env, RAVEN_BUILD_ROOT=str(builds))
+        if path:
+            env["PATH"] = path
+        r = lab.run(["init", "--check"], project, env)
+        lines = ["missing .raven", "missing _apalache-out"] + [f"missing quint-odin/{n}" for n in IMPORT_NAMES]
+        require(r.returncode == 1 and r.stdout == "" and r.stderr == "\n".join(lines) + "\nraven: project setup is not current; run raven init\n", shown(r))
+        require(snapshot(project) == {} and snapshot(builds) == {}, "--check created something")
+
+
+def tool_list() -> list:
+    """The tool tree by the rules of section 5."""
+    paths = []
+    for directory in ("ir", "ir/args", "ir/cmd", "ir/kernel"):
+        paths += [f"{directory}/{p.name}" for p in (ROOT / directory).glob("*.odin") if not p.name.endswith("_test.odin")]
+    paths += ["quint-odin/codegen.py", "quint-odin/shrink.py", "lean-odin/Audit.lean", "lean-odin/audit_axioms.py",
+              "lean-odin/bindings.py", "lean-odin/runtime.c", "tests/parity_native/spec/spec.odin"]
+    return sorted(paths)
+
+
+def tool_digest(paths: list) -> str:
+    h = hashlib.sha256()
+    for path in paths:
+        data = (ROOT / path).read_bytes()
+        h.update(path.encode() + b"\0" + str(len(data)).encode() + b"\0" + data)
+    return h.hexdigest()[:16]
+
+
+def publish(lab: Lab, project: Path, **kw):
+    """Any command that needs an embedded helper publishes the tool tree."""
+    return lab.run(["quint", "codegen", "absent.json"], project, **kw)
+
+
+def i3(lab: Lab) -> None:
+    project = lab.project("i3")
+    r = lab.ok(["init"], project)
+    text = r.stdout + r.stderr
+    require(str(ROOT) not in text and str(lab.scratch) not in text, "init output names a path outside the project")
+    r = publish(lab, project)
+    require(r.returncode != 0 and "absent.json" in r.stderr, shown(r))
+    paths = tool_list()
+    support = project / ".raven/support"
+    require(os.listdir(support) == [tool_digest(paths)], f"tool tree names {os.listdir(support)}")
+    tree = support / tool_digest(paths)
+    found = sorted(str(p.relative_to(tree)) for p in tree.rglob("*") if p.is_file())
+    require(found == paths, f"tool tree differs: {set(found) ^ set(paths)}")
+    for path in paths:
+        require((tree / path).read_bytes() == (ROOT / path).read_bytes(), f"{path} differs")
+    embedded = paths + [f"quint-odin/{n}" for n in IMPORT_NAMES[1:]]
+    require(sum(len((ROOT / p).read_bytes()) for p in embedded) <= 800 * 1024, "embedded data is above 800 KiB")
+
+
+FAKE_PYTHON = """#!{python}
+import json, os, sys
+if len(sys.argv) > 1 and sys.argv[1] == "-I":
+    os.execv({python!r}, [{python!r}, *sys.argv[1:]])
+with open(os.environ["FAKE_LOG"], "a") as log:
+    log.write(json.dumps(sys.argv[1:]) + "\\n")
+"""
+
+
+def fake_tools(lab: Lab, directory: Path) -> dict:
+    python = lab.tools["python"]
+    directory.mkdir(parents=True)
+    for name, text in (("python", FAKE_PYTHON.format(python=python)), ("python3.13", FAKE_PYTHON.format(python=python)),
+                       ("lean", f"#!{python}\n")):
+        write(directory / name, text)
+        (directory / name).chmod(0o755)
+    env = dict(lab.env, PATH=str(directory) + os.pathsep + lab.env["PATH"], RAVEN_TOOL_LEAN=str(directory / "lean"))
+    env["FAKE_LOG"] = str(directory / "log")
+    return env
+
+
+def layout(lab: Lab, kind: str) -> Path:
+    project = lab.project("layout-" + kind)
+    (project / "vendor").mkdir()
+    os.symlink(ROOT, project / "vendor/raven")
+    if kind == "A":
+        os.symlink("vendor/raven/quint-odin", project / "quint-odin")
+        os.symlink("vendor/raven/ir", project / "ir")
+        write(project / "lean-odin/lean.odin", "package lean_odin\n")
+        for name in ("Audit.lean", "audit_axioms.py", "bindings.py", "runtime.c"):
+            os.symlink(f"../vendor/raven/lean-odin/{name}", project / "lean-odin" / name)
+    elif kind == "B":
+        os.symlink("vendor/raven/lean-odin", project / "lean-odin")
+        os.symlink("vendor/raven/quint-odin", project / "quint-odin")
+    write(project / "proofs/V.lean", "-- v\n")
+    write(project / "m.json", "{}\n")
+    write(project / "t.json", "{}\n")
+    return project
+
+
+def i4(lab: Lab) -> None:
+    repository = {d: snapshot(ROOT / d) for d in ("quint-odin", "ir", "lean-odin")}
+    for kind in "ABC":
+        project = layout(lab, kind)
+        before = snapshot(project, skip=(".raven", "_apalache-out"))
+        r = lab.ok(["init"], project)
+        after = snapshot(project, skip=(".raven", "_apalache-out"))
+        if kind == "C":
+            added = {k for k in after if k not in before}
+            require(added == {"quint-odin"} | {f"quint-odin/{n}" for n in IMPORT_NAMES + [".raven-support"]}, f"C added {added}")
+            require({k: v for k, v in after.items() if k in before} == before and NOTE in r.stdout, shown(r))
+        else:
+            require(after == before, f"layout {kind} changed: {set(after.items()) ^ set(before.items())}")
+            require("kept quint-odin (link)\n" in r.stdout, shown(r))
+        if kind == "A":
+            check = lab.ok(["init", "--check"], project)
+            for name in ("ir", "lean-odin/Audit.lean", "lean-odin/audit_axioms.py", "lean-odin/bindings.py", "lean-odin/runtime.c"):
+                require(f"kept {name} (link)\n" in check.stdout, shown(check))
+        env = fake_tools(lab, project.parent / "fakes")
+        helper = "vendor/raven/quint-odin" if kind == "C" else "quint-odin"
+        lean = "lean-odin" if kind != "C" else None
+        expected = []
+        lab.ok(["quint", "codegen", "m.json"], project, env)
+        expected.append([f"{helper}/codegen.py", "generate", "m.json"])
+        lab.ok(["quint", "shrink", "t.json", "o.json", "--runner", "r"], project, env)
+        expected.append([f"{helper}/shrink.py", "t.json", "o.json", "--runner", "r"])
+        if lean:
+            lab.ok(["lean", "audit", "proofs/V.lean"], project, env)
+            expected.append(["lean-odin/audit_axioms.py", "axioms", "proofs/V.lean"])
+        log = [json.loads(line) for line in Path(env["FAKE_LOG"]).read_text().splitlines()]
+        require(log == expected, f"layout {kind} ran {log}, expected {expected}")
+        require(not (project / ".raven/support").exists(), "a linked layout published the tool tree")
+    for d, state in repository.items():
+        require(snapshot(ROOT / d) == state, f"init wrote into the repository {d}")
+
+
+def refused(lab: Lab, project: Path, names: list, args: list = ["init"]) -> str:
+    before = snapshot(project)
+    r = lab.run(args, project)
+    require(r.returncode == 1, shown(r))
+    for name in names:
+        require(f"refused {name}: " in r.stderr, f"{name} is not refused\n{shown(r)}")
+    require("raven: nothing was changed\n" in r.stderr, shown(r))
+    require(snapshot(project) == before, "a refused init wrote something")
+    require(not os.path.lexists(project / ".raven") and not os.path.lexists(project / "_apalache-out"), "storage was made")
+    return r.stderr
+
+
+def i5(lab: Lab) -> None:
+    project = lab.project("i5")
+    for name in ("quint-odin", "ir", "lean-odin"):
+        os.symlink("vendor/raven/" + name, project / name)
+    text = refused(lab, project, ["quint-odin", "ir", "lean-odin"])
+    require("initialise the Raven submodule" in text, text)
+    refused(lab, project, ["quint-odin", "ir", "lean-odin"], ["init", "--check"])
+
+
+def i6(lab: Lab) -> None:
+    project = lab.project("i6")
+    write(project / "ir/cmd/main.odin", "package main\n")
+    write(project / "cli/build_paths.py", "\n")
+    for name in ("Audit.lean", "audit_axioms.py", "bindings.py", "runtime.c", "lean.odin"):
+        write(project / "lean-odin" / name, "\n")
+    write(project / "quint-odin/itf.odin", "package quint_odin\n")
+    text = refused(lab, project, ["ir", "cli", "lean-odin/Audit.lean", "lean-odin/audit_axioms.py", "lean-odin/bindings.py", "lean-odin/runtime.c", "quint-odin"])
+    require("lean.odin" not in text, text)
+    require("refused quint-odin: not written by raven init; move the directory out of the project\n" in text, text)
+    for kind in ("ir/cmd/main.odin", "cli/build_paths.py", "lean-odin/runtime.c"):
+        single = lab.project("i6-single")
+        write(single / kind, "\n")
+        refused(lab, single, [kind.split("/")[0] if kind.split("/")[0] != "lean-odin" else kind])
+
+
+def i7(lab: Lab) -> None:
+    project = lab.project("i7")
+    lab.ok(["init"], project)
+    entries = shipped_entries()
+    (project / "quint-odin/driver.odin").write_text("old driver\n")
+    entries["driver.odin"] = [hashlib.sha256(b"old driver\n").hexdigest()]
+    (project / "quint-odin/.raven-support").write_text(manifest_of(entries))
+    (project / "quint-odin/itf.odin").write_text("edited\n")
+    before = snapshot(project, identity=True)
+    r = lab.run(["init"], project)
+    require(r.returncode == 1 and "refused quint-odin/itf.odin: " in r.stderr and r.stdout == "", shown(r))
+    require(snapshot(project, identity=True) == before, "something was written")
+
+
+def older_release(project: Path, lab: Lab) -> None:
+    lab.ok(["init"], project)
+    entries = shipped_entries()
+    for name in ("contract.odin", "replay.odin"):
+        text = f"older {name}\n".encode()
+        (project / "quint-odin" / name).write_bytes(text)
+        entries[name] = [hashlib.sha256(text).hexdigest()]
+    (project / "quint-odin/gone.odin").write_bytes(b"package quint_odin\n")
+    entries["gone.odin"] = [hashlib.sha256(b"package quint_odin\n").hexdigest()]
+    (project / "quint-odin/.raven-support").write_text(manifest_of(entries))
+
+
+def i8(lab: Lab) -> None:
+    project = lab.project("i8")
+    older_release(project, lab)
+    r = lab.run(["init", "--check"], project)
+    require(r.returncode == 1 and r.stderr == "stale quint-odin/contract.odin\nobsolete quint-odin/gone.odin\nstale quint-odin/replay.odin\nraven: project setup is not current; run raven init\n", shown(r))
+    r = lab.ok(["init"], project)
+    require(r.stdout == "updated quint-odin/contract.odin\nremoved quint-odin/gone.odin\nupdated quint-odin/replay.odin\nraven init: 3 changes\n", shown(r))
+    require(not (project / "quint-odin/gone.odin").exists(), "obsolete file stays")
+    require((project / "quint-odin/.raven-support").read_text() == manifest_of(shipped_entries()), "manifest")
+
+
+def i9(lab: Lab) -> None:
+    project = lab.project("i9")
+    lab.ok(["init"], project)
+    (project / "quint-odin/.raven-support").write_text(manifest_of(shipped_entries(), "writing"))
+    (project / "quint-odin/replay.odin").unlink()
+    (project / "quint-odin/.raven-new.0123456789abcdef").write_text("partial")
+    r = lab.run(["init", "--check"], project)
+    require(r.returncode == 1 and "unfinished quint-odin\nmissing quint-odin/replay.odin\n" in r.stderr, shown(r))
+    r = lab.ok(["init"], project)
+    require(r.stdout == "created quint-odin/replay.odin\nraven init: 1 change\n", shown(r))
+    require((project / "quint-odin/.raven-new.0123456789abcdef").exists(), "a foreign temporary file was removed")
+    lab.ok(["init", "--check"], project)
+
+
+def i10(lab: Lab) -> None:
+    project = lab.project("i10")
+    project.chmod(0o555)
+    try:
+        r = lab.run(["init"], project)
+        require(r.returncode == 1 and r.stderr.strip() != "" and snapshot(project) == {}, shown(r))
+    finally:
+        project.chmod(0o755)
+    project = lab.project("i10-import")
+    lab.ok(["init"], project)
+    (project / "quint-odin/driver.odin").unlink()
+    (project / "quint-odin").chmod(0o555)
+    try:
+        r = lab.run(["init"], project)
+        require(r.returncode == 1 and "raven: cannot write quint-odin/.raven-support:" in r.stderr, shown(r))
+    finally:
+        (project / "quint-odin").chmod(0o755)
+    lab.ok(["init"], project)
+
+
+def i11(lab: Lab) -> None:
+    project = lab.project("i11")
+    installation = project.parent / "read only"
+    installation.mkdir()
+    shutil.copy2(RAVEN, installation / "raven")
+    (installation / "raven").chmod(0o555)
+    installation.chmod(0o555)
+    try:
+        r = lab.ok(["init"], project, raven=installation / "raven")
+        require(r.stdout == FRESH_OUTPUT, shown(r))
+        r = publish(lab, project, raven=installation / "raven")
+        require("absent.json" in r.stderr and (project / ".raven/support").is_dir(), shown(r))
+    finally:
+        installation.chmod(0o755)
+
+
+def i12(lab: Lab) -> None:
+    project = lab.project("i12")
+    storage = project.parent / "other storage"
+    storage.mkdir()
+    os.symlink(storage, project / ".raven")
+    env = dict(lab.env)
+    del env["RAVEN_BUILD_ROOT"]
+    r = lab.ok(["init"], project, env)
+    require("created .raven\n" not in r.stdout and "created _apalache-out\n" in r.stdout, shown(r))
+    require(os.readlink(project / ".raven") == str(storage), "the link was replaced")
+    publish(lab, project, env=env)
+    require((storage / "support").is_dir(), "the tool tree is not in the linked storage")
+    lab.ok(["init", "--check"], project, env)
+
+
+def i13(lab: Lab) -> None:
+    project = lab.project("i13")
+    children = [subprocess.Popen([str(RAVEN), "init"], cwd=project, env=lab.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(8)]
+    results = [(child.communicate(timeout=TIMEOUT), child.returncode) for child in children]
+    require(all(code == 0 for _, code in results), f"{[(code, err) for (_, err), code in results]}")
+    lab.ok(["init", "--check"], project)
+    require((project / "quint-odin/.raven-support").read_text() == manifest_of(shipped_entries()), "manifest")
+
+
+def i14(lab: Lab) -> None:
+    project = lab.project("i14")
+    lab.ok(["init"], project)
+    publish(lab, project)
+    digest = tool_digest(tool_list())
+    changed = project / ".raven/support" / digest / "quint-odin/codegen.py"
+    changed.write_text(changed.read_text() + "# edit\n")
+    r = publish(lab, project)
+    require(r.returncode == 1 and f".raven/support/{digest}/quint-odin/codegen.py was changed; remove .raven/support/{digest} and run the command again" in r.stderr, shown(r))
+
+
+def i15(lab: Lab) -> None:
+    project = lab.project("i15")
+    for args in (["init", "--chek"], ["init", "--check", "x"], ["init", "x"]):
+        r = lab.run(args, project)
+        require(r.returncode == 2 and "raven init [--check]" in r.stderr and r.stdout == "" and snapshot(project) == {}, shown(r))
+    r = lab.ok(["init", "--help"], project)
+    require("raven init [--check]" in r.stdout and snapshot(project) == {}, shown(r))
+    require("raven init [--check]" in lab.ok(["--help"], project).stdout, "help does not list raven init")
+
+
+def i16(lab: Lab) -> None:
+    project = lab.project("i16")
+    ignore = shutil.ignore_patterns(".raven")
+    for directory in ("examples/kv_lease", "examples/gate_controller", "counter", "src", "specs", "proofs"):
+        shutil.copytree(ROOT / directory, project / directory, ignore=ignore)
+    (project / "lean-odin").mkdir()
+    shutil.copy(ROOT / "lean-odin/lean.odin", project / "lean-odin/lean.odin")
+    shutil.copytree(ROOT / "tests/parity_native/packages/01_fixed_arrays", project / "advanced")
+    lab.ok(["init"], project)
+    for manifest in ("examples/kv_lease/raven.model.json", "examples/gate_controller/replay/raven.model.json"):
+        lab.ok(["quint", "check-codegen", manifest], project)
+    lab.ok(["quint", "test", "specs/kv_lease.qnt", "safe", "10", "30", "42"], project, dict(lab.env, RAVEN_RUNNER="examples/kv_lease"))
+    lab.ok(["ir", "check-quint", "examples/gate_controller", "specs/extracted/gate_controller.qnt"], project)
+    lab.ok(["ir", "check-lean", "examples/gate_controller", "proofs/extracted/GateController.lean"], project)
+    lab.ok(["ir", "check", "--fragment=advanced", "advanced"], project)
+    lab.ok(["lean", "prove", "proofs/GateControllerProofs.lean"], project)
+    lab.ok(["lean", "run"], project)
+    require(not (project / "ir").exists() and not (project / "vendor").exists(), "the project has Raven sources")
+
+
+def i18(lab: Lab) -> None:
+    project = lab.project("i18")
+    lab.ok(["init"], project)
+    empty = lab.project("i18-empty")
+    sub = project / "sub"
+    for directory in (empty, sub):
+        write(directory / "pkg/p.odin", "package p\n")
+        write(directory / "f.lean", "-- f\n")
+        before = snapshot(directory)
+        for args in (["ir", "check", "pkg"], ["ir", "extract-quint", "pkg", "-o", "out.qnt"], ["ir", "build-worker"],
+                     ["quint", "codegen", "m.json"], ["quint", "shrink", "t.json", "o.json"],
+                     ["quint", "shrink", "t.json", "o.json", "--runner", "r"], ["lean", "prove", "f.lean"]):
+            r = lab.run(args, directory)
+            require(r.returncode == 1 and "project root" in r.stderr, f"{args} in {directory.name}: {shown(r)}")
+            require(snapshot(directory) == before, f"{args} created something in {directory.name}")
+
+
+# ------------------------------------------------------------------ mutation controls
+
+def replace_once(path: Path, old: str, new: str) -> None:
+    r = subprocess.run([sys.executable, "-B", str(ROOT / "tests/replace_once.py"), str(path), str(path), old, new], capture_output=True, text=True, timeout=TIMEOUT)
+    require(r.returncode == 0, r.stderr)
+
+
+def support_tree(lab: Lab, name: str) -> Path:
+    """support/, its replay and quint-odin, with the files support/files.odin embeds."""
+    tree = lab.scratch / "mutants" / name
+    for directory in ("support", "quint-odin", "ir", "ir/args", "ir/cmd", "ir/kernel"):
+        (tree / directory).mkdir(parents=True, exist_ok=True)
+        for source in (ROOT / directory).iterdir():
+            if source.is_file():
+                shutil.copy(source, tree / directory / source.name)
+    for relative in ("tests/init/replay/main.odin", "lean-odin/Audit.lean", "lean-odin/audit_axioms.py", "lean-odin/bindings.py",
+                     "lean-odin/runtime.c", "tests/parity_native/spec/spec.odin"):
+        (tree / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / relative, tree / relative)
+    (tree / ".raven").mkdir()
+    return tree
+
+
+def replay_binary(lab: Lab, tree: Path) -> Path:
+    binary = tree / "replay.bin"
+    r = lab.command([lab.tools["odin"], "build", "tests/init/replay", "-o:none", f"-out:{binary}"], tree)
+    require(r.returncode == 0, shown(r))
+    return binary
+
+
+def unit_tests(lab: Lab, tree: Path):
+    return lab.command([lab.tools["odin"], "test", "support", "-o:none", f"-out:{tree / 'unit'}", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"], tree)
+
+
+def traces(lab: Lab) -> list:
+    directory = lab.scratch / "traces"
+    if not directory.exists():
+        directory.mkdir()
+        r = lab.command([lab.tools["quint"], "run", ROOT / MODEL, "--backend", "rust", "--invariant", "safe", "--max-samples", "200",
+                         "--n-traces", "200", "--max-steps", "100", "--seed", "42", "--out-itf", f"{directory}/{{seq}}.itf.json", "--verbosity", "1"], lab.scratch)
+        require(r.returncode == 0, shown(r))
+    return sorted(directory.glob("*.itf.json"))
+
+
+def control(lab: Lab) -> None:
+    """The unchanged copy passes both checks."""
+    tree = support_tree(lab, "unchanged")
+    binary = replay_binary(lab, tree)
+    r = lab.command([binary, *traces(lab)], tree)
+    require(r.returncode == 0, shown(r))
+    r = unit_tests(lab, tree)
+    require(r.returncode == 0, shown(r))
+
+
+def code_mutant(lab: Lab, name: str, old: str, new: str, tests: list, replay: bool = True) -> None:
+    tree = support_tree(lab, name)
+    replace_once(tree / "support/publish.odin", old, new)
+    if replay:
+        r = lab.command([replay_binary(lab, tree), *traces(lab)], tree)
+        require(r.returncode != 0 and ("step " in r.stderr), f"{name} survived the replay: {shown(r)}")
+    r = unit_tests(lab, tree)
+    require(r.returncode != 0 and all(test in r.stdout + r.stderr for test in tests), f"{name} survived the unit tests: {shown(r)}")
+
+
+def m1(lab: Lab) -> None:
+    code_mutant(lab, "m1", "if _, e := append(&steps, Step{kind = .Record_Intent, name = MANIFEST, data = intent_text}); e != nil {return {}, .Out_Of_Memory}",
+                "_ = intent_text", ["test_u3_every_crash"])
+
+
+def m2(lab: Lab) -> None:
+    code_mutant(lab, "m2", """		if seen.kind != step.expected.kind || (seen.kind == .Regular && seen.hash != step.expected.hash) {
+			return .Changed, nil
+		}
+""", "", ["test_u4_user_content"])
+
+
+def m3(lab: Lab) -> None:
+    code_mutant(lab, "m3", "		return .Refuse\n	case .Other:", "		return .Update\n	case .Other:",
+                ["test_u1_decide", "test_u4_user_content"], replay=False)
+
+
+def tlc(lab: Lab, name: str, edits: list, invariant: str, violated: bool) -> None:
+    directory = lab.scratch / "models" / name
+    directory.mkdir(parents=True)
+    shutil.copy(ROOT / MODEL, directory / "init_publish.qnt")
+    for old, new in edits:
+        replace_once(directory / "init_publish.qnt", old, new)
+    r = lab.run(["quint", "verify", "init_publish.qnt", "--backend", "tlc", "--invariant", invariant], directory)
+    text = r.stdout + r.stderr
+    if violated:
+        require(r.returncode != 0 and "violat" in text, f"{name}: {invariant} is not violated: {shown(r)}")
+    else:
+        require(r.returncode == 0, f"{name}: {shown(r)}")
+
+
+def m4(lab: Lab) -> None:
+    tlc(lab, "m4", [("""    r1' = if (target == 1) 1 else r1, r2' = if (target == 2) 1 else r2,
+    r3' = if (target == 3) 1 else r3, ready' = 0 }""", "    r1' = r1, r2' = r2, r3' = r3, ready' = ready }")], "safe", True)
+
+
+def m5(lab: Lab) -> None:
+    tlc(lab, "m5", [("if (a == ta or a == target) all", "if (true) all"), ("if (b == tb or b == wantB(target)) all", "if (true) all")], "safe", True)
+
+
+def reachable(lab: Lab) -> None:
+    tlc(lab, "never-ready", [], "neverReady", True)
+    tlc(lab, "never-refused", [], "neverRefused", True)
+
+
+CASES = {f.__name__.upper(): f for f in (i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i18)}
+MUTANTS = {"M1": m1, "M2": m2, "M3": m3, "M4": m4, "M5": m5, "REACHABLE": reachable}
+
+
+def restore_modes(scratch: Path) -> None:
+    for directory, dirs, _ in os.walk(scratch, followlinks=False):
+        for name in dirs:
+            path = Path(directory) / name
+            if not path.is_symlink():
+                path.chmod(path.stat().st_mode | 0o700)
+
+
+def run_cases(names: list) -> int:
+    (ROOT / ".raven").exists() or sys.exit("run bin/raven builds prepare first")
+    scratch = Path(tempfile.mkdtemp(prefix="init run.", dir=ROOT / ".raven")).resolve()
+    failures = []
+
+    def attempt(name, function):
+        try:
+            function(lab)
+            print(f"ok    {name}", flush=True)
+        except Exception as error:  # a broken case must not hide the others
+            failures.append(name)
+            detail = str(error) if isinstance(error, Failed) else traceback.format_exc()
+            print(f"FAIL  {name}\n{detail}", flush=True)
+
+    try:
+        lab = Lab(scratch)
+        selected = [n for n in {**CASES, **MUTANTS} if not names or n in names]
+        unknown = set(names) - set(CASES) - set(MUTANTS)
+        require(not unknown, f"unknown cases {unknown}")
+        if any(n in ("M1", "M2", "M3") for n in selected):
+            attempt("control: unchanged support passes", control)
+        with futures.ThreadPoolExecutor(WORKERS) as pool:
+            for future in [pool.submit(attempt, n, {**CASES, **MUTANTS}[n]) for n in selected]:
+                future.result()
+        print(f"init: {len(selected) - len(set(failures) & set(selected))}/{len(selected)} passed")
+    finally:
+        restore_modes(scratch)
+        shutil.rmtree(scratch, ignore_errors=False)
+    return 1 if failures else 0
+
+
+# ------------------------------------------------------------------ replay and coverage
+
+def number(value) -> int:
+    return int(value["#bigint"]) if isinstance(value, dict) else int(value)
+
+
+def coverage() -> int:
+    counts = dict.fromkeys(("refused start", "abort", "crash between files", "completed run", "obsolete removal"), 0)
+    for path in sorted(Path(os.environ["RAVEN_TRACE_DIR"]).glob("*.itf.json")):
+        states = json.loads(path.read_text())["states"]
+        for before, state in zip(states, states[1:]):
+            op = state["op"]
+            phase, refused_now = number(before["phase"]), number(state["refused"])
+            counts["refused start"] += op == "start" and refused_now == 1
+            counts["abort"] += op == "step" and refused_now == 1
+            counts["crash between files"] += op == "crash" and phase == 2
+            counts["completed run"] += op == "step" and phase in (2, 3) and number(state["ready"]) == 1 and number(before["ready"]) == 0
+            counts["obsolete removal"] += op == "step" and number(before["b"]) != 0 and number(state["b"]) == 0 and number(state["target"]) == 3
+    print("coverage: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+    missing = [k for k, v in counts.items() if v == 0]
+    if missing:
+        print(f"never reached: {missing}", file=sys.stderr)
+    return 1 if missing else 0
+
+
+def replay() -> int:
+    env = dict(os.environ, RAVEN_RUNNER="tests/init/replay")
+    return subprocess.run([str(RAVEN), "quint", "test", MODEL, "safe", "200", "100", "42", "--after-replay",
+                           sys.executable, "-B", str(Path(__file__).resolve()), "coverage"], cwd=ROOT, env=env, timeout=TIMEOUT).returncode
+
+
+def main(argv: list) -> int:
+    if argv == ["replay"]:
+        return replay()
+    if argv == ["coverage"]:
+        return coverage()
+    if argv and argv[0] != "cases":
+        print(__doc__, file=sys.stderr)
+        return 2
+    return run_cases([a.upper() for a in argv[1:]])
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

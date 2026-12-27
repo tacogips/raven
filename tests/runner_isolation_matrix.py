@@ -72,6 +72,8 @@ def main():
             (work / name).write_text(src)
             (work / name).chmod(0o755)
         (work / "t.json").write_text("{}")
+        (work / "quint-odin").mkdir()
+        (work / "quint-odin/shrink.py").write_text("")
         (work / ".raven").mkdir()
         # Preseeded siblings that must survive every invocation.
         (work / ".raven/runner.keep").mkdir()

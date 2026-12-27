@@ -375,6 +375,10 @@ test_inputs :: proc() {
 		fmt.aprintf("RAVEN_TOOL_LEAN=%s/fake-lean", dir),
 		fmt.aprintf("RAVEN_FAKE_LOG=%s", log),
 	}
+	// The helpers the commands below find in the project.
+	for helper in ([]string{"quint-odin/codegen.py", "quint-odin/shrink.py", "lean-odin/audit_axioms.py"}) {
+		write(fmt.aprintf("%s/%s", dir, helper), "")
+	}
 	run :: proc(argv: []string, env: []string, dir: string) -> Result {
 		return exec(argv, env, dir)
 	}
@@ -475,6 +479,9 @@ test_inputs :: proc() {
 
 	// A consumer builds raven from its submodule and runs in the app root.
 	os.remove(log)
+	for helper in ([]string{"codegen.py", "shrink.py"}) {
+		os.remove(fmt.aprintf("%s/quint-odin/%s", dir, helper))
+	}
 	for helper in ([]string{"codegen.py", "shrink.py"}) {
 		write(fmt.aprintf("%s/vendor/raven/quint-odin/%s", dir, helper), "")
 	}
@@ -887,6 +894,10 @@ test_bootstrap :: proc() {
 	tree := fmt.aprintf("%s/clean tree", dir)
 	copy_tree(fmt.aprintf("%s/cli", root), fmt.aprintf("%s/cli", tree))
 	copy_tree(fmt.aprintf("%s/ir", root), fmt.aprintf("%s/ir", tree))
+	// The binary embeds these.
+	for name in ([]string{"support", "quint-odin", "lean-odin", "tests/parity_native/spec"}) {
+		copy_tree(fmt.aprintf("%s/%s", root, name), fmt.aprintf("%s/%s", tree, name))
+	}
 	// ir/ir_test.odin imports the gate controller example, so the compiler parses it too.
 	copy_tree(fmt.aprintf("%s/examples/gate_controller", root), fmt.aprintf("%s/examples/gate_controller", tree))
 	os.make_directory_all(fmt.aprintf("%s/bin", tree))

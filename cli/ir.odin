@@ -75,16 +75,16 @@ ir_read_source :: proc(path: string) -> (string, bool) {
 // Fingerprint of the sources the worker depends on: the build flags and the path and
 // content of every .odin file below ir/. Content (not mtimes) decides, so copies, checkouts
 // and `touch` neither cause nor hide rebuilds.
-ir_source_fingerprint :: proc() -> (fp: string, ok: bool) {
+ir_source_fingerprint :: proc(root: string) -> (fp: string, ok: bool) {
 	h := fnv_new()
 	fnv_string(&h, IR_BUILD_FLAGS)
 	fnv_string(&h, IR_ATTRIBUTE)
 	files := make([dynamic]string)
-	if !walk_files("ir", ".odin", &files, include_file_links = ODIN_OS == .Darwin) {
+	if !walk_files(root, ".odin", &files, include_file_links = ODIN_OS == .Darwin) {
 		return "", false
 	}
 	for rel in sorted(files[:]) {
-		text, read_ok := ir_read_source(join_path("ir", rel))
+		text, read_ok := ir_read_source(join_path(root, rel))
 		if !read_ok {
 			return "", false
 		}
@@ -92,6 +92,16 @@ ir_source_fingerprint :: proc() -> (fp: string, ok: bool) {
 		fnv_string(&h, text)
 	}
 	return fmt.aprintf("%016x", h.h), true
+}
+
+// The directory of the worker sources: the project's ir/ when it holds them, else the ir/
+// of the tool tree. Called before any prepare of the command.
+ir_root :: proc() -> (root: string, code: int) {
+	if os.is_directory("ir/cmd") {return "ir", 0}
+	cmd := ""
+	cmd, code = support_path("ir/cmd")
+	if code != 0 {return "", code}
+	return dirname(cmd), 0
 }
 
 // Fingerprint of the compiler version; `code` is the exit status of `odin version`
@@ -145,11 +155,8 @@ ir_parse_stamp :: proc(text: string) -> (s: Ir_Stamp, ok: bool) {
 // match is still accepted (nothing needs compiling); otherwise the status is 127 (missing
 // compiler). The binary and the stamp are published with rename, so an interrupted or
 // concurrent build never leaves a half-written worker that looks fresh.
-ensure_ir_worker :: proc(force: bool) -> int {
-	if !os.is_directory("ir/cmd") {
-		return fail(EXIT_FAILURE, "ir/cmd not found; run from the repository root")
-	}
-	src, src_ok := ir_source_fingerprint()
+ensure_ir_worker :: proc(force: bool, root: string) -> int {
+	src, src_ok := ir_source_fingerprint(root)
 	if !src_ok {
 		return fail(EXIT_FAILURE, "cannot fingerprint ir/")
 	}
@@ -176,7 +183,7 @@ ensure_ir_worker :: proc(force: bool) -> int {
 	}
 	tmp := fmt.aprintf("%s.new.%d", IR_WORKER, os.get_pid())
 	defer os.remove(tmp)
-	code := run({"odin", "build", "ir/cmd", fmt.aprintf("-out:%s", tmp), IR_BUILD_FLAGS, IR_ATTRIBUTE})
+	code := run({"odin", "build", strings.concatenate({root, "/cmd"}), fmt.aprintf("-out:%s", tmp), IR_BUILD_FLAGS, IR_ATTRIBUTE})
 	if code != 0 {
 		return code
 	}
@@ -207,11 +214,21 @@ ir_check_operands :: proc(cmd: string, parsed: irargs.Options) -> []string {
  return paths
 }
 
-ir_collection_flags :: proc(advanced: bool) -> []string {
+// The raven: collection root of the advanced fragment: RAVEN_SPEC_ROOT, else the project's
+// tests/parity_native, else the one of the tool tree.
+ir_spec_root :: proc() -> (root: string, code: int) {
+ root = os.get_env_alloc("RAVEN_SPEC_ROOT", context.allocator)
+ if root != "" {return root, 0}
+ spec := ""
+ spec, code = support_path("tests/parity_native/spec")
+ if code != 0 {return "", code}
+ return dirname(spec), 0
+}
+
+ir_collection_flags :: proc(spec_root: string) -> []string {
  flags := make([dynamic]string)
- if advanced {
-  root := os.get_env_alloc("RAVEN_SPEC_ROOT", context.allocator)
-  append(&flags, fmt.aprintf("-collection:raven=%s", root if root != "" else "tests/parity_native"))
+ if spec_root != "" {
+  append(&flags, fmt.aprintf("-collection:raven=%s", spec_root))
  }
  append(&flags, ..split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)))
  return flags[:]
@@ -230,7 +247,9 @@ cmd_ir :: proc(args: []string) -> int {
 			return EXIT_USAGE
 		}
 		if len(args) > 2 {return EXIT_USAGE}
-		return ensure_ir_worker(force)
+		root, root_code := ir_root()
+		if root_code != 0 {return root_code}
+		return ensure_ir_worker(force, root)
 	case !ir_is_command(cmd):
 		fmt.eprintln(IR_USAGE)
 		return EXIT_USAGE
@@ -239,16 +258,25 @@ cmd_ir :: proc(args: []string) -> int {
 	parsed, diagnostic := irargs.parse(cmd, args[1:])
 	if diagnostic != "" {fmt.eprintln(diagnostic); return EXIT_USAGE}
 	has_output := parsed.output != ""
+	// Resolved before prepare, which creates .raven.
+	root, root_code := ir_root()
+	if root_code != 0 {return root_code}
+	spec_root := ""
+	if parsed.advanced && os.get_env_alloc("RAVEN_IR_NO_ODIN_CHECK", context.allocator) != "1" {
+		resolved, spec_code := ir_spec_root()
+		if spec_code != 0 {return spec_code}
+		spec_root = resolved
+	}
 	if cmd == "quint-vectors" || cmd == "lean-vectors" || ((cmd == "extract-quint" || cmd == "extract-lean") && has_output) {
 		if code := build_paths("prepare"); code != 0 {return code}
 	}
-	if code := ensure_ir_worker(false); code != 0 {
+	if code := ensure_ir_worker(false, root); code != 0 {
 		return code
 	}
 
 	// The Odin compiler is the first gate: the source must be a valid Odin package.
 	if os.get_env_alloc("RAVEN_IR_NO_ODIN_CHECK", context.allocator) != "1" {
-		extra := ir_collection_flags(parsed.advanced)
+		extra := ir_collection_flags(spec_root)
 		operands := ir_check_operands(cmd, parsed)
 		for operand in operands {
 			argv := make([dynamic]string)

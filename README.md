@@ -87,6 +87,28 @@ existing local output. Migration refuses to combine two nonempty output
 trees. The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
 still override their respective defaults.
 
+## Set up a project
+
+```text
+$ raven init           # in the project root, with or without git
+$ raven init --check   # changes nothing; exit 1 when something is missing or stale
+```
+
+`raven init` prepares the output storage and writes one self-ignoring directory,
+`quint-odin/`, with the files replays import. It records the SHA-256 of each file
+in `quint-odin/.raven-support` and replaces or removes only files it wrote. The
+other support files are embedded in the binary and published below
+`.raven/support/` on first use. A project needs no link and no copy of Raven's
+sources; a project that has the earlier links keeps using them. Old copies of
+Raven's sources are reported with what to move and are never deleted.
+
+One program must import `quint-odin` through a single path: keep
+`vendor/raven/quint-odin` imports while the submodule exists, or rewrite all of a
+program to `quint-odin`. Exit codes: 0 set up or current, 1 refused, failed or not
+current, 2 usage; `raven builds prepare` codes pass through. Python is still
+needed by the helpers until the next migration step; see
+[the plan](docs/migration/raven-init.md).
+
 ## Generate Quint and Lean from Odin
 
 The same Odin package feeds both targets. Start with Quint for model checking.

@@ -11,6 +11,10 @@ decoding and comparison. The harness owns model-specific actions and
 calls the real production package. Borrowed trace rows expire on return.
 Keep the CLI process runner separate from both the runtime and the kernel.
 
+Keep support apart from cli. It embeds the files raven needs and publishes
+them; it imports only core. The unit tests and the model replay run its steps
+without a process, which package main cannot offer.
+
 The compiler source list for ir includes examples/gate_controller through
 ir/ir_test.odin. Reproduce the project attributes explicitly. This is a
 test dependency. Check direct imports before changing the kernel.
@@ -21,4 +25,5 @@ mise exec -- python "$deps" ir/kernel --forbid cli --forbid quint-odin
 mise exec -- python "$deps" ir --attribute raven_checked --attribute raven_wrap --require ir/kernel
 mise exec -- python "$deps" replay --require counter --require quint-odin --forbid cli
 mise exec -- python "$deps" quint-odin --forbid ir --forbid cli
+mise exec -- python "$deps" support --forbid cli --forbid ir --forbid quint-odin
 ```

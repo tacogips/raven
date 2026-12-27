@@ -3,6 +3,7 @@ package main
 // raven: one native binary for the raven toolchain.
 //
 //   raven ir|lean|quint ARGS...   tool subcommands
+//   raven init [--check]          prepare a project (embedded support files)
 //   raven verify                  quint check, quint verify (tlc), quint test, lean run
 //   raven self-link [DIR]         create the raven-ir / raven-lean / raven-quint aliases
 //   raven-ir, raven-lean, raven-quint   the same binary invoked under an alias name
@@ -19,6 +20,7 @@ import "core:strings"
 ROOT_USAGE :: `raven verify | quint --help | lean --help | ir --help
 raven install [DIR]     copy this binary to DIR/raven (default bin) and link the aliases there
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
+raven init [--check]    prepare a project: output storage and the quint-odin imports
 raven home              print the active output directory (follows the .raven link)
 raven builds path       print the configured destination, which can differ from home
 raven builds prepare    set up the output directory for this checkout
@@ -385,6 +387,8 @@ dispatch :: proc(argv: []string) -> int {
 			return build_paths(args[1])
 		}
 		return fail(EXIT_USAGE, BUILDS_ACTIONS)
+	case "init":
+		return cmd_init(args[1:])
 	case "verify":
 		return cmd_verify()
 	case "self-link":

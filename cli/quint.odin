@@ -24,16 +24,16 @@ RAVEN_TRACE_DIR provides the absolute trace directory to the after-replay progra
 
 // Resolve only the helper. Manifest, trace, runner and output paths belong
 // to the caller and must keep their original working directory.
-quint_helper :: proc(name: string) -> string {
+quint_helper :: proc(name: string) -> (path: string, code: int) {
 	local := join_path("quint-odin", name)
 	if os.exists(local) {
-		return local
+		return local, 0
 	}
 	vendored := join_path("vendor/raven", local)
 	if os.exists(vendored) {
-		return vendored
+		return vendored, 0
 	}
-	return local
+	return support_path(local)
 }
 
 // Builds the runner package and runs the consumer synchronously. The default package keeps
@@ -46,6 +46,14 @@ run_with_runner :: proc(args: []string, shrinking: bool) -> int {
 	pkg := os.get_env_alloc("RAVEN_RUNNER", context.allocator)
 	if pkg == "" {
 		pkg = "replay"
+	}
+	// Resolved before prepare: prepare creates .raven, which would make any directory look like
+	// a prepared project root.
+	shrink := ""
+	if shrinking {
+		helper, helper_code := quint_helper("shrink.py")
+		if helper_code != 0 {return helper_code}
+		shrink = helper
 	}
 	if code := build_paths("prepare"); code != 0 {return code}
 	if !mkdir_p(".raven") {
@@ -62,18 +70,19 @@ run_with_runner :: proc(args: []string, shrinking: bool) -> int {
 		// Scope covers both the build and the consumer; removes exactly this directory.
 		defer os.remove_all(dir)
 		bin = join_path(dir, strings.concatenate({"runner_", basename(pkg)}))
-		return build_and_consume(pkg, bin, args, shrinking)
+		return build_and_consume(pkg, bin, args, shrink)
 	}
-	return build_and_consume(pkg, bin, args, shrinking)
+	return build_and_consume(pkg, bin, args, shrink)
 }
 
-build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> int {
+// shrink is the path of shrink.py, "" for a plain run.
+build_and_consume :: proc(pkg, bin: string, args: []string, shrink: string) -> int {
 	if code := run({"odin", "build", pkg, fmt.aprintf("-out:%s", bin)}); code != 0 {
 		return code
 	}
 	argv := make([dynamic]string)
-	if shrinking {
-		append(&argv, "python", quint_helper("shrink.py"))
+	if shrink != "" {
+		append(&argv, "python", shrink)
 		append(&argv, ..args)
 		return run(argv[:], extra_env = {fmt.aprintf("RAVEN_RUNNER_BIN=%s", bin), "RAVEN_PREPARE_CALLBACK="})
 	}
@@ -168,8 +177,10 @@ cmd_quint :: proc(args: []string) -> int {
 		exe, err := os.get_executable_path(context.allocator)
 		if err != nil {return EXIT_FAILURE}
 		mode := "generate" if cmd == "codegen" else "check"
+		codegen, codegen_code := quint_helper("codegen.py")
+		if codegen_code != 0 {return codegen_code}
 		for manifest in rest {
-			if code := run({"python", quint_helper("codegen.py"), mode, manifest}, extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)}); code != 0 {
+			if code := run({"python", codegen, mode, manifest}, extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)}); code != 0 {
 				return code
 			}
 		}
@@ -200,8 +211,10 @@ cmd_quint :: proc(args: []string) -> int {
 		if explicit {
 			exe, err := os.get_executable_path(context.allocator)
 			if err != nil {return EXIT_FAILURE}
+			helper, helper_code := quint_helper("shrink.py")
+			if helper_code != 0 {return helper_code}
 			argv := make([dynamic]string)
-			append(&argv, "python", quint_helper("shrink.py"))
+			append(&argv, "python", helper)
 			append(&argv, ..rest)
 			return run(argv[:], extra_env = {fmt.aprintf("RAVEN_PREPARE_CALLBACK=%s", exe)})
 		}

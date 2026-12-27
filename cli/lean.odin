@@ -26,7 +26,8 @@ Environment (defaults keep the starter layout):
 		RAVEN_LEAN_OUT       build directory                   (.raven)
 		RAVEN_LEAN_BIN       Odin output binary                ($RAVEN_LEAN_OUT/app)`
 
-AUDIT :: "lean-odin/audit_axioms.py"
+// The audit script of this command, resolved by cmd_lean before anything is prepared.
+audit_script: string
 
 env_or :: proc(key, def: string) -> string {
 	v := os.get_env_alloc(key, context.allocator)
@@ -194,7 +195,7 @@ lean_build_module :: proc(ctx: ^Lean_Ctx, rel: string) -> int {
 	if code != 0 {
 		return code
 	}
-	return run({"python", AUDIT, "defs", source})
+	return run({"python", audit_script, "defs", source})
 }
 
 // `^[A-Za-z][A-Za-z0-9_/]*$`, no "//" and no trailing "/".
@@ -323,6 +324,10 @@ cmd_lean :: proc(args: []string) -> int {
 	}
 	if managed && !explicit_out && !lean_output_safe(ctx.olean_dir, "") {return fail(EXIT_USAGE, "unsafe managed Lean output")}
 	if command == "prove" || command == "audit" || command == "olean" {
+		// Resolved before prepare, which creates .raven.
+		script, script_code := support_path("lean-odin/audit_axioms.py")
+		if script_code != 0 {return script_code}
+		audit_script = script
 		if code := build_paths("prepare"); code != 0 {return code}
 	}
 	output := ctx.olean_dir
@@ -361,7 +366,7 @@ cmd_lean :: proc(args: []string) -> int {
 				return code
 			}
 		}
-		return run({"python", AUDIT, "axioms", file})
+		return run({"python", audit_script, "axioms", file})
 	}
 
 	// build / run / bindings: generated bindings and libraries need a well-formed module path.
@@ -376,6 +381,18 @@ cmd_lean :: proc(args: []string) -> int {
 		return EXIT_USAGE
 	}
 
+	// All support files are resolved before prepare, which creates .raven.
+	script, script_code := support_path("lean-odin/audit_axioms.py")
+	if script_code != 0 {return script_code}
+	audit_script = script
+	generator, generator_code := support_path("lean-odin/bindings.py")
+	if generator_code != 0 {return generator_code}
+	runtime_c := ""
+	if command == "build" || command == "run" {
+		path, path_code := support_path("lean-odin/runtime.c")
+		if path_code != 0 {return path_code}
+		runtime_c = path
+	}
 	if code := build_paths("prepare"); code != 0 {return code}
 	out := env_or("RAVEN_LEAN_OUT", ".raven")
 	lib := env_or("RAVEN_LEAN_LIB", "raven")
@@ -392,10 +409,10 @@ cmd_lean :: proc(args: []string) -> int {
 	if code := run({"lean", "-DwarningAsError=true", file}); code != 0 {
 		return code
 	}
-	if code := run({"python", AUDIT, "axioms", file}); code != 0 {
+	if code := run({"python", audit_script, "axioms", file}); code != 0 {
 		return code
 	}
-	if code := run({"python", AUDIT, "exports", file, exports}); code != 0 {
+	if code := run({"python", audit_script, "exports", file, exports}); code != 0 {
 		return code
 	}
 	// A scratch source can live outside the checkout through the .raven link.
@@ -411,13 +428,18 @@ cmd_lean :: proc(args: []string) -> int {
 		if open_err != nil {
 			return fail(EXIT_FAILURE, "cannot write %s: %v", bindings, open_err)
 		}
-		code := run({"python", "lean-odin/bindings.py", c_file, exports, package_name, lib}, stdout = f)
+		code := run({"python", generator, c_file, exports, package_name, lib}, stdout = f)
 		os.close(f)
 		if code != 0 {
 			return code
 		}
 	}
 	if command == "bindings" {
+		// A new project has no lean-odin directory yet. An explicit RAVEN_LEAN_BINDINGS keeps
+		// failing when its directory is missing.
+		if os.get_env_alloc("RAVEN_LEAN_BINDINGS", context.allocator) == "" && !mkdir_p(dirname(checked_in)) {
+			return fail(EXIT_FAILURE, "cannot create %s", dirname(checked_in))
+		}
 		if err := os.copy_file(checked_in, bindings); err != nil {
 			return fail(EXIT_FAILURE, "cannot update %s: %v", checked_in, err)
 		}
@@ -483,7 +505,7 @@ cmd_lean :: proc(args: []string) -> int {
 		fmt.aprintf("-DRAVEN_MODULE=%s", init_name),
 		fmt.aprintf("-DRAVEN_LIB=%s", lib),
 		c_file,
-		"lean-odin/runtime.c",
+		runtime_c,
 		fmt.aprintf("-L%s", lean_lib),
 		"-lleanshared",
 		fmt.aprintf("-Wl,-rpath,%s", lean_lib),
