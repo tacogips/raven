@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from _port_base_common import (  # noqa: F401  (re-exported)
@@ -29,6 +30,7 @@ ATTR = "-custom-attribute:raven_checked,raven_wrap"
 RAVEN_IR = raven("raven-ir")
 RAVEN_LEAN = raven("raven-lean")
 RAVEN_QUINT = raven("raven-quint")
+_lean_path_dirs: list[tempfile.TemporaryDirectory[str]] = []
 
 
 def fail(message: str) -> None:
@@ -91,7 +93,7 @@ def odin_unit_tests(h: Harness) -> None:
 
 
 def ensure_lean_on_path() -> None:
-    """stage8 exports PATH="$(mise where github:leanprover/lean4)/bin:$PATH"."""
+    """Expose mise's pinned Lean and Lake without adding its compiler tools to PATH."""
     try:
         res = subprocess.run(
             ["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, timeout=60
@@ -99,8 +101,46 @@ def ensure_lean_on_path() -> None:
     except (OSError, subprocess.TimeoutExpired):
         return
     root = res.stdout.strip()
-    if res.returncode == 0 and root and (Path(root) / "bin").is_dir():
-        os.environ["PATH"] = str(Path(root) / "bin") + os.pathsep + os.environ.get("PATH", "")
+    if res.returncode != 0 or not root:
+        return
+    pinned_bin = Path(root).absolute() / "bin"
+    if not pinned_bin.is_dir():
+        return
+
+    pinned_tools = [
+        tool for tool in (pinned_bin / "lean", pinned_bin / "lake")
+        if tool.is_file() and os.access(tool, os.X_OK)
+    ]
+    for tool in pinned_tools:
+        current = shutil.which(tool.name)
+        try:
+            if current is None or not tool.samefile(current):
+                break
+        except OSError:
+            break
+    else:
+        return
+
+    inherited_path = os.environ.get("PATH")
+    if inherited_path is None:
+        # Use the same default as shutil.which when PATH is unset.
+        try:
+            inherited_path = os.confstr("CS_PATH") or os.defpath
+        except (AttributeError, ValueError):
+            inherited_path = os.defpath
+
+    aliases_root = ROOT / "bin"
+    aliases_root.mkdir(exist_ok=True)
+    aliases = tempfile.TemporaryDirectory(prefix="lean-path.", dir=aliases_root)
+    try:
+        for tool in pinned_tools:
+            (Path(aliases.name) / tool.name).symlink_to(tool)
+        os.environ["PATH"] = aliases.name + (os.pathsep + inherited_path if inherited_path else "")
+    except BaseException:
+        aliases.cleanup()
+        raise
+    # Keep the aliases alive until the driver exits and its children have finished.
+    _lean_path_dirs.append(aliases)
 
 
 def copytree(src: str | Path, dst: str | Path) -> None:
