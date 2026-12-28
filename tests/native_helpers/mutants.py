@@ -56,9 +56,11 @@ MUTANTS = [
         "cli/bindings.odin", "\tend := close + 2\n",
         "\tif strings.index_byte(text[at:close], '\\n') >= 0 {return}\n\tend := close + 2\n")], "bindings/two-lines"),
     ("M15", "an audit of zero theorems passes", [(
-        "cli/audit.odin", "if zero {return audit_fail(", "if false && zero {return audit_fail(")], "audit/no-theorems"),
+        "cli/audit.odin", 'if text == "0" {return audit_fail(',
+        'if false && text == "0" {return audit_fail(')], "audit/no-theorems"),
     ("M16", "the problems of an audit are ignored", [(
-        "cli/audit.odin", "if json_truthy(problems) {", "if false && json_truthy(problems) {")], "audit/problems"),
+        "cli/audit.odin", "return audit_fail(failure, joined)",
+        "if false {return audit_fail(failure, joined)}")], "audit/problems"),
     ("M17", "the platform call replaces realpath", [
         ("cli/compat_fs.odin", 'import "core:strings"\n', 'import "core:os"\nimport "core:strings"\n'),
         ("cli/compat_fs.odin", "\tif strings.index_byte(filename, 0) >= 0 {\n",
