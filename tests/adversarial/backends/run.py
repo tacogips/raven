@@ -62,6 +62,16 @@ finally:
 Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+
+_lean_path_spec = _scratch_import.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+_lean_path = _scratch_import.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
+
 HERE = pathlib.Path(__file__).resolve().parent
 CASES = HERE / "cases"
 PARENT = ROOT / ".raven" / "adversarial_backends"
@@ -88,7 +98,7 @@ def build_env() -> dict:
     env = dict(os.environ)
     env.update(json.loads(subprocess.run(["mise", "env", "--json"], capture_output=True, text=True, cwd=ROOT, check=True).stdout))
     lean = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, cwd=ROOT, check=True).stdout.strip()
-    env["PATH"] = lean + "/bin:" + env["PATH"]
+    _lean_path.pin_lean_path(env, lean, ROOT)
     env.pop("LEAN_PATH", None)
     return env
 

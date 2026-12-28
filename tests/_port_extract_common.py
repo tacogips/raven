@@ -6,11 +6,11 @@ _port_base_common.Harness (per-run scratch dir under .raven, expect_failure fami
 
 from __future__ import annotations
 
+import importlib.util
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 from _port_base_common import (  # noqa: F401  (re-exported)
@@ -30,7 +30,16 @@ ATTR = "-custom-attribute:raven_checked,raven_wrap"
 RAVEN_IR = raven("raven-ir")
 RAVEN_LEAN = raven("raven-lean")
 RAVEN_QUINT = raven("raven-quint")
-_lean_path_dirs: list[tempfile.TemporaryDirectory[str]] = []
+
+
+_lean_path_spec = importlib.util.spec_from_file_location("raven_lean_path", Path(__file__).resolve().with_name("_lean_path.py"))
+_lean_path = importlib.util.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
 
 
 def fail(message: str) -> None:
@@ -103,44 +112,7 @@ def ensure_lean_on_path() -> None:
     root = res.stdout.strip()
     if res.returncode != 0 or not root:
         return
-    pinned_bin = Path(root).absolute() / "bin"
-    if not pinned_bin.is_dir():
-        return
-
-    pinned_tools = [
-        tool for tool in (pinned_bin / "lean", pinned_bin / "lake")
-        if tool.is_file() and os.access(tool, os.X_OK)
-    ]
-    for tool in pinned_tools:
-        current = shutil.which(tool.name)
-        try:
-            if current is None or not tool.samefile(current):
-                break
-        except OSError:
-            break
-    else:
-        return
-
-    inherited_path = os.environ.get("PATH")
-    if inherited_path is None:
-        # Use the same default as shutil.which when PATH is unset.
-        try:
-            inherited_path = os.confstr("CS_PATH") or os.defpath
-        except (AttributeError, ValueError):
-            inherited_path = os.defpath
-
-    aliases_root = ROOT / "bin"
-    aliases_root.mkdir(exist_ok=True)
-    aliases = tempfile.TemporaryDirectory(prefix="lean-path.", dir=aliases_root)
-    try:
-        for tool in pinned_tools:
-            (Path(aliases.name) / tool.name).symlink_to(tool)
-        os.environ["PATH"] = aliases.name + (os.pathsep + inherited_path if inherited_path else "")
-    except BaseException:
-        aliases.cleanup()
-        raise
-    # Keep the aliases alive until the driver exits and its children have finished.
-    _lean_path_dirs.append(aliases)
+    _lean_path.pin_lean_path(os.environ, root, ROOT)
 
 
 def copytree(src: str | Path, dst: str | Path) -> None:

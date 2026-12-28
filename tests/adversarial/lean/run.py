@@ -65,6 +65,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+_lean_path_spec = _scratch_import.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+_lean_path = _scratch_import.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
+
 os.chdir(ROOT)
 HERE = "tests/adversarial/lean"
 FXDIR = HERE + "/fixtures"
@@ -82,10 +92,11 @@ ENV = dict(os.environ)
 try:
     _w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True,
                         text=True, timeout=60)
-    if _w.returncode == 0 and _w.stdout.strip():
-        ENV["PATH"] = _w.stdout.strip() + "/bin" + os.pathsep + ENV.get("PATH", "")
 except (OSError, subprocess.TimeoutExpired):
     pass
+else:
+    if _w.returncode == 0:
+        _lean_path.pin_lean_path(ENV, _w.stdout.strip(), ROOT)
 
 PASS_IDS: list[str] = []
 DEFECT_IDS: list[str] = []
