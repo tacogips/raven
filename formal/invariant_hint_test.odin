@@ -42,7 +42,11 @@ discover_hint_fixture :: proc(t: ^testing.T, a: mem.Allocator, path, source: str
 @(private = "file")
 expect_hint_finding :: proc(t: ^testing.T, plan: Plan, path, reason: string, loc := #caller_location) {
 	if testing.expect_value(t, len(plan.unresolved), 1, loc = loc) {
-		testing.expect_value(t, plan.unresolved[0], Finding{path = path, reason = reason, of = .Setup}, loc = loc)
+		finding := plan.unresolved[0]
+		testing.expect_value(t, finding.path, path, loc = loc)
+		testing.expect_value(t, finding.reason, reason, loc = loc)
+		testing.expect_value(t, finding.of, Part_Kind.Setup, loc = loc)
+		testing.expect_value(t, len(finding.inputs), 0, loc = loc)
 	}
 }
 
@@ -177,7 +181,11 @@ invariant_hint_explicit_selector_errors :: proc(t: ^testing.T) {
 		testing.expect_value(t, len(plan.skipped), 0)
 		testing.expect_value(t, len(plan.unresolved), 0)
 		if testing.expect_value(t, len(problems), 1) {
-			testing.expect_value(t, problems[0], Finding{path = DOOR_PATH, reason = c.reason})
+			finding := problems[0]
+			testing.expect_value(t, finding.path, DOOR_PATH)
+			testing.expect_value(t, finding.reason, c.reason)
+			testing.expect_value(t, finding.of, Part_Kind.Setup)
+			testing.expect_value(t, len(finding.inputs), 0)
 		}
 	}
 }
