@@ -121,8 +121,8 @@ $ raven lean bindings --all    # renew stale generated files (also codegen and e
 ```
 
 `raven verify` finds the models (`*.qnt`), proofs and definitions (`*.lean`), checked-in
-Lean bindings, Quint decoders (`raven.model.json`), extractions, replay programs that import
-`quint-odin` and checked-in traces from the files git tracks or does not ignore. Each
+Lean bindings, Quint decoders (`raven.model.json`), extractions, replay programs and
+checked-in traces from the files git tracks or does not ignore. Each
 formal file ends as a part, as `skipped` with a reason or as `unresolved`; an unresolved
 file or an empty result is a failure. Independent parts run at most `--jobs` at a time, each
 with a private directory below `.raven/verify.*`; a failure stops only what needs it, and the
@@ -151,6 +151,33 @@ Without `raven.json` and without arguments the four starter steps run as before
 Models are simulated 1000 times with 60 steps and seed 12345; `verify` adds a model
 checker. It runs no `odin test`, mutation controls or oracle programs. See
 [the design](docs/migration/raven-verify.md).
+
+Raven discovers replay programs that import `quint-odin` automatically. If your
+program decodes ITF itself, put an unskipped, non-test `package main` source
+directly in the replay directory and register that directory under `replays`
+with a nonempty list of discovered Quint state machines.
+
+```json
+{
+  "version": 1,
+  "replays": {
+    "tests/web_editor/receipt_replay": {"models": ["specs/receipt.qnt"]}
+  },
+  "traces": {"cases": "tests/web_editor/receipt_replay"}
+}
+```
+
+```sh
+raven verify --list
+raven verify tests/web_editor/receipt_replay
+raven verify cases
+```
+
+Raven builds the program once per verification and passes ITF file paths as
+arguments. It invokes the program separately for each model's generated traces
+and once for the sorted checked-in traces. The `traces` entry routes checked-in
+files to a registered replay. A nonzero program status fails the replay and
+Raven reports the child status and log path.
 
 ## Generate Quint and Lean from Odin
 
