@@ -1,6 +1,6 @@
 """Acceptance tests of `raven init` (docs/migration/raven-init.md, section 8).
 
-  python -B tests/init_run.py           cases I1-I16 and I18-I21, then the mutation controls M1-M7
+  python -B tests/init_run.py           cases I1-I16 and I18-I23, then the mutation controls M1-M7
   python -B tests/init_run.py replay    model trace replay, then its coverage (I17)
   python -B tests/init_run.py coverage  the consumer of `replay`; reads RAVEN_TRACE_DIR
   python -B tests/init_run.py cases I4 M2  only the named ones
@@ -13,21 +13,27 @@ at most three workers, each in its own directory below .raven with a space in it
 from __future__ import annotations
 
 import concurrent.futures as futures
+from contextlib import ExitStack, contextmanager
+import errno
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / "bin/raven"
 TIMEOUT = 1800
+INIT_TIMEOUT = 15
 WORKERS = 3
 MODEL = "specs/init_publish.qnt"
 STEP1 = "15dfed5a8bc4a1f932357a1de2b3c5ca445a7133"
@@ -90,8 +96,8 @@ class Lab:
         path.mkdir()
         return path
 
-    def run(self, args: list, cwd: Path, env: dict | None = None, raven: Path = RAVEN):
-        return subprocess.run([str(raven), *map(str, args)], cwd=cwd, env=env or self.env, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+    def run(self, args: list, cwd: Path, env: dict | None = None, raven: Path = RAVEN, *, timeout: int = TIMEOUT):
+        return subprocess.run([str(raven), *map(str, args)], cwd=cwd, env=env or self.env, capture_output=True, text=True, errors="replace", timeout=timeout)
 
     def command(self, argv: list, cwd: Path, env: dict | None = None):
         return subprocess.run([str(a) for a in argv], cwd=cwd, env=env or self.env, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
@@ -721,6 +727,286 @@ def i21(lab: Lab) -> None:
     upgraded(lab, project, trees[0])
 
 
+@contextmanager
+def init_child(lab: Lab, project: Path, raven: Path = RAVEN, *, paused: bool = False):
+    with subprocess.Popen(
+        [str(raven), "init"], cwd=project, env=lab.env,
+        stdin=subprocess.PIPE if paused else subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    ) as child:
+        try:
+            yield child
+        finally:
+            if child.poll() is None:
+                child.kill()
+            if not child.stderr.closed:
+                child.communicate(timeout=INIT_TIMEOUT)
+
+
+def finish_init(child, timeout: float = INIT_TIMEOUT):
+    out, err = child.communicate(timeout=timeout)
+    return subprocess.CompletedProcess(child.args, child.returncode, out.decode(), err.decode())
+
+
+def await_init_marker(child, marker: str) -> None:
+    # Read only the marker. Leave both streams available to communicate after release.
+    expected = (marker + "\n").encode()
+    received = b""
+    deadline = time.monotonic() + INIT_TIMEOUT
+    while len(received) < len(expected):
+        ready, _, _ = select.select([child.stderr], [], [], max(0, deadline - time.monotonic()))
+        require(bool(ready), f"timed out waiting for {marker}: {received!r}")
+        data = os.read(child.stderr.fileno(), len(expected) - len(received))
+        require(bool(data), f"child exited before {marker}: {received!r}")
+        received += data
+        require(expected.startswith(received), f"expected {marker}, received {received!r}")
+
+
+def resume_init(child) -> None:
+    child.stdin.write(b"x")
+    child.stdin.flush()
+
+
+@contextmanager
+def project_descriptor(project: Path):
+    fd = os.open(project, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def probe_init_lock(project: Path, marker: str, *, locked: bool) -> None:
+    import fcntl
+
+    with project_descriptor(project) as fd:
+        contended = False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                raise
+            contended = True
+        require(contended == locked, f"{marker}: competing directory lock {'contended' if contended else 'acquired'}")
+        print(f"I22 {marker}: competing directory lock {'contended' if contended else 'acquired'}", flush=True)
+
+
+def ready_init_tree(lab: Lab, project: Path) -> None:
+    require(set(os.listdir(project)) == {".raven", "_apalache-out", "quint-odin"}, "unexpected project entries")
+    storage = project / ".raven"
+    require(set(os.listdir(storage)) == {"_apalache-out"} and not os.listdir(project / "_apalache-out"),
+            "unexpected storage entries")
+    imports = project / "quint-odin"
+    require(set(os.listdir(imports)) == {*IMPORT_NAMES, ".raven-support"}, "unexpected import entries")
+    for name in IMPORT_NAMES:
+        require((imports / name).read_bytes() == import_source(name), f"{name} differs from the repository")
+    require((imports / ".raven-support").read_bytes() == manifest_of(shipped_entries()).encode(), "manifest differs from hashlib")
+    before = snapshot(project, identity=True)
+    storage_before = snapshot(storage, identity=True)
+    r = lab.run(["init", "--check"], project, timeout=INIT_TIMEOUT)
+    require((r.returncode, r.stdout, r.stderr) == (0, "raven init: up to date\n", ""), shown(r))
+    require(snapshot(project, identity=True) == before, "--check changed the project")
+    require(snapshot(storage, identity=True) == storage_before, "--check changed storage")
+
+
+def init_pause_edits() -> list:
+    before_plan = '\t\tplanned, plan_err := support.plan_directory'
+    after_intent = '\t\tswitch {\n\t\tcase step.kind == .Write:'
+    # The scratch copy exits if the driver closes its pipe instead of resuming.
+    pause = '''
+		fmt.eprintln("%s")
+		token: [1]byte
+		if n, _ := os.read(os.stdin, token[:]); n != 1 {return EXIT_FAILURE}
+'''
+    return [
+        ("cli/init.odin", before_plan, (pause % "before plan").lstrip("\n") + before_plan),
+        ("cli/init.odin", after_intent,
+         '\t\tif step.kind == .Record_Intent {' + (pause % "after intent") + '\t\t}\n' + after_intent),
+    ]
+
+
+def paused_init_at_intent(child, project: Path, *, locked: bool) -> None:
+    await_init_marker(child, "before plan")
+    probe_init_lock(project, "before plan", locked=locked)
+    resume_init(child)
+    await_init_marker(child, "after intent")
+    probe_init_lock(project, "after intent", locked=locked)
+    manifest = (project / "quint-odin/.raven-support").read_bytes()
+    require(manifest == manifest_of(shipped_entries(), "writing").encode(), "writing manifest differs from hashlib")
+
+
+def init_exclusion(lab: Lab, paused: Path) -> None:
+    project = lab.project("i22-exclusive")
+    probe_init_lock(project, "before launch", locked=False)
+    with init_child(lab, project, paused, paused=True) as owner:
+        paused_init_at_intent(owner, project, locked=True)
+        with init_child(lab, project) as waiter:
+            other = lab.project("i22-independent")
+            r = lab.run(["init"], other, timeout=INIT_TIMEOUT)
+            require((r.returncode, r.stdout, r.stderr) == (0, FRESH_OUTPUT, ""), shown(r))
+            ready_init_tree(lab, other)
+            resume_init(owner)
+            r = finish_init(owner)
+            require((r.returncode, r.stdout, r.stderr) == (0, FRESH_OUTPUT, ""), shown(r))
+            r = finish_init(waiter)
+            require((r.returncode, r.stdout, r.stderr) == (0, "raven init: up to date\n", ""), shown(r))
+    probe_init_lock(project, "after exit", locked=False)
+    ready_init_tree(lab, project)
+
+
+def init_owner_death(lab: Lab, paused: Path) -> None:
+    project = lab.project("i22-owner-death")
+    with init_child(lab, project, paused, paused=True) as owner:
+        paused_init_at_intent(owner, project, locked=True)
+        owner.kill()
+        r = finish_init(owner)
+        require(r.returncode == -signal.SIGKILL, shown(r))
+    r = lab.run(["init"], project, timeout=INIT_TIMEOUT)
+    require(r.returncode == 0 and r.stderr == "", shown(r))
+    ready_init_tree(lab, project)
+
+
+def init_external_replacement(lab: Lab, paused: Path, kind: str) -> None:
+    project = lab.project(f"i22-replace-{kind}")
+    driver = project / "quint-odin/driver.odin"
+    sentinel = project.parent / "sentinel"
+    sentinel.write_bytes(b"keep me\n")
+    with init_child(lab, project, paused, paused=True) as owner:
+        paused_init_at_intent(owner, project, locked=True)
+        if kind == "file":
+            driver.write_bytes(b"user\n")
+        elif kind == "symlink":
+            driver.symlink_to(sentinel)
+        elif kind == "fifo":
+            os.mkfifo(driver)
+        else:
+            driver.mkdir()
+        entry = snapshot(driver.parent, identity=True)[driver.name]
+        manifest = project / "quint-odin/.raven-support"
+        intent = (manifest.read_bytes(), manifest.stat().st_ino, manifest.stat().st_mtime_ns)
+        resume_init(owner)
+        r = finish_init(owner)
+        require(r.returncode == 1 and r.stderr ==
+                "raven: quint-odin/driver.odin was changed while raven init was running; nothing was overwritten\n", shown(r))
+    before = snapshot(project, identity=True)
+    require(before["quint-odin/driver.odin"] == entry, f"changed {kind} at driver.odin")
+    require((manifest.read_bytes(), manifest.stat().st_ino, manifest.stat().st_mtime_ns) == intent, "changed the writing manifest")
+    r = lab.run(["init"], project, timeout=INIT_TIMEOUT)
+    require(r.returncode == 1 and r.stdout == "" and r.stderr.startswith("refused quint-odin/driver.odin: ")
+            and r.stderr.endswith("raven: nothing was changed\n"), shown(r))
+    require(snapshot(project, identity=True) == before, "refusal changed the project")
+    require(sentinel.read_bytes() == b"keep me\n", "changed the symlink target")
+
+
+def init_without_guard(lab: Lab) -> None:
+    import fcntl
+
+    project = lab.project("i22-read-only")
+    before = snapshot(project, identity=True)
+    with project_descriptor(project) as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        help_result = lab.run(["init", "--help"], project, timeout=INIT_TIMEOUT)
+        require(help_result.returncode == 0 and help_result.stderr == "" and
+                help_result.stdout.startswith("raven init [--check]\n"), shown(help_result))
+        r = lab.run(["init", "--check"], project, timeout=INIT_TIMEOUT)
+        missing = [".raven", "_apalache-out", *(f"quint-odin/{name}" for name in IMPORT_NAMES)]
+        expected = "".join(f"missing {name}\n" for name in missing)
+        expected += "raven: project setup is not current; run raven init\n"
+        require((r.returncode, r.stdout, r.stderr) == (1, "", expected), shown(r))
+        r = lab.run(["init", "--check", "--verify"], project, timeout=INIT_TIMEOUT)
+        require((r.returncode, r.stdout, r.stderr) == (2, "", help_result.stdout), shown(r))
+        require(snapshot(project, identity=True) == before, "help, check or usage changed the project")
+
+    project = lab.project("i22-verify")
+    with project_descriptor(project) as fd:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        r = lab.run(["init", "--verify"], project, timeout=INIT_TIMEOUT)
+        require((r.returncode, r.stdout, r.stderr) == (0, "created raven.json\n", ""), shown(r))
+        before = snapshot(project, identity=True)
+        require(set(before) == {"raven.json"}, "init --verify created more than raven.json")
+        require((project / "raven.json").read_bytes() == b'{\n  "version": 1\n}\n', "unexpected raven.json")
+        r = lab.run(["init", "--verify"], project, timeout=INIT_TIMEOUT)
+        require((r.returncode, r.stdout, r.stderr) == (0, "kept raven.json\n", ""), shown(r))
+        require(snapshot(project, identity=True) == before, "init --verify changed existing raven.json")
+
+
+def init_lock_failures(lab: Lab) -> None:
+    open_directory = '\tfd := posix.open(".", {.DIRECTORY, .CLOEXEC})'
+    binary = cli_mutant(lab, "i22-lock-failure", "cli/init_posix.odin", open_directory,
+                        '\tif posix.getpid() > 0 {return -1, "injected lock failure"}\n' + open_directory)
+    builds = lab.scratch / "i22-failure-builds"
+    env = dict(lab.env, RAVEN_BUILD_ROOT=str(builds))
+    project = lab.project("i22-lock-failure")
+    r = lab.run(["init"], project, env=env, raven=binary, timeout=INIT_TIMEOUT)
+    require((r.returncode, r.stdout, r.stderr) == (1, "", "raven: cannot lock project: injected lock failure\n"), shown(r))
+    require(snapshot(project, identity=True) == {}, "lock failure changed the project")
+
+    project = lab.project("i22-unreadable-root")
+    mode = stat.S_IMODE(project.stat().st_mode)
+    project.chmod(0o300)
+    try:
+        r = lab.run(["init"], project, env=env, timeout=INIT_TIMEOUT)
+    finally:
+        project.chmod(mode)
+    require(r.returncode == 1 and r.stdout == "" and r.stderr.startswith("raven: cannot lock project: "), shown(r))
+    require(snapshot(project, identity=True) == {}, "unreadable project root was changed")
+    print("I22 write/search-only project root refused before mutation", flush=True)
+
+    project = lab.project("i22-unreadable-import")
+    driver = project / "quint-odin/driver.odin"
+    write(driver, "user\n")
+    before = snapshot(project, identity=True)
+    mode = stat.S_IMODE(driver.parent.stat().st_mode)
+    driver.parent.chmod(0)
+    try:
+        r = lab.run(["init"], project, env=env, timeout=INIT_TIMEOUT)
+    finally:
+        driver.parent.chmod(mode)
+    require((r.returncode, r.stdout, r.stderr) == (1, "", "raven: cannot read quint-odin\n"), shown(r))
+    require(snapshot(project, identity=True) == before, "unreadable import was changed or storage created")
+    require(not builds.exists(), "failed init created a build root")
+
+
+def i22(lab: Lab) -> None:
+    paused = cli_with_edits(lab, "i22-paused", init_pause_edits())
+    init_exclusion(lab, paused)
+    control = cli_with_edits(lab, "i22-unlocked", [
+        *init_pause_edits(),
+        ("cli/init.odin", '\tguard, lock_error := lock_init_project()\n'
+         '\tif lock_error != "" {return fail(EXIT_FAILURE, "cannot lock project: %s", lock_error)}\n'
+         '\tdefer unlock_init_project(guard)\n', ""),
+    ])
+    project = lab.project("i22-negative-control")
+    with init_child(lab, project, control, paused=True) as owner:
+        paused_init_at_intent(owner, project, locked=False)
+        resume_init(owner)
+        r = finish_init(owner)
+        require((r.returncode, r.stdout, r.stderr) == (0, FRESH_OUTPUT, ""), shown(r))
+    print("I22 rejected unlocked control: competing acquisition succeeded at both markers", flush=True)
+    init_owner_death(lab, paused)
+    for kind in ("file", "symlink", "fifo", "directory"):
+        init_external_replacement(lab, paused, kind)
+    init_without_guard(lab)
+    init_lock_failures(lab)
+
+
+def i23(lab: Lab) -> None:
+    for round_number in range(1, 51):
+        project = lab.project(f"i23-{round_number}")
+        with ExitStack() as stack:
+            children = [stack.enter_context(init_child(lab, project)) for _ in range(8)]
+            deadline = time.monotonic() + INIT_TIMEOUT
+            results = [finish_init(child, max(0, deadline - time.monotonic())) for child in children]
+        print(f"I23 round {round_number:02d} " + json.dumps([
+            {"child": index, "exit": r.returncode, "stdout": r.stdout, "stderr": r.stderr}
+            for index, r in enumerate(results, 1)
+        ]), flush=True)
+        require(all(r.returncode == 0 and r.stderr == "" for r in results), f"round {round_number} child failure")
+        require(sorted(r.stdout for r in results) == sorted([FRESH_OUTPUT] + ["raven init: up to date\n"] * 7),
+                f"round {round_number} unexpected output")
+        ready_init_tree(lab, project)
+
+
 # ------------------------------------------------------------------ mutation controls
 
 def replace_once(path: Path, old: str, new: str) -> None:
@@ -825,13 +1111,18 @@ def m5(lab: Lab) -> None:
 
 
 def cli_mutant(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
-    """raven built from a copy of the sources with one edit."""
+    return cli_with_edits(lab, name, [(file, old, new)])
+
+
+def cli_with_edits(lab: Lab, name: str, edits: list) -> Path:
+    """raven built from a scratch copy with exactly-once edits."""
     tree = support_tree(lab, name)
     shutil.copytree(ROOT / "cli", tree / "cli", ignore=shutil.ignore_patterns("raven-boot"))
     shutil.copytree(ROOT / "formal", tree / "formal")
     shutil.copytree(ROOT / "ir/args", tree / "ir/args", dirs_exist_ok=True)
     shutil.copy(ROOT / "lean-odin/Audit.lean", tree / "lean-odin/Audit.lean")
-    replace_once(tree / file, old, new)
+    for file, old, new in edits:
+        replace_once(tree / file, old, new)
     binary = tree / "raven"
     r = lab.command([lab.tools["odin"], "build", "cli", "-o:none", f"-out:{binary}"], tree)
     require(r.returncode == 0, shown(r))
@@ -864,7 +1155,9 @@ def reachable(lab: Lab) -> None:
     tlc(lab, "never-refused", [], "neverRefused", True)
 
 
-CASES = {f.__name__.upper(): f for f in (i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i18, i19, i20, i21)}
+CASES = {f.__name__.upper(): f for f in (
+    i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i18, i19, i20, i21, i22, i23,
+)}
 MUTANTS = {"M1": m1, "M2": m2, "M3": m3, "M4": m4, "M5": m5, "M6": m6, "M7": m7, "REACHABLE": reachable}
 
 

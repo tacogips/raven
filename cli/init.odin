@@ -308,6 +308,16 @@ cmd_init :: proc(args: []string) -> int {
 		}
 	}
 
+	if check {return init_project(true)}
+
+	guard, lock_error := lock_init_project()
+	if lock_error != "" {return fail(EXIT_FAILURE, "cannot lock project: %s", lock_error)}
+	defer unlock_init_project(guard)
+	return init_project(false)
+}
+
+@(private = "file")
+init_project :: proc(check: bool) -> int {
 	findings := Init_Findings{make([dynamic]string), make([dynamic]string)}
 	old_copies(&findings)
 	support_links(&findings)
