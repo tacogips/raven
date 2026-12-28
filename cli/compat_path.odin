@@ -22,8 +22,9 @@ py_path :: proc(text: string) -> string {
 
 // Path(a) / b
 path_join :: proc(a, b: string) -> string {
-	if strings.has_prefix(b, "/") {return py_path(b)}
-	return py_path(strings.concatenate({a, "/", b}))
+	if a == "" || strings.has_prefix(b, "/") {return py_path(b)}
+	sep := "" if strings.has_suffix(a, "/") else "/"
+	return py_path(strings.concatenate({a, sep, b}))
 }
 
 // Path.name of a normalized path.

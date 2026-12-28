@@ -385,13 +385,11 @@ build_paths :: proc(action: string, project := ".") -> int {
 	case "home":
 		home, ok := active_home(&x, path)
 		if !ok {return output_setup_failed(x.err)}
-		os.write_string(os.stdout, strings.concatenate({home, "\n"}))
-		return 0
+		return write_stdout(strings.concatenate({home, "\n"}))
 	case "path":
 		policy, ok := policy_dir(&x, path)
 		if !ok {return output_setup_failed(x.err)}
-		os.write_string(os.stdout, strings.concatenate({policy.target, "\n"}))
-		return 0
+		return write_stdout(strings.concatenate({policy.target, "\n"}))
 	case "prepare":
 		if !prepare_paths(&x, system_fs_ops(), path, false) {return output_setup_failed(x.err)}
 		return 0

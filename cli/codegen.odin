@@ -14,6 +14,7 @@ package main
 
 import "core:crypto/sha2"
 import "core:fmt"
+import "core:mem/virtual"
 import "core:os"
 import "core:strings"
 
@@ -121,7 +122,7 @@ value_blocks :: proc(fields: []Exp_Field, separator: string) -> string {
 	blocks := make([]string, len(fields))
 	for f, i in fields {
 		out := strings.builder_make()
-		field_block(&out, Struct_Field{f.name, Json_Data(f.name), f.name, f.info}, strings.concatenate({"q.field_value(row, ", json_quote(f.name), ")"}))
+		field_block(&out, Struct_Field{f.name, Json_Data(f.name), f.info}, strings.concatenate({"q.field_value(row, ", json_quote(f.name), ")"}))
 		blocks[i] = strings.to_string(out)
 	}
 	return strings.join(blocks, separator)
@@ -137,7 +138,6 @@ record_decl :: proc(name: string, fields: []Exp_Field) -> string {
 // err is the complete message; cwd only resolves relative paths.
 codegen_render :: proc(in_: Codegen_Input, cwd: string) -> (files: [2]Output_File, err: string, ok: bool) {
 	g := new(Generator)
-	g.manifest_path = in_.manifest.path
 	files, ok = codegen_generate(g, in_, cwd)
 	if !ok {
 		if g.err == "" {g.err = "codegen: generation failed"}
@@ -254,7 +254,7 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 	all_names := make([]string, len(variables))
 	for v, i in variables {all_names[i] = v.name}
 
-	action_vars := make([dynamic]Json_Data)
+	chosen := make(map[string]bool)
 	action_decl, action_decode: string
 	action, action_is_dict := g.action.(Json_Dict)
 	single, has_var := json_get(action, "var")
@@ -267,7 +267,7 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 			shown := text_of(g, single, "action") or_return
 			return files, die(g, "action var ", shown, " is not declared")
 		}
-		append(&action_vars, Json_Data(v.name))
+		chosen[v.name] = true
 		r := info(g, v.type, "Action") or_return
 		kind := kind_of(g, v.type) or_return
 		is_sum := false
@@ -289,7 +289,8 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 				shown := text_of(g, n, "action") or_return
 				return files, die(g, "action var ", shown, " is not declared")
 			}
-			append(&action_vars, n)
+			if v.name in chosen {continue}
+			chosen[v.name] = true
 			child := info(g, v.type, strings.concatenate({"Action.", v.name})) or_return
 			append(&fields, Exp_Field{v.name, child})
 		}
@@ -303,10 +304,6 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 		return files, die(g, "manifest \"action\" must be {\"var\": name} or {\"vars\": [names]}")
 	}
 
-	chosen := make(map[string]bool)
-	for name in action_vars {
-		if s, is_string := name.(string); is_string {chosen[s] = true}
-	}
 	expected := make([dynamic]Variable)
 	for v in variables {
 		if !chosen[v.name] {append(&expected, v)}
@@ -318,6 +315,9 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 	for v, i in expected {
 		child := info(g, v.type, strings.concatenate({"Expected.", v.name})) or_return
 		exp_fields[i] = Exp_Field{v.name, child}
+	}
+	if action_decl != "" && "Action" in g.decls {
+		return files, die(g, "type name \"Action\" collides with the generated Action declaration")
 	}
 	for pair in g.int_types.entries {
 		if pair.key != "default" && !g.used_paths[pair.key] {
@@ -457,6 +457,27 @@ typecheck_spec :: proc(spec: string) -> (ir: Json_Data, code: int) {
 
 // The former codegen.py: mode is "generate" or "check".
 cmd_codegen :: proc(mode, manifest: string) -> int {
+	// Release per-manifest allocations (IR JSON, parsed structures, rendered source) on return.
+	arena: virtual.Arena
+	if virtual.arena_init_growing(&arena) == nil {
+		defer virtual.arena_destroy(&arena)
+		if context.allocator.procedure == fatal_allocator_proc {
+			faults := cast(^Fatal_Allocator)context.allocator.data
+			saved := faults.backing
+			faults.backing = virtual.arena_allocator(&arena)
+			defer faults.backing = saved
+			return cmd_codegen_in(mode, manifest)
+		}
+		saved_alloc := context.allocator
+		faults := Fatal_Allocator{backing = virtual.arena_allocator(&arena)}
+		context.allocator = fatal_allocator(&faults)
+		defer context.allocator = saved_alloc
+		return cmd_codegen_in(mode, manifest)
+	}
+	return cmd_codegen_in(mode, manifest)
+}
+
+cmd_codegen_in :: proc(mode, manifest: string) -> int {
 	if manifest == "" {return codegen_die("usage: codegen.py generate|check MANIFEST")}
 	if !os.exists(manifest) {return codegen_die("no such manifest: ", manifest)}
 	cwd := working_directory()

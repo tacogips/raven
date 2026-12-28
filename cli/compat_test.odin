@@ -85,10 +85,62 @@ test_prototype_borders :: proc(t: ^testing.T) {
 		"LEAN_EXPORT uint8_t raven_f(void) ;\n",
 		"LEAN_EXPORT uint8_t raven_f(void);\r\n",
 		"LEAN_EXPORT uint8_t raven_f(void); \n",
+		"/*\nLEAN_EXPORT uint8_t raven_f(uint8_t);\n*/\n",
+		"const char *s = \"\nLEAN_EXPORT uint8_t raven_f(uint8_t);\n\";\n",
 	}) {
 		_, _, found := next_prototype(text, 0)
 		testing.expectf(t, !found, "%q", text)
 	}
+	proto, _, ok = next_prototype("/*\nLEAN_EXPORT uint8_t raven_skip(uint8_t);\n*/\nLEAN_EXPORT uint8_t raven_ok(uint8_t);\n", 0)
+	testing.expect(t, ok && proto.name == "raven_ok", "prototype after block comment is found")
+}
+
+@(test)
+test_path_join_root :: proc(t: ^testing.T) {
+	testing.expect_value(t, path_join("/", "x"), "/x")
+	testing.expect_value(t, path_join("//", "x"), "//x")
+	testing.expect_value(t, path_join("", "x"), "x")
+}
+
+@(test)
+test_codegen_scoped_memo_and_action_checks :: proc(t: ^testing.T) {
+	// Two imported modules with identical unqualified alias names must not share a decoder.
+	ir_text := `{"modules":[{"name":"m","declarations":[
+		{"kind":"typedef","name":"a::Item","type":{"kind":"int"}},
+		{"kind":"typedef","name":"a::Items","type":{"kind":"list","elem":{"kind":"const","name":"Item"}}},
+		{"kind":"typedef","name":"b::Item","type":{"kind":"bool"}},
+		{"kind":"typedef","name":"b::Items","type":{"kind":"list","elem":{"kind":"const","name":"Item"}}},
+		{"kind":"var","name":"op","typeAnnotation":{"kind":"int"}},
+		{"kind":"var","name":"xs","typeAnnotation":{"kind":"const","name":"a::Items"}},
+		{"kind":"var","name":"ys","typeAnnotation":{"kind":"const","name":"b::Items"}}
+	]}]}`
+	ir, ir_err := json_loads(ir_text)
+	testing.expect_value(t, ir_err.kind, "")
+	manifest_bytes := transmute([]byte)string(`{"spec":"m.qnt","module":"m","package":"p","prefix":"m","action":{"vars":["op","op"]}}`)
+	m, msg, m_err := read_manifest("p/manifest.json", manifest_bytes)
+	testing.expect_value(t, m_err.kind, "")
+	testing.expect_value(t, msg, "")
+	files, err, ok := codegen_render({m, manifest_bytes, transmute([]byte)string("module m {}"), ir}, "/work")
+	testing.expect(t, ok, err)
+	testing.expect(t, strings.contains(files[0].data, "xs: []i64,"), files[0].data)
+	testing.expect(t, strings.contains(files[0].data, "ys: []bool,"), files[0].data)
+	testing.expect_value(t, strings.count(files[0].data, "    op: i64,"), 1)
+
+	// Single action var with a separate user record named Action must be rejected.
+	collision_ir_text := `{"modules":[{"name":"m","declarations":[
+		{"kind":"typedef","name":"Act","type":{"kind":"sum","fields":{"kind":"row","fields":[{"fieldName":"Go","fieldType":{"kind":"tup","fields":{"kind":"row","fields":[],"other":{"kind":"empty"}}}}],"other":{"kind":"empty"}}}},
+		{"kind":"typedef","name":"Action","type":{"kind":"rec","fields":{"kind":"row","fields":[{"fieldName":"x","fieldType":{"kind":"int"}}],"other":{"kind":"empty"}}}},
+		{"kind":"var","name":"act","typeAnnotation":{"kind":"const","name":"Act"}},
+		{"kind":"var","name":"st","typeAnnotation":{"kind":"const","name":"Action"}}
+	]}]}`
+	collision_ir, col_err := json_loads(collision_ir_text)
+	testing.expect_value(t, col_err.kind, "")
+	col_manifest_bytes := transmute([]byte)string(`{"spec":"m.qnt","module":"m","package":"p","prefix":"m","action":{"var":"act"}}`)
+	cm, cmsg, cm_err := read_manifest("p/manifest.json", col_manifest_bytes)
+	testing.expect_value(t, cm_err.kind, "")
+	testing.expect_value(t, cmsg, "")
+	_, cerr, cok := codegen_render({cm, col_manifest_bytes, transmute([]byte)string("module m {}"), collision_ir}, "/work")
+	testing.expect(t, !cok && strings.contains(cerr, `type name "Action" collides`), cerr)
 }
 
 @(test)

@@ -75,6 +75,7 @@ TEMP_PREFIX :: ".raven-new."
 NOT_OURS :: "not written by raven init; move the directory out of the project"
 NOT_A_DIRECTORY :: "not a directory"
 UNREADABLE_MANIFEST :: "unreadable manifest"
+MANIFEST_TOO_LARGE :: "manifest exceeds size limit"
 EDITED :: "changed or not written by raven init; move it away"
 
 // Pure. wanted is nil when this release does not ship the file.
@@ -360,10 +361,11 @@ refuse_directory :: proc(reason: string, allocator: mem.Allocator) -> (Plan, Err
 
 @(private)
 find_file :: proc(files: []File, name: string) -> (File, bool) {
-	for f in files {
-		if f.path == name {return f, true}
-	}
-	return {}, false
+	idx, found := slice.binary_search_by(files, name, proc(f: File, target: string) -> slice.Ordering {
+		return slice.cmp(f.path, target)
+	})
+	if !found {return {}, false}
+	return files[idx], true
 }
 
 // Plans the steps that turn dir into exactly `files`. Nothing is written.
@@ -487,6 +489,7 @@ plan_directory :: proc(dir: string, files: []File, allocator: mem.Allocator) -> 
 	}
 	final_text, final_err := manifest_text(false, entries[:], allocator)
 	if final_err != .None {return {}, final_err}
+	if len(final_text) > MANIFEST_LIMIT {return refuse_directory(MANIFEST_TOO_LARGE, allocator)}
 
 	if absent {
 		if _, e := append(&steps, Step{kind = .Make_Directory}); e != nil {return {}, .Out_Of_Memory}
@@ -502,6 +505,7 @@ plan_directory :: proc(dir: string, files: []File, allocator: mem.Allocator) -> 
 		}
 		intent_text, text_err := manifest_text(true, intent[:], allocator)
 		if text_err != .None {return {}, text_err}
+		if len(intent_text) > MANIFEST_LIMIT {return refuse_directory(MANIFEST_TOO_LARGE, allocator)}
 		if _, e := append(&steps, Step{kind = .Record_Intent, name = MANIFEST, data = intent_text}); e != nil {return {}, .Out_Of_Memory}
 		for step in changes {
 			if _, e := append(&steps, step); e != nil {return {}, .Out_Of_Memory}

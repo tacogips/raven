@@ -105,11 +105,12 @@ write_code :: proc(b: ^strings.Builder, c: int) {
 	strings.write_bytes(b, bytes[:n])
 }
 
-// p.at is at the opening quote.
+// p.at is at the opening quote. Unescaped strings borrow directly from p.text.
 json_string :: proc(p: ^Json_Parser) -> (result: string, ok: bool) {
 	begin := p.at
 	p.at += 1
-	b := strings.builder_make()
+	b: strings.Builder
+	using_builder := false
 	chunk := p.at
 	n := len(p.text)
 	for {
@@ -120,9 +121,14 @@ json_string :: proc(p: ^Json_Parser) -> (result: string, ok: bool) {
 			json_fail_at(p, "Unterminated string starting at", begin)
 			return "", false
 		}
-		strings.write_string(&b, p.text[chunk:p.at])
 		c := p.text[p.at]
 		if c == '"' {
+			if !using_builder {
+				out := p.text[chunk:p.at]
+				p.at += 1
+				return out, true
+			}
+			strings.write_string(&b, p.text[chunk:p.at])
 			p.at += 1
 			return strings.to_string(b), true
 		}
@@ -130,6 +136,11 @@ json_string :: proc(p: ^Json_Parser) -> (result: string, ok: bool) {
 			json_fail_at(p, "Invalid control character at", p.at)
 			return "", false
 		}
+		if !using_builder {
+			b = strings.builder_make()
+			using_builder = true
+		}
+		strings.write_string(&b, p.text[chunk:p.at])
 		slash := p.at
 		p.at += 1
 		if p.at >= n {

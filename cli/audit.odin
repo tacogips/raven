@@ -122,40 +122,39 @@ audit_file :: proc(mode, file, out: string) -> int {
 	result, is_dict := value.(Json_Dict)
 	if !is_dict {return malformed()}
 	problems, has_problems := json_get(result, "problems")
-	if !has_problems {return malformed()}
-	if json_truthy(problems) {
+	problems_list, problems_is_list := problems.(Json_List)
+	if !has_problems || !problems_is_list {return malformed()}
+	if len(problems_list) > 0 {
 		joined, ok := join_problems(problems)
 		if !ok {return malformed()}
 		return audit_fail(failure, joined)
 	}
 	if mode == "exports" {
 		exports, has_exports := json_get(result, "exports")
-		if !has_exports {return malformed()}
+		if _, exports_is_list := exports.(Json_List); !has_exports || !exports_is_list {return malformed()}
 		text := strings.concatenate({json_dumps(exports, 2), "\n"})
 		if err := encode_error(text); err.kind != "" {return report_uncaught(err)}
 		if err := publish_files({{out, text}}); err.kind != "" {return report_uncaught(err)}
 		return 0
 	}
-	count :: proc(result: Json_Dict, key: string) -> (string, Json_Data, bool) {
+	count :: proc(result: Json_Dict, key: string) -> (string, bool) {
 		value, found := json_get(result, key)
-		text, scalar := json_scalar_text(value)
-		return text, value, found && scalar
+		if !found {return "", false}
+		n, is_int := value.(Json_Number_Int)
+		if !is_int || len(n) == 0 || strings.has_prefix(string(n), "-") {return "", false}
+		return string(n), true
 	}
 	theorems_text: string
-	declarations, _, has_declarations := count(result, "declarations")
+	declarations, has_declarations := count(result, "declarations")
 	if mode == "axioms" {
-		text, number, ok := count(result, "theorems")
-		if !ok {return malformed()}
-		zero := false
-		#partial switch n in number {
-		case Json_Number_Int:
-			zero = n == "0"
-		case f64:
-			zero = n == 0
-		case bool:
-			zero = !n
+		raw, found := json_get(result, "theorems")
+		if !found {return malformed()}
+		if f, is_float := raw.(f64); is_float && f == 0 {
+			return audit_fail(file, " declares no theorems; nothing is proved")
 		}
-		if zero {return audit_fail(file, " declares no theorems; nothing is proved")}
+		text, ok := count(result, "theorems")
+		if !ok {return malformed()}
+		if text == "0" {return audit_fail(file, " declares no theorems; nothing is proved")}
 		theorems_text = text
 	}
 	if !has_declarations {return malformed()}
@@ -165,6 +164,5 @@ audit_file :: proc(mode, file, out: string) -> int {
 		success = strings.concatenate({"definition audit ok: ", file, " (", declarations, " declarations, only propext/Classical.choice/Quot.sound)\n"})
 	}
 	if err := encode_error(success); err.kind != "" {return report_uncaught(err)}
-	os.write_string(os.stdout, success)
-	return 0
+	return write_stdout(success)
 }

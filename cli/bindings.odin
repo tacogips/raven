@@ -78,19 +78,47 @@ C_Prototype :: struct {
 	result, name, params: string,
 }
 
-// The pattern ^LEAN_EXPORT (\S+) (raven_\w+)\(([^)]*)\);$ with multiline anchors and
-// ASCII words, tried at the line starts from `at`. `after` is the end of the match.
+// The pattern ^LEAN_EXPORT (\S+) (raven_\w+)\(([^)]*)\);$ at top-level line starts
+// outside C comments and string/char literals. `after` is the end of the match.
 next_prototype :: proc(text: string, at: int) -> (proto: C_Prototype, after: int, ok: bool) {
 	i := at
-	for i < len(text) {
+	n := len(text)
+	for i < n {
 		if i == 0 || text[i - 1] == '\n' {
 			if p, end, found := prototype_at(text, i); found {return p, end, true}
 		}
-		next := strings.index_byte(text[i:], '\n')
-		if next < 0 {break}
-		i += next + 1
+		c := text[i]
+		if c == '/' && i + 1 < n && text[i + 1] == '*' {
+			i += 2
+			for i + 1 < n && !(text[i] == '*' && text[i + 1] == '/') {i += 1}
+			if i + 1 < n {i += 2} else {i = n}
+			continue
+		}
+		if c == '/' && i + 1 < n && text[i + 1] == '/' {
+			next := strings.index_byte(text[i:], '\n')
+			if next < 0 {break}
+			i += next + 1
+			continue
+		}
+		if c == '"' || c == '\'' {
+			quote := c
+			i += 1
+			for i < n {
+				if text[i] == '\\' && i + 1 < n {
+					i += 2
+					continue
+				}
+				if text[i] == quote {
+					i += 1
+					break
+				}
+				i += 1
+			}
+			continue
+		}
+		i += 1
 	}
-	return {}, len(text), false
+	return {}, n, false
 }
 
 prototype_at :: proc(text: string, at: int) -> (proto: C_Prototype, after: int, ok: bool) {
@@ -129,15 +157,7 @@ Lean_Export :: struct {
 	params:             []string,
 }
 
-// Pure. The former bindings.py after its argument checks.
-bindings_render :: proc(
-	c_text: string,
-	exports: Json_Data,
-	c_name, exports_name, pkg, library: string,
-) -> (
-	text, err: string,
-	ok: bool,
-) {
+parse_exports :: proc(exports: Json_Data) -> (items: []Lean_Export, names: map[string]bool, err: string, ok: bool) {
 	prefixed :: proc(format: string, args: ..any) -> string {
 		return strings.concatenate({BINDINGS_PREFIX, fmt.aprintf(format, ..args)})
 	}
@@ -147,52 +167,81 @@ bindings_render :: proc(
 	}
 	list, is_list := exports.(Json_List)
 	if !is_list || len(list) == 0 {
-		return "", prefixed("module has no @[export] declarations"), false
+		return nil, nil, prefixed("module has no @[export] declarations"), false
 	}
-	items := make([]Lean_Export, len(list))
-	names := make(map[string]bool)
+	items = make([]Lean_Export, len(list))
+	names = make(map[string]bool)
 	for entry, index in list {
 		malformed := prefixed("export table entry %d is malformed", index)
 		dict, is_dict := entry.(Json_Dict)
-		if !is_dict {return "", malformed, false}
+		if !is_dict {return nil, nil, malformed, false}
 		e := &items[index]
 		name_value, has_name := json_get(dict, "export")
 		name, name_ok := name_value.(string)
-		if !has_name || !name_ok {return "", malformed, false}
+		if !has_name || !name_ok {return nil, nil, malformed, false}
 		e.name = name
 		if !is_export_name(name) {
-			return "", prefixed("export name '%s' must match raven_[a-z0-9_]+", name), false
+			return nil, nil, prefixed("export name '%s' must match raven_[a-z0-9_]+", name), false
 		}
 		if is_reserved_export(name) {
-			return "", prefixed("export name '%s' is reserved", name), false
+			return nil, nil, prefixed("export name '%s' is reserved", name), false
 		}
 		if name in names {
-			return "", prefixed("duplicate export name '%s'", name), false
+			return nil, nil, prefixed("duplicate export name '%s'", name), false
 		}
 		names[name] = true
 		params_value, has_params := json_get(dict, "params")
 		params, params_ok := params_value.(Json_List)
-		if !has_params || !params_ok {return "", malformed, false}
+		if !has_params || !params_ok {return nil, nil, malformed, false}
 		lean_value, has_lean := json_get(dict, "lean")
 		lean, lean_ok := json_scalar_text(lean_value)
-		if !has_lean || !lean_ok {return "", malformed, false}
+		if !has_lean || !lean_ok {return nil, nil, malformed, false}
 		e.lean = lean
 		if len(params) == 0 {
-			return "", prefixed("%s (%s) has no parameters; exports must be functions", name, lean), false
+			return nil, nil, prefixed("%s (%s) has no parameters; exports must be functions", name, lean), false
 		}
 		result_value, has_result := json_get(dict, "result")
-		if !has_result {return "", malformed, false}
+		if !has_result {return nil, nil, malformed, false}
 		e.params = make([]string, len(params))
 		for i in 0 ..= len(params) {
 			value := params[i] if i < len(params) else result_value
 			p, p_ok := value.(string)
-			if !p_ok {return "", malformed, false}
+			if !p_ok {return nil, nil, malformed, false}
 			if strings.has_prefix(p, "?") {
-				return "", prefixed("%s (%s) uses a non-scalar type '%s'", name, lean, p[1:]), false
+				return nil, nil, prefixed("%s (%s) uses a non-scalar type '%s'", name, lean, p[1:]), false
 			}
-			if _, known := scalar_type(p); !known {return "", unsupported(p, supported), false}
+			if _, known := scalar_type(p); !known {return nil, nil, unsupported(p, supported), false}
 			if i < len(params) {e.params[i] = p} else {e.result = p}
 		}
+	}
+	return items, names, "", true
+}
+
+// Pure. The former bindings.py after its argument checks.
+bindings_render :: proc(
+	c_text: string,
+	exports: Json_Data,
+	c_name, exports_name, pkg, library: string,
+) -> (
+	text, err: string,
+	ok: bool,
+) {
+	items, names, parse_err, parse_ok := parse_exports(exports)
+	if !parse_ok {return "", parse_err, false}
+	return bindings_render_parsed(c_text, items, names, c_name, exports_name, pkg, library)
+}
+
+bindings_render_parsed :: proc(
+	c_text: string,
+	items: []Lean_Export,
+	names: map[string]bool,
+	c_name, exports_name, pkg, library: string,
+) -> (
+	text, err: string,
+	ok: bool,
+) {
+	prefixed :: proc(format: string, args: ..any) -> string {
+		return strings.concatenate({BINDINGS_PREFIX, fmt.aprintf(format, ..args)})
 	}
 
 	// Second source: the C prototypes.
@@ -334,25 +383,18 @@ bindings_text :: proc(args: []string) -> (text: string, code: int) {
 	if exports_err.kind != "" {return "", report_uncaught(exports_err)}
 	exports, json_err := json_loads(exports_text)
 	if json_err.kind != "" {return "", report_uncaught(json_err)}
-	// The export table is validated before the C file is read.
-	if probe_err, probe_ok := exports_checked(exports); !probe_ok {
-		write_stderr(strings.concatenate({probe_err, "\n"}))
+	// The export table is validated once before the C file is read.
+	items, names, parse_err, parse_ok := parse_exports(exports)
+	if !parse_ok {
+		write_stderr(strings.concatenate({parse_err, "\n"}))
 		return "", EXIT_FAILURE
 	}
 	c_text, c_err := read_text_file(c_file)
 	if c_err.kind != "" {return "", report_uncaught(c_err)}
-	rendered, message, ok := bindings_render(c_text, exports, c_file, exports_file, pkg, library)
+	rendered, message, ok := bindings_render_parsed(c_text, items, names, c_file, exports_file, pkg, library)
 	if !ok {
 		write_stderr(strings.concatenate({message, "\n"}))
 		return "", EXIT_FAILURE
 	}
 	return rendered, 0
-}
-
-// Runs the checks that need only the export table. An empty C text stops bindings_render
-// at the first missing prototype, which is after every such check.
-exports_checked :: proc(exports: Json_Data) -> (err: string, ok: bool) {
-	_, message, rendered := bindings_render("", exports, "", "", "", "")
-	if rendered || strings.has_prefix(message, BINDINGS_PREFIX + "Lean exports ") {return "", true}
-	return message, false
 }

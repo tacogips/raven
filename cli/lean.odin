@@ -252,13 +252,12 @@ lean_preflight :: proc(root, output, file, rel: string, sources, outputs: bool, 
 	return true
 }
 
-// Whether the checked-in file equals the generated one; the difference is printed.
-same_bindings :: proc(checked_in, generated: string) -> bool {
+// Whether the checked-in file equals the generated text; the difference is printed.
+same_bindings :: proc(checked_in, generated_path, generated: string) -> bool {
 	old, old_ok := read_text(checked_in)
-	new_text, new_ok := read_text(generated)
-	if old_ok && new_ok && old == new_text {return true}
+	if old_ok && old == generated {return true}
 	if _, have_diff := find_tool("diff"); have_diff {
-		run({"diff", "-u", checked_in, generated})
+		run({"diff", "-u", checked_in, generated_path})
 	}
 	return false
 }
@@ -273,7 +272,7 @@ cmd_lean :: proc(args: []string) -> int {
 		return audit_file(operand(rest, 0), operand(rest, 1), operand(rest, 2))
 	case "bindings-file":
 		text, code := bindings_text(rest)
-		if code == 0 {os.write_string(os.stdout, text)}
+		if code == 0 {return write_stdout(text)}
 		return code
 	case "prove", "audit", "build", "run", "bindings", "olean":
 	case "", "help", "--help":
@@ -448,7 +447,7 @@ cmd_lean :: proc(args: []string) -> int {
 		return fail(EXIT_FAILURE, "cannot write %s: %s", bindings, err.message)
 	}
 	if check_bindings {
-		if same_bindings(checked_in, bindings) {return 0}
+		if same_bindings(checked_in, bindings, generated) {return 0}
 		fmt.eprintfln("stale: %s; renew it with raven lean bindings --all %s", checked_in, checked_in)
 		return 1
 	}
@@ -463,7 +462,7 @@ cmd_lean :: proc(args: []string) -> int {
 		}
 		return 0
 	}
-	if !same_bindings(checked_in, bindings) {
+	if !same_bindings(checked_in, bindings, generated) {
 		fmt.eprintfln("Review ABI changes and run raven-lean bindings (stale: %s)", checked_in)
 		return 1
 	}

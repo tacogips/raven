@@ -27,6 +27,15 @@ fail :: proc(code: int, format: string, args: ..any) -> int {
 	return code
 }
 
+// Writes text to stdout and fails when the stream rejects or truncates it.
+write_stdout :: proc(text: string) -> int {
+	n, err := os.write_string(os.stdout, text)
+	if err != nil || n != len(text) {
+		return fail(EXIT_FAILURE, "cannot write stdout: %v", err)
+	}
+	return 0
+}
+
 // ---------------------------------------------------------------- tools
 
 // RAVEN_TOOL_<NAME> (dashes become underscores) overrides where a tool is found; tests use

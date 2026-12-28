@@ -43,29 +43,34 @@ interrupted :: proc(x: ^Attempt, m: ^Migration) -> bool {
 
 // Refuse sockets and devices before anything moves; links are not followed.
 scan_tree :: proc(x: ^Attempt, fs: Fs_Ops, directory: string) -> bool {
+	Scanned :: struct {
+		path:  string,
+		kind:  Entry_Kind,
+		errno: int,
+	}
 	names, err := fs.list_dir(fs.data, directory)
 	if err.kind != "" {return raise(x, err)}
-	subdirectories := make([dynamic]string)
-	others := make([dynamic]string)
+	subdirectories := make([dynamic]Scanned)
+	others := make([dynamic]Scanned)
 	for name in names {
 		entry := path_join(directory, name)
 		info, errno := stat_entry(entry, false)
+		item := Scanned{entry, info.kind, errno}
 		if errno == 0 && info.kind == .Directory {
-			append(&subdirectories, entry)
+			append(&subdirectories, item)
 		} else {
-			append(&others, entry)
+			append(&others, item)
 		}
 	}
-	for list in ([][dynamic]string{subdirectories, others}) {
-		for entry in list {
-			info, errno := stat_entry(entry, false)
-			if errno != 0 {return raise(x, os_error(errno, entry))}
-			if info.kind == .Other || info.kind == .Missing {
-				return raise_value(x, "cannot migrate active socket or device: ", entry)
+	for list in ([][dynamic]Scanned{subdirectories, others}) {
+		for item in list {
+			if item.errno != 0 {return raise(x, os_error(item.errno, item.path))}
+			if item.kind == .Other || item.kind == .Missing {
+				return raise_value(x, "cannot migrate active socket or device: ", item.path)
 			}
 		}
 	}
-	for entry in subdirectories {scan_tree(x, fs, entry) or_return}
+	for item in subdirectories {scan_tree(x, fs, item.path) or_return}
 	return true
 }
 
@@ -183,6 +188,12 @@ publish_backup :: proc(x: ^Attempt, m: ^Migration, b: Migration_Backup) -> bool 
 }
 
 migrate_forward :: proc(x: ^Attempt, m: ^Migration, slots: [2][2]string) -> bool {
+	// Reserve rollback bookkeeping before touching the filesystem so recording a move cannot fail.
+	reserve(&m.backups, len(slots))
+	reserve(&m.published, len(slots))
+	reserve(&m.created, len(slots))
+	reserve(&m.links, len(slots))
+	reserve(&m.obstructed, len(slots))
 	// Stash both originals before publishing either link.
 	for slot in slots {
 		source, dest := slot[0], slot[1]

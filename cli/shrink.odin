@@ -141,6 +141,8 @@ split_trace :: proc(s: ^Scanner) -> (trace: Trace_Spans, ok: bool) {
 	if byte_at(s, i) != '{' {return trace, scan_fail(s, "trace is not a JSON object")}
 	i = skip_json_space(s, i + 1)
 	members := make([dynamic]Trace_Member)
+	states := make([dynamic]string)
+	has_states_array := false
 	if byte_at(s, i) != '}' {
 		for {
 			if byte_at(s, i) != '"' {return trace, scan_fail(s, "expected object key")}
@@ -151,7 +153,27 @@ split_trace :: proc(s: ^Scanner) -> (trace: Trace_Spans, ok: bool) {
 			v := skip_json_space(s, key_end)
 			if byte_at(s, v) != ':' {return trace, scan_fail(s, "expected \":\"")}
 			v = skip_json_space(s, v + 1)
-			v_end := scan_value(s, v, 1) or_return
+			v_end: int
+			if key == "states" && !has_states_array && byte_at(s, v) == '[' {
+				j := skip_json_space(s, v + 1)
+				if byte_at(s, j) != ']' {
+					for {
+						e := scan_value(s, j, 2) or_return
+						append(&states, s.text[j:e])
+						j = skip_json_space(s, e)
+						if byte_at(s, j) == ',' {
+							j = skip_json_space(s, j + 1)
+							continue
+						}
+						if byte_at(s, j) == ']' {break}
+						return trace, scan_unexpected(s, j)
+					}
+				}
+				v_end = j + 1
+				has_states_array = true
+			} else {
+				v_end = scan_value(s, v, 1) or_return
+			}
 			append(&members, Trace_Member{key, i, v, v_end})
 			i = skip_json_space(s, v_end)
 			if byte_at(s, i) == ',' {
@@ -177,23 +199,8 @@ split_trace :: proc(s: ^Scanner) -> (trace: Trace_Spans, ok: bool) {
 		seen[m.key] = true
 		if m.key == "states" {states_member = index}
 	}
-	if states_member < 0 || byte_at(s, members[states_member].value_start) != '[' {
+	if states_member < 0 || !has_states_array {
 		return trace, scan_fail(s, "Missing states")
-	}
-	states := make([dynamic]string)
-	j := skip_json_space(s, members[states_member].value_start + 1)
-	if byte_at(s, j) != ']' {
-		for {
-			e := scan_value(s, j, 2) or_return
-			append(&states, s.text[j:e])
-			j = skip_json_space(s, e)
-			if byte_at(s, j) == ',' {
-				j = skip_json_space(s, j + 1)
-				continue
-			}
-			if byte_at(s, j) == ']' {break}
-			return trace, scan_unexpected(s, j)
-		}
 	}
 	trace.members, trace.states = members[:], states[:]
 	return trace, true

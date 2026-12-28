@@ -48,22 +48,28 @@ Int_Types :: struct {
 	fallback: Json_Data,
 }
 
+Key_Cache_Key :: struct {
+	ptr:    rawptr,
+	length: int,
+	scope:  string,
+}
+
 // lifetime: every pointer and map lives in the command arena.
 Generator :: struct {
-	err:           string, // the complete message; "" while generation succeeds
-	manifest_path: string,
-	action:        Json_Data,
-	int_types:     Int_Types,
-	typedefs:      map[string]Json_Data,
-	decls:         map[string]string,
-	decoders:      map[string]string,
-	memo:          map[string]Type_Info,
-	in_progress:   map[string]bool,
-	used_paths:    map[string]bool,
-	uses_entry:    bool,
-	counter:       int,
-	scope:         string,
-	depth:         int,
+	err:         string, // the complete message; "" while generation succeeds
+	action:      Json_Data,
+	int_types:   Int_Types,
+	typedefs:    map[string]Json_Data,
+	decls:       map[string]string,
+	decoders:    map[string]string,
+	memo:        map[string]Type_Info,
+	key_cache:   map[Key_Cache_Key]string,
+	in_progress: map[string]bool,
+	used_paths:  map[string]bool,
+	uses_entry:  bool,
+	counter:     int,
+	scope:       string,
+	depth:       int,
 }
 
 // Records the first failure.
@@ -169,11 +175,6 @@ prim :: proc(g: ^Generator, otype, fn, body: string) -> Type_Info {
 	return Type_Info{otype, fn}
 }
 
-Row_Field :: struct {
-	name: Json_Data,
-	type: Json_Data,
-}
-
 // The field list of a closed row. fieldName and fieldType are read by the callers.
 row_fields :: proc(g: ^Generator, t: Json_Data, path: string) -> (items: Json_List, ok: bool) {
 	fields, found := dict_get(g, t, "fields", "a row type") or_return
@@ -211,28 +212,44 @@ enter_type :: proc(g: ^Generator, path: string) -> bool {
 	return die(g, path, ": Quint type nested deeper than 400")
 }
 
+// Inside a type imported as q::T, unqualified names resolve to q::<name> when present.
+resolve_const_name :: proc(g: ^Generator, name: string) -> string {
+	if !strings.contains(name, "::") && g.scope != "" {
+		scoped := strings.concatenate({g.scope, name})
+		if scoped in g.typedefs {return scoped}
+	}
+	return name
+}
+
 // The structural key of a type. It can report a row error itself.
 key_of :: proc(g: ^Generator, t: Json_Data) -> (key: string, ok: bool) {
 	enter_type(g, "type") or_return
 	defer g.depth -= 1
+	cache_key: Key_Cache_Key
+	cacheable := false
+	if dict, is_dict := t.(Json_Dict); is_dict && len(dict) > 0 {
+		cache_key = Key_Cache_Key{raw_data(dict), len(dict), g.scope}
+		cacheable = true
+		if cached, found := g.key_cache[cache_key]; found {return cached, true}
+	}
 	kind := kind_of(g, t) or_return
 	switch kind {
 	case "int", "bool", "str":
-		return kind, true
+		key = kind
 	case "const":
 		name := dict_need(g, t, "name", "a type") or_return
 		text := text_of(g, name, "a type name") or_return
-		return strings.concatenate({"const:", text}), true
+		key = strings.concatenate({"const:", resolve_const_name(g, text)})
 	case "set", "list":
 		elem := dict_need(g, t, "elem", "a type") or_return
 		inner := key_of(g, elem) or_return
-		return strings.concatenate({kind, "(", inner, ")"}), true
+		key = strings.concatenate({kind, "(", inner, ")"})
 	case "fun":
 		arg := dict_need(g, t, "arg", "a type") or_return
 		arg_key := key_of(g, arg) or_return
 		res := dict_need(g, t, "res", "a type") or_return
 		res_key := key_of(g, res) or_return
-		return strings.concatenate({"fun(", arg_key, ",", res_key, ")"}), true
+		key = strings.concatenate({"fun(", arg_key, ",", res_key, ")"})
 	case "tup", "rec":
 		fields := row_fields(g, t, "tuple" if kind == "tup" else "record") or_return
 		parts := make([]string, len(fields))
@@ -247,15 +264,17 @@ key_of :: proc(g: ^Generator, t: Json_Data) -> (key: string, ok: bool) {
 				parts[i] = strings.concatenate({text, ":", inner_key})
 			}
 		}
-		return strings.concatenate({kind, "(", strings.join(parts, ","), ")"}), true
+		key = strings.concatenate({kind, "(", strings.join(parts, ","), ")"})
+	case:
+		key = strings.concatenate({"?", kind})
 	}
-	return strings.concatenate({"?", kind}), true
+	if cacheable {g.key_cache[cache_key] = key}
+	return key, true
 }
 
 Struct_Field :: struct {
 	fname: string,
 	key:   Json_Data,
-	text:  string,
 	info:  Type_Info,
 }
 
@@ -280,7 +299,7 @@ struct_decl :: proc(g: ^Generator, name: string, fields: Json_List, path: string
 		}
 		inner := field_type(g, f) or_return
 		child := info(g, inner, strings.concatenate({path, ".", text})) or_return
-		infos[i] = Struct_Field{fname, key, text, child}
+		infos[i] = Struct_Field{fname, key, child}
 	}
 	body := strings.builder_make()
 	for f, i in infos {
@@ -327,13 +346,8 @@ info :: proc(g: ^Generator, t: Json_Data, path: string) -> (result: Type_Info, o
 	case "str":
 		return prim(g, "string", "decode_string", "return q.expect_string(v)"), true
 	case "const":
-		// inside a type imported as q::T, unqualified names mean q::<name>
 		name := need_string(g, t, "name", "a type name") or_return
-		full := name
-		if !strings.contains(name, "::") {
-			scoped := strings.concatenate({g.scope, name})
-			if scoped in g.typedefs {full = scoped}
-		}
+		full := resolve_const_name(g, name)
 		definition, found := g.typedefs[full]
 		if !found || !json_truthy(definition) {return {}, die(g, path, ": unknown type ", name)}
 		return named(g, full, definition)

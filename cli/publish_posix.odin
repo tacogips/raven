@@ -82,11 +82,11 @@ follow_links :: proc(path: string) -> (string, int) {
 	return current, int(posix_errno_value(.ELOOP))
 }
 
-temporary_name :: proc(path: string) -> string {
+temporary_name :: proc(path: string, index := 0) -> string {
 	slash := strings.last_index_byte(path, '/')
 	name := path[slash + 1:]
-	if len(name) > 200 {name = name[:200]}
-	return fmt.aprintf("%s.%s.raven-%d", path[:slash + 1], name, int(posix.getpid()))
+	if len(name) > 190 {name = name[:190]}
+	return fmt.aprintf("%s.%s.raven-%d-%d", path[:slash + 1], name, int(posix.getpid()), index)
 }
 
 // Atomically rename without replacing any existing entry.
@@ -137,7 +137,7 @@ publish_files :: proc(files: []Output_File) -> Text_Error {
 			s.direct = true
 			continue
 		}
-		s.temporary = cstr(temporary_name(target))
+		s.temporary = cstr(temporary_name(target, i))
 		s.mode = posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IWGRP, .IROTH, .IWOTH}
 		s.keep_mode = exists
 		if exists {s.mode = info.st_mode - posix.S_IFMT}

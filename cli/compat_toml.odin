@@ -609,7 +609,7 @@ toml_key_value_rule :: proc(p: ^Toml_Parser, doc: ^Toml_Document, pos: int) -> (
 	stem := key[len(key) - 1]
 	parent := toml_concat(doc.header, key[:len(key) - 1])
 	for i in 1 ..< len(key) {
-		cont := toml_concat(doc.header, key[:i])
+		cont := parent[:len(doc.header) + i]
 		// Dotted keys must not redefine an existing table.
 		if toml_flag_is(&doc.flags, cont, .Explicit_Nest) {
 			return 0, toml_fail(p, at, "Cannot redefine namespace ", toml_key_repr(cont))

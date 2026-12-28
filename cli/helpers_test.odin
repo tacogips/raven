@@ -49,6 +49,14 @@ test_publish_files :: proc(t: ^testing.T) {
 	expect_file(t, first, "through")
 	info, lstat_err := os.lstat(at(base, "link"), context.temp_allocator)
 	testing.expect(t, lstat_err == nil && info.type == .Symlink)
+
+	// Two distinct long filenames sharing a 200-byte prefix must not collide on temporary names.
+	prefix := strings.repeat("x", 200, context.temp_allocator)
+	long_a := at(base, strings.concatenate({prefix, "_a"}, context.temp_allocator))
+	long_b := at(base, strings.concatenate({prefix, "_b"}, context.temp_allocator))
+	testing.expect_value(t, publish_files({{long_a, "alpha"}, {long_b, "beta"}}).kind, "")
+	expect_file(t, long_a, "alpha")
+	expect_file(t, long_b, "beta")
 }
 
 @(test)
