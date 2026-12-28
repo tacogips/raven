@@ -340,15 +340,17 @@ cmd_verify :: proc(args: []string) -> int {
 		return fail(EXIT_FAILURE, "private verification runs require POSIX directory handles")
 	}
 	selection := make([dynamic]string)
+	all := false
 	for operand in operands {
 		clean, code := selection_operand(operand)
 		if code != 0 {return code}
 		if clean == "." {
-			clear(&selection)
-			break
+			all = true
+			continue
 		}
 		append(&selection, clean)
 	}
+	if all {clear(&selection)}
 	project, code := load_project(selection[:])
 	if code != 0 {return code}
 	print_inventory(project)

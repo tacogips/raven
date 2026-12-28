@@ -77,14 +77,19 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 			end := min(i, len(text))
 			append(&list, Token{text[start:end], true, start - 1}) or_return
 			i += 1
-		case c == '\'' && language == .Odin:
-			// A rune literal.
-			i += 1
-			for i < len(text) && text[i] != '\'' && text[i] != '\n' {
-				if text[i] == '\\' {i += 1}
+		case c == '\'' && (language == .Odin || language == .Lean):
+			// A rune/character literal; in Lean only consume when a closing quote exists on this line.
+			j := i + 1
+			for j < len(text) && text[j] != '\'' && text[j] != '\n' {
+				if text[j] == '\\' {j += 1}
+				j += 1
+			}
+			if language == .Odin || (j < len(text) && text[j] == '\'') {
+				i = j + 1
+			} else {
+				append(&list, Token{text[i:i + 1], false, i}) or_return
 				i += 1
 			}
-			i += 1
 		case word_byte(c, language):
 			start := i
 			for i < len(text) && (word_byte(text[i], language) || (language == .Lean && text[i] == '\'')) {i += 1}
@@ -137,10 +142,17 @@ scan_quint :: proc(text: string, allocator: mem.Allocator) -> (modules: []Quint_
 	name := ""
 	flush :: proc(out: ^[dynamic]Quint_Module, name: string, actions, values, runs: ^[dynamic]string, allocator: mem.Allocator) -> mem.Allocator_Error {
 		m := Quint_Module{name = name}
+		committed := false
+		defer if !committed {
+			delete(m.actions, allocator)
+			delete(m.values, allocator)
+			delete(m.runs, allocator)
+		}
 		m.actions = clone_strings(actions[:], allocator) or_return
 		m.values = clone_strings(values[:], allocator) or_return
 		m.runs = clone_strings(runs[:], allocator) or_return
 		append(out, m) or_return
+		committed = true
 		clear(actions)
 		clear(values)
 		clear(runs)
@@ -215,7 +227,19 @@ scan_lean :: proc(text: string, allocator: mem.Allocator) -> (file: Lean_File, e
 	exports := make([dynamic]string, allocator) or_return
 	published := false
 	defer if !published {delete(exports)}
+	attr_depth := 0
 	for t, i in list {
+		if is_word(t, "[") && i > 0 && (is_word(list[i - 1], "@") || is_word(list[i - 1], "attribute")) {
+			attr_depth += 1
+			continue
+		}
+		if attr_depth > 0 {
+			if is_word(t, "[") {
+				attr_depth += 1
+			} else if is_word(t, "]") {
+				attr_depth -= 1
+			}
+		}
 		if is_word(t, "theorem") {file.theorem = true}
 		if is_word(t, "namespace") && file.namespace == "" && i + 1 < len(list) {
 			// A dotted name is one word followed by dots and words without blanks.
@@ -228,7 +252,7 @@ scan_lean :: proc(text: string, allocator: mem.Allocator) -> (file: Lean_File, e
 			file.namespace = text[list[i + 1].start:end]
 		}
 		// `export raven_x` inside an attribute list: the word after `export` starts with raven_.
-		if is_word(t, "export") && i + 1 < len(list) && strings.has_prefix(list[i + 1].text, "raven_") {
+		if attr_depth > 0 && is_word(t, "export") && i + 1 < len(list) && strings.has_prefix(list[i + 1].text, "raven_") {
 			if !contains(exports[:], list[i + 1].text) {
 				append(&exports, list[i + 1].text) or_return
 			}

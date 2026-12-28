@@ -252,6 +252,22 @@ lean_preflight :: proc(root, output, file, rel: string, sources, outputs: bool, 
 	return true
 }
 
+// Whether the checked-in file equals the generated text; on mismatch prints diff -u via a temp file.
+same_bindings_text :: proc(checked_in, diff_dir, diff_name, generated: string) -> bool {
+	old, old_ok := read_text(checked_in)
+	if old_ok && old == generated {return true}
+	if _, have_diff := find_tool("diff"); have_diff {
+		if tmp_dir, tmp_err := os.make_directory_temp(diff_dir, "bindings.", context.allocator); tmp_err == nil {
+			defer os.remove_all(tmp_dir)
+			tmp_file := join_path(tmp_dir, diff_name)
+			if publish_files({{tmp_file, generated}}).kind == "" {
+				run({"diff", "-u", checked_in, tmp_file})
+			}
+		}
+	}
+	return false
+}
+
 // Whether the checked-in file equals the generated text; the difference is printed.
 same_bindings :: proc(checked_in, generated_path, generated: string) -> bool {
 	old, old_ok := read_text(checked_in)
@@ -443,13 +459,13 @@ cmd_lean :: proc(args: []string) -> int {
 	if generated_code != 0 {
 		return generated_code
 	}
-	if err := publish_files({{bindings, generated}}); err.kind != "" {
-		return fail(EXIT_FAILURE, "cannot write %s: %s", bindings, err.message)
-	}
 	if check_bindings {
-		if same_bindings(checked_in, bindings, generated) {return 0}
+		if same_bindings_text(checked_in, out, basename(bindings), generated) {return 0}
 		fmt.eprintfln("stale: %s; renew it with raven lean bindings --all %s", checked_in, checked_in)
 		return 1
+	}
+	if err := publish_files({{bindings, generated}}); err.kind != "" {
+		return fail(EXIT_FAILURE, "cannot write %s: %s", bindings, err.message)
 	}
 	if command == "bindings" {
 		// A new project has no lean-odin directory yet. An explicit RAVEN_LEAN_BINDINGS keeps

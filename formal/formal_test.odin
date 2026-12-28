@@ -48,11 +48,11 @@ f2_lean_scanner :: proc(t: ^testing.T) {
 	arena: virtual.Arena
 	a := test_arena(&arena)
 	defer virtual.arena_destroy(&arena)
-	quiet := "/- outer /- theorem nested -/ theorem still -/\ndef s := \"theorem in a string\"\n-- theorem in a comment\ndef t' := 1\nexport Foo (bar)\n"
+	quiet := "/- outer /- theorem nested -/ theorem still -/\ndef s := \"theorem in a string\"\n-- theorem in a comment\ndef t' := 1\nexport Foo (bar)\nexport raven_math (add)\n"
 	f, _ := scan_lean(quiet, a)
 	testing.expect(t, !f.theorem)
 	testing.expect_value(t, len(f.exports), 0)
-	loud := "namespace Verified.Core\n@[export raven_a]\ndef a := 1\n@[inline, export raven_b]\ndef b := 2\nattribute [export raven_c] c\ntheorem x : True := trivial\n"
+	loud := "namespace Verified.Core\ndef quote : Char := '\"'\n@[export raven_a]\ndef a := 1\n@[inline, export raven_b]\ndef b := 2\nattribute [export raven_c] c\ntheorem x : True := trivial\n"
 	g, _ := scan_lean(loud, a)
 	testing.expect(t, g.theorem)
 	testing.expect_value(t, g.namespace, "Verified.Core")
@@ -443,4 +443,35 @@ f8_allocation_failures :: proc(t: ^testing.T) {
 		testing.expect(t, ok == !failing.failed)
 		testing.expect(t, ok || len(s.states) == 0)
 	}
+}
+
+@(test)
+f9_regressions :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	a := test_arena(&arena)
+	defer virtual.arena_destroy(&arena)
+	// Selecting an unmatched trace by file path must preserve its unresolved finding.
+	sources := []Source{
+		{path = "specs/m.qnt", kind = .Quint, text = "module m { action init = true action step = true val safe = true }"},
+		{path = "regression/bad.itf.json", kind = .Trace},
+		// Extraction naming `lib` must not match an Odin file in descendant package `lib/child`.
+		{path = "lib/child/main.odin", kind = .Odin, text = "package child\n"},
+		{path = "specs/ext.qnt", kind = .Quint, text = "// raven-ir extract-quint (raven-ir/1 quint)\n// source: lib\nmodule ext {}\n"},
+	}
+	plan, problems, err := discover(sources, {}, {"specs/m.qnt", "regression/bad.itf.json"}, a)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	testing.expect_value(t, len(problems), 0)
+	testing.expect_value(t, len(plan.unresolved), 1)
+	if len(plan.unresolved) == 1 {
+		testing.expect_value(t, plan.unresolved[0].path, "regression")
+	}
+
+	full_plan, full_problems, full_err := discover(sources, {}, {}, a)
+	testing.expect_value(t, full_err, mem.Allocator_Error.None)
+	testing.expect_value(t, len(full_problems), 0)
+	found_missing := false
+	for f in full_plan.unresolved {
+		if f.path == "specs/ext.qnt" && f.of == .Extraction {found_missing = true}
+	}
+	testing.expect(t, found_missing, "descendant package must not satisfy missing extraction source")
 }

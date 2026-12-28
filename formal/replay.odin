@@ -198,9 +198,34 @@ checked_traces :: proc(w: ^Work) -> mem.Allocator_Error {
 		}
 		if target < 0 {
 			dir := path_dir(s.path)
-			if !has(lost[:], dir) {
+			found_idx := -1
+			for existing, idx in lost {
+				if existing == dir {
+					found_idx = idx
+					break
+				}
+			}
+			if found_idx < 0 {
 				append(&lost, dir) or_return
-				unresolved(w, dir, "traces that no replay program is known for; say it under traces in raven.json") or_return
+				finding_inputs := make([dynamic]string, w.allocator) or_return
+				append(&finding_inputs, s.path) or_return
+				append(&w.unresolved, Finding{
+					path   = dir,
+					reason = "traces that no replay program is known for; say it under traces in raven.json",
+					of     = .Setup,
+					inputs = finding_inputs[:],
+				}) or_return
+			} else {
+				// Attach additional unmatched trace paths so file-level selection matches them.
+				for &f in w.unresolved {
+					if f.path == dir && f.of == .Setup && len(f.inputs) > 0 {
+						extra := make([]string, len(f.inputs) + 1, w.allocator) or_return
+						copy(extra, f.inputs)
+						extra[len(f.inputs)] = s.path
+						f.inputs = extra
+						break
+					}
+				}
 			}
 			continue
 		}
