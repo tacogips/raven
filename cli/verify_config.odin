@@ -77,21 +77,29 @@ positive_of :: proc(r: ^Reader, where_at: string, value: q.Json_Value) -> int {
 // A path below the root that names something of the right sort.
 @(private = "file")
 path_of :: proc(r: ^Reader, where_at, path: string, sort: Sort) -> string {
-	clean := strings.trim_suffix(strings.trim_prefix(path, "./"), "/")
-	switch {
-	case clean == "" || is_absolute(path):
+	if path == "" || is_absolute(path) {
 		complain(r, where_at, fmt.aprintf("not a path below the root: %q", path))
 		return ""
 	}
-	rest := clean
+	pieces := make([dynamic]string)
+	rest := path
 	for {
 		piece, more := strings.split_iterator(&rest, "/")
 		if !more {break}
-		if piece == ".." {
+		switch piece {
+		case "", ".":
+		case "..":
 			complain(r, where_at, fmt.aprintf("not a path below the root: %q", path))
 			return ""
+		case:
+			append(&pieces, piece)
 		}
 	}
+	if len(pieces) == 0 {
+		complain(r, where_at, fmt.aprintf("not a path below the root: %q", path))
+		return ""
+	}
+	clean := strings.join(pieces[:], "/")
 	right := false
 	switch sort {
 	case .Any:

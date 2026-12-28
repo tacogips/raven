@@ -124,8 +124,11 @@ init_verify :: proc() -> int {
 	text := strings.builder_make()
 	strings.write_string(&text, "{\n  \"version\": 1")
 	paths := make([dynamic]string)
+	seen := make(map[string]bool)
 	for f in plan.unresolved {
-		if !slice.contains(paths[:], f.path) {append(&paths, f.path)}
+		if f.path in seen {continue}
+		seen[f.path] = true
+		append(&paths, f.path)
 	}
 	if len(paths) > 0 {
 		strings.write_string(&text, ",\n  \"skip\": {")

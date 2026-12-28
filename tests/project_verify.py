@@ -751,7 +751,7 @@ def m3(lab: Lab) -> None:
 
 
 def m4(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m4", "cli/lean.odin", "if same_bindings(checked_in, bindings) {return 0}", "if true {return 0}")
+    tree = mutant_tree(lab, "m4", "cli/lean.odin", "if same_bindings_text(checked_in, out, basename(bindings), generated) {return 0}", "if true {return 0}")
     caught(p2, binary(lab, tree), "P2")
 
 

@@ -53,17 +53,25 @@ apalache_path :: proc(path: string) -> bool {
 }
 
 // Adds a regular file of the project to the candidates, or the reason it is none.
-candidate :: proc(path: string, files: ^[dynamic]string, outside: ^Outside) {
-	if apalache_path(path) {return}
+candidate :: proc(path: string, files: ^[dynamic]string, outside: ^Outside) -> int {
+	if apalache_path(path) {return 0}
 	if top, dot := dot_directory(path); dot {
-		if top == ".git" || top == ".raven" || strings.has_suffix(top, "/.raven") || strings.has_suffix(top, "/.git") {return}
+		if top == ".git" || top == ".raven" || strings.has_suffix(top, "/.raven") || strings.has_suffix(top, "/.git") {return 0}
 		if formal_name(path) {outside.dot_top[top] = true}
-		return
+		return 0
 	}
-	if strings.has_prefix(basename(path), ".") {return}
+	if strings.has_prefix(basename(path), ".") {return 0}
 	info, errno := stat_entry(path, true)
-	if errno != 0 || info.kind != .Regular {return} // absent, a linked directory or special
+	if errno != 0 {
+		if is_missing_errno(errno) {return 0}
+		when ODIN_OS != .Windows {
+			if errno == errno_not_directory() {return 0}
+		}
+		return fail(EXIT_FAILURE, "cannot inspect %s: %s", path, os_error(errno, path).message)
+	}
+	if info.kind != .Regular {return 0} // a linked directory or special
 	append(files, path)
+	return 0
 }
 
 nested_checkout :: proc(outside: ^Outside, path: string) {
@@ -96,7 +104,7 @@ git_files :: proc(files: ^[dynamic]string, outside: ^Outside) -> int {
 				nested_checkout(outside, strings.trim_suffix(path, "/"))
 				continue
 			}
-			candidate(path, files, outside)
+			if code = candidate(path, files, outside); code != 0 {return code}
 		}
 	}
 	return 0
@@ -116,7 +124,7 @@ walk_project :: proc(dir: string, files: ^[dynamic]string, outside: ^Outside) ->
 			if code := walk_project(rel, files, outside); code != 0 {return code}
 			continue
 		}
-		candidate(rel, files, outside)
+		if code := candidate(rel, files, outside); code != 0 {return code}
 	}
 	return 0
 }

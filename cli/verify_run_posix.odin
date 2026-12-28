@@ -44,15 +44,15 @@ append_log :: proc(log: string, text: string) -> bool {
 }
 
 @(private = "file")
-trace_files :: proc(dir: string) -> []string {
+trace_files :: proc(dir: string) -> (files: []string, err: os.Error) {
 	out := make([dynamic]string)
-	infos, err := os.read_directory_by_path(dir, -1, context.allocator)
-	if err != nil {return out[:]}
+	infos, read_err := os.read_directory_by_path(dir, -1, context.allocator)
+	if read_err != nil {return nil, read_err}
 	for info in infos {
 		if strings.has_suffix(info.name, ".itf.json") {append(&out, join_path(dir, info.name))}
 	}
 	slice.sort(out[:])
-	return out[:]
+	return out[:], nil
 }
 
 // A run that is only an assertion leaves a trace whose vars array is empty. ok is false
@@ -80,10 +80,14 @@ with_traces :: proc(step: Step, log: string) -> (argv: []string, message: string
 	out := make([dynamic]string)
 	append(&out, ..step.argv)
 	for dir in step.runner_traces {
-		append(&out, ..trace_files(dir))
+		files, err := trace_files(dir)
+		if err != nil {return nil, fmt.aprintf("cannot read trace directory %s: %v", dir, err)}
+		append(&out, ..files)
 	}
 	if step.run_traces != "" {
-		for path in trace_files(step.run_traces) {
+		files, err := trace_files(step.run_traces)
+		if err != nil {return nil, fmt.aprintf("cannot read trace directory %s: %v", step.run_traces, err)}
+		for path in files {
 			empty, ok := stateless(path)
 			if !ok {return nil, fmt.aprintf("unreadable trace of a run: %s", path)}
 			if empty {
@@ -173,7 +177,12 @@ after_step :: proc(r: ^Run, p: ^Running, code: int) -> (done: bool, part_code: i
 	step := p.steps[p.next]
 	if code != 0 {return true, code}
 	if step.count_dir != "" {
-		found := len(trace_files(step.count_dir))
+		files, err := trace_files(step.count_dir)
+		if err != nil {
+			append_log(p.log, fmt.aprintf("cannot read trace directory %s: %v\n", step.count_dir, err))
+			return true, EXIT_FAILURE
+		}
+		found := len(files)
 		if (step.count < 0 && found == 0) || (step.count >= 0 && found != step.count) {
 			expected := "at least 1" if step.count < 0 else fmt.aprint(step.count)
 			append_log(p.log, fmt.aprintf("Incomplete trace set: found %d, expected %s\n", found, expected))

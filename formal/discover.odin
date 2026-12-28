@@ -123,6 +123,7 @@ Finding :: struct {
 	path:   string,
 	reason: string,
 	of:     Part_Kind, // unresolved: the renewal it concerns, .Setup for none
+	inputs: []string,  // optional contributing paths (e.g. unmatched traces grouped by directory)
 }
 
 Plan :: struct {
@@ -260,7 +261,7 @@ problem :: proc(w: ^Work, path, reason: string) -> mem.Allocator_Error {
 
 @(private)
 unresolved :: proc(w: ^Work, path, reason: string, of := Part_Kind.Setup) -> mem.Allocator_Error {
-	append(&w.unresolved, Finding{path, reason, of}) or_return
+	append(&w.unresolved, Finding{path = path, reason = reason, of = of}) or_return
 	return nil
 }
 
@@ -493,8 +494,13 @@ lean_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		paths := make([dynamic]string, w.allocator) or_return
 		for module in s.imports {
 			if is_standard_module(module) {continue}
-			slashed, _ := strings.replace_all(module, ".", "/", w.allocator)
-			append(&paths, cat(w.allocator, slashed, ".lean") or_return) or_return
+			buf := make([]byte, len(module) + len(".lean"), w.allocator) or_return
+			copy(buf, transmute([]byte)module)
+			for &b in buf[:len(module)] {
+				if b == '.' {b = '/'}
+			}
+			copy(buf[len(module):], ".lean")
+			append(&paths, string(buf)) or_return
 		}
 		if entry >= 0 {
 			info.root = w.config.lean_roots[entry].value
@@ -648,7 +654,10 @@ extraction_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		}
 		source_found := false
 		for other in w.sources {
-			if other.kind == .Odin && e.source != "" && under(other.path, e.source) {source_found = true}
+			if other.kind == .Odin && e.source != "" && (path_dir(other.path) == e.source || other.path == e.source) {
+				source_found = true
+				break
+			}
 		}
 		if !source_found {
 			unresolved(w, s.path, cat(w.allocator, "its source is missing: ", e.source) or_return, .Extraction) or_return
@@ -776,7 +785,17 @@ findings_in :: proc(items: []Finding, selection: []string, allocator: mem.Alloca
 	for f in items {
 		keep := len(selection) == 0
 		for operand in selection {
-			if under(f.path, operand) {keep = true}
+			if under(f.path, operand) {
+				keep = true
+				break
+			}
+			for input in f.inputs {
+				if under(input, operand) {
+					keep = true
+					break
+				}
+			}
+			if keep {break}
 		}
 		if keep {append(&list, f) or_return}
 	}
