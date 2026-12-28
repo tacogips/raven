@@ -968,6 +968,13 @@ def init_lock_failures(lab: Lab) -> None:
 
 
 def i22(lab: Lab) -> None:
+    # Cross-target typechecking accepts either spelling of the Win32 namespace.
+    source = (ROOT / "cli/init_windows.odin").read_text()
+    format_literal = re.search(r'\bname := fmt\.aprintf\(("(?:\\.|[^"\\])*")', source)
+    require(format_literal is not None, "Windows init mutex name format was not found")
+    name = json.loads(format_literal[1]) % (1, 2, 3)
+    require(name == r"Local\RavenInit-0000000000000001-00000000000000020000000000000003",
+            f"invalid Windows init mutex name {name!r}")
     paused = cli_with_edits(lab, "i22-paused", init_pause_edits())
     init_exclusion(lab, paused)
     control = cli_with_edits(lab, "i22-unlocked", [

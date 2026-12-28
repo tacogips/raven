@@ -37,7 +37,7 @@ lock_init_project :: proc() -> (win32.HANDLE, string) {
 	identity, err := init_directory_identity()
 	if err != "" {return nil, err}
 	file_id := transmute([2]u64)identity.FileId.Identifier
-	name := fmt.aprintf("Local:\\RavenInit-%016x-%016x%016x", identity.VolumeSerialNumber, file_id[0], file_id[1])
+	name := fmt.aprintf("Local\\RavenInit-%016x-%016x%016x", identity.VolumeSerialNumber, file_id[0], file_id[1])
 	mutex := create_init_mutex(nil, false, win32.utf8_to_wstring(name))
 	if mutex == nil {return nil, init_lock_win_error("CreateMutexW")}
 
