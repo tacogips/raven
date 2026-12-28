@@ -76,16 +76,18 @@ run_steps :: proc(steps: []Step) -> (failed: bool, output: string) {
 // lean chooses between the two extraction commands; args are the operands after --all.
 cmd_renew :: proc(kind: formal.Part_Kind, lean: bool, args: []string) -> int {
 	selection := make([dynamic]string)
+	all := false
 	for operand in args {
 		if strings.has_prefix(operand, "-") {return fail(EXIT_USAGE, "unknown option %s", operand)}
 		clean, code := selection_operand(operand)
 		if code != 0 {return code}
 		if clean == "." {
-			clear(&selection)
-			break
+			all = true
+			continue
 		}
 		append(&selection, clean)
 	}
+	if all {clear(&selection)}
 	project, code := load_project(selection[:])
 	if code != 0 {return code}
 	parts := make([dynamic]formal.Part)
@@ -94,10 +96,10 @@ cmd_renew :: proc(kind: formal.Part_Kind, lean: bool, args: []string) -> int {
 	}
 	unresolved := 0
 	for f in project.plan.unresolved {
-		if f.of == kind {
-			fmt.eprintfln("unresolved %s: %s", f.path, f.reason)
-			unresolved += 1
-		}
+		if f.of != kind {continue}
+		if kind == .Extraction && strings.has_suffix(f.path, ".lean") != lean {continue}
+		fmt.eprintfln("unresolved %s: %s", f.path, f.reason)
+		unresolved += 1
 	}
 	if len(parts) == 0 {
 		return fail(EXIT_FAILURE, "nothing to renew under %s", selection_text(selection[:]))
@@ -128,7 +130,12 @@ cmd_renew :: proc(kind: formal.Part_Kind, lean: bool, args: []string) -> int {
 		}
 		for file in files {
 			data, err := os.read_entire_file(file.path, context.allocator)
-			same := err == nil && file.existed && string(data) == string(file.before)
+			if err != nil {
+				fail(EXIT_FAILURE, "cannot read renewed %s: %v", file.path, err)
+				failed += 1
+				continue
+			}
+			same := file.existed && string(data) == string(file.before)
 			fmt.printfln("%s %s", "current" if same else "updated", file.path)
 		}
 	}

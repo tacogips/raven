@@ -44,6 +44,11 @@ run_captured :: proc(argv: []string, env: []string = nil) -> (result: Captured, 
 	os.close(out_write)
 	os.close(err_write)
 	if start_err != nil {return {}, os_error(errno_of(start_err), argv[0])}
+	when ODIN_OS == .Linux {
+		defer if process.handle != max(uintptr) {
+			posix.close(posix.FD(process.handle))
+		}
+	}
 
 	streams: [2][dynamic]byte
 	polled := [2]posix.pollfd {
