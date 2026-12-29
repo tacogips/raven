@@ -17,7 +17,7 @@ project. PATH selects files or directories below the root. --list only prints wh
 Exit 0 all passed; 1 a part failed or was blocked, something is unresolved or nothing was found;
 2 usage or an invalid raven.json.
 raven.json holds what the sources do not say; "raven init --verify" writes one.
-RAVEN_KEEP_TEST_SCRATCH=1 keeps the run directory below .raven.`
+RAVEN_KEEP_TEST_SCRATCH=1 keeps the run directory in the output directory.`
 
 NOTE_STARTER :: "raven: no raven.json: only the starter steps run; raven verify . checks the project"
 
@@ -236,18 +236,16 @@ run_project :: proc(project: Project, selection: []string, jobs: int) -> int {
 	if listed_count(plan) == 0 {
 		return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection))
 	}
-	if code := build_paths("prepare"); code != 0 {return code}
-	if !mkdir_p(".raven") {return fail(EXIT_FAILURE, "cannot create .raven")}
+	out, setup_code := use_output()
+	if setup_code != 0 {return setup_code}
 	for p in plan.parts {
 		if p.kind == .Proof || p.kind == .Definitions || p.kind == .Bindings || (p.kind == .Vectors && p.lean) {
 			if code := use_mise_lean(); code != 0 {return code}
 			break
 		}
 	}
-	dir, dir_err := os.make_directory_temp(".raven", "verify.", context.allocator)
-	if dir_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under .raven: %v", dir_err)}
-	// The directory is named relative to the root, whatever the temporary call returned.
-	dir = join_path(".raven", basename(dir))
+	dir, dir_err := os.make_directory_temp(out.dir, "verify.", context.allocator)
+	if dir_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), dir_err)}
 	results, completed := run_plan(plan, dir, jobs)
 	if !completed {return EXIT_FAILURE}
 	passed, failed, blocked := 0, 0, 0
@@ -267,7 +265,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int) -> int {
 	for r, i in results {
 		p := plan.parts[i]
 		if r.state == .Failed {
-			fmt.printfln("failed %s: exit %d, log %s", part_label(plan, i), r.code, r.log)
+			fmt.printfln("failed %s: exit %d, log %s", part_label(plan, i), r.code, shown_path(out, r.log))
 			if p.renew != "" {fmt.printfln("  renew: %s", p.renew)}
 		}
 		if r.state == .Blocked {

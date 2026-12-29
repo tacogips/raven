@@ -9,6 +9,7 @@ errno_value_denied :: proc() -> int {return int(posix_errno_value(.EACCES))}
 
 // Runs argv with env (nil: inherited), drains both streams together and reaps the child.
 run_captured :: proc(argv: []string, env: []string = nil) -> (result: Captured, err: Text_Error) {
+	export_output()
 	path_value := os.get_env_alloc("PATH", context.allocator)
 	if env != nil {
 		for entry in env {

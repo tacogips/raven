@@ -36,15 +36,13 @@ UNUSED_LEAN = ["lean-odin/Audit.lean", "lean-odin/audit_axioms.py", "lean-odin/b
 UNUSED_FILE = "raven does not read it; it may be removed"
 UNUSED_TREE = "tool files of another raven version; it may be removed"
 
-FRESH_OUTPUT = """created .raven
-created _apalache-out
-created quint-odin/.gitignore
+FRESH_OUTPUT = """created quint-odin/.gitignore
 created quint-odin/contract.odin
 created quint-odin/driver.odin
 created quint-odin/itf.odin
 created quint-odin/json_strict.odin
 created quint-odin/replay.odin
-raven init: 8 changes
+raven init: 6 changes
 """
 IMPORT_NAMES = [".gitignore", "contract.odin", "driver.odin", "itf.odin", "json_strict.odin", "replay.odin"]
 NOTE = "note: vendor/raven/quint-odin is a second copy; one program must import only one of them\n"
@@ -135,6 +133,12 @@ def import_source(name: str) -> bytes:
     return b"*\n" if name == ".gitignore" else (ROOT / "quint-odin" / name).read_bytes()
 
 
+def computed_output(project: Path, root: Path | str) -> Path:
+    resolved = project.resolve()
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", resolved.name)[:64].strip(".-") or "project"
+    return Path(root).resolve() / f"{slug}-{hashlib.sha256(os.fsencode(resolved)).hexdigest()[:16]}"
+
+
 def manifest_of(entries: dict, state: str = "ready") -> str:
     lines = sorted((name, digest) for name, digests in entries.items() for digest in digests)
     return f"raven-support 1\nstate {state}\n" + "".join(f"{digest} {name}\n" for name, digest in lines)
@@ -179,7 +183,7 @@ def i2(lab: Lab) -> None:
         if path:
             env["PATH"] = path
         r = lab.run(["init", "--check"], project, env)
-        lines = ["missing .raven", "missing _apalache-out"] + [f"missing quint-odin/{n}" for n in IMPORT_NAMES]
+        lines = [f"missing quint-odin/{n}" for n in IMPORT_NAMES]
         require(r.returncode == 1 and r.stdout == "" and r.stderr == "\n".join(lines) + "\nraven: project setup is not current; run raven init\n", shown(r))
         require(snapshot(project) == {} and snapshot(builds) == {}, "--check created something")
 
@@ -216,7 +220,7 @@ def i3(lab: Lab) -> None:
     require(str(ROOT) not in text and str(lab.scratch) not in text, "init output names a path outside the project")
     publish(lab, project)
     paths = tool_list()
-    support = project / ".raven/support"
+    support = computed_output(project, lab.env["RAVEN_BUILD_ROOT"]) / "support"
     require(os.listdir(support) == [tool_digest(paths)], f"tool tree names {os.listdir(support)}")
     tree = support / tool_digest(paths)
     found = sorted(str(p.relative_to(tree)) for p in tree.rglob("*") if p.is_file())
@@ -297,6 +301,7 @@ def layout(lab: Lab, kind: str) -> Path:
 
 def layout_case(lab: Lab, kind: str, raven: Path = RAVEN) -> None:
     project = layout(lab, kind)
+    lab.ok(["builds", "prepare"], project, raven=raven)
     before = snapshot(project, skip=(".raven", "_apalache-out"))
     r = lab.ok(["init"], project, raven=raven)
     after = snapshot(project, skip=(".raven", "_apalache-out"))
@@ -469,7 +474,8 @@ def i11(lab: Lab) -> None:
         r = lab.ok(["init"], project, raven=installation / "raven")
         require(r.stdout == FRESH_OUTPUT, shown(r))
         r = publish(lab, project, raven=installation / "raven")
-        require(IR_WORKER_ERROR in r.stderr and (project / ".raven/support").is_dir(), shown(r))
+        output = computed_output(project, lab.env["RAVEN_BUILD_ROOT"])
+        require(IR_WORKER_ERROR in r.stderr and (output / "support").is_dir(), shown(r))
     finally:
         installation.chmod(0o755)
 
@@ -501,6 +507,7 @@ def i13(lab: Lab) -> None:
 def i14(lab: Lab) -> None:
     project = lab.project("i14")
     lab.ok(["init"], project)
+    lab.ok(["builds", "prepare"], project)
     publish(lab, project)
     digest = tool_digest(tool_list())
     changed = project / ".raven/support" / digest / "lean-odin/runtime.c"
@@ -582,14 +589,16 @@ def command_labels() -> list:
         start = text.index(f"\n{name} :: proc") + 1
         return text[start:text.index("\n}\n", start)]
 
-    def cases(text: str) -> list:
-        return [label for line in re.findall(r'^\s*case ((?:"[^"]*"(?:, )?)+):', text, re.M) for label in re.findall(r'"([^"]*)"', line)]
+    def cases(text: str, indent: str = "\t") -> list:
+        # Only read cases in the command switch, not cases in its option parsers.
+        pattern = rf'^{indent}case ((?:"[^"]*"(?:, )?)+):'
+        return [label for line in re.findall(pattern, text, re.M) for label in re.findall(r'"([^"]*)"', line)]
 
     dispatch = body("cli/main.odin", "dispatch")
     nested = dispatch[dispatch.index("switch args[1] {"):]
     nested = nested[:nested.index("return fail")]
-    top = cases(dispatch.replace(nested, ""))
-    labels = [(word,) for word in top] + [("builds", word) for word in cases(nested)] + [("builds", "run")]
+    labels = [(word,) for word in cases(dispatch)]
+    labels += [("builds", word) for word in cases(nested, "\t\t")] + [("builds", "run")]
     labels += [("quint", word) for word in cases(body("cli/quint.odin", "cmd_quint"))]
     labels += [("lean", word) for word in cases(body("cli/lean.odin", "cmd_lean"))]
     ir = (ROOT / "cli/ir.odin").read_text()
@@ -613,7 +622,7 @@ def python_rows(lab: Lab, project: Path) -> list:
     """(argv, expected exit) of every command, in an order in which the inputs exist."""
     ir = "examples/gate_controller"
     rows = [(["init"], 0), (["init", "--check"], 0), ([""], 0), (["help"], 0), (["--help"], 0), (["version"], 0), (["--version"], 0),
-            (["ir", "build-worker"], 0), (["skill"], 0), (["skill", "prompt"], 0), (["home"], 0),
+            (["ir", "build-worker"], 0), (["skill"], 0), (["skill", "prompt"], 0), (["home"], 0), (["home", "--create", "--project", "."], 0),
             (["builds", "path"], 0), (["builds", "prepare"], 0), (["builds", "migrate"], 0), (["builds", "home"], 0),
             (["builds", "run", "--", "true"], 0), (["builds", "--help"], 0),
             (["install", "tools"], 0), (["self-link", "tools"], 0), (["verify"], 0),
@@ -635,7 +644,8 @@ def python_rows(lab: Lab, project: Path) -> list:
             (["lean", "run"], 0), (["lean", "olean", "proofs/Verified.lean"], 0),
             (["lean", "audit-file", "defs", "v.lean"], 0), (["lean", "audit-file", "axioms", "proofs/Verified.lean"], 0),
             (["lean", "audit-file", "exports", "proofs/Verified.lean", "exports.json"], 0),
-            (["lean", "bindings-file", ".raven/raven.c", ".raven/raven.exports.json", "lean_odin", "raven"], 0)]
+            (["lean", "bindings-file", ".raven/raven.c", ".raven/raven.exports.json", "lean_odin", "raven"], 0),
+            (["builds", "unlink"], 0)]
     return rows
 
 
@@ -703,6 +713,7 @@ def upgraded(lab: Lab, project: Path, old_tree: str) -> None:
 def i21(lab: Lab) -> None:
     project = lab.project("i21-fabricated")
     lab.ok(["init"], project)
+    lab.ok(["builds", "prepare"], project)
     (project / "quint-odin/driver.odin").write_text("old driver\n")
     entries = shipped_entries()
     entries["driver.odin"] = [hashlib.sha256(b"old driver\n").hexdigest()]
@@ -832,6 +843,8 @@ def cli_mutant(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
     shutil.copytree(ROOT / "ir/args", tree / "ir/args", dirs_exist_ok=True)
     shutil.copy(ROOT / "lean-odin/Audit.lean", tree / "lean-odin/Audit.lean")
     replace_once(tree / file, old, new)
+    checked = lab.command([lab.tools["odin"], "check", "cli", "-vet"], tree)
+    require(checked.returncode == 0, shown(checked))
     binary = tree / "raven"
     r = lab.command([lab.tools["odin"], "build", "cli", "-o:none", f"-out:{binary}"], tree)
     require(r.returncode == 0, shown(r))

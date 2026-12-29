@@ -41,9 +41,10 @@ class PlacementCLI(unittest.TestCase):
         path.chmod(0o755)
         return path
 
-    def assert_slots_unchanged(self, stale):
-        self.assertFalse(os.path.lexists(self.project / '.raven'))
-        paired = self.project / '_apalache-out'
+    def assert_slots_unchanged(self, stale, slot='_apalache-out'):
+        other = '.raven' if slot == '_apalache-out' else '_apalache-out'
+        self.assertFalse(os.path.lexists(self.project / other))
+        paired = self.project / slot
         if stale:
             self.assertEqual(sorted(p.name for p in paired.iterdir()), ['sentinel'])
             self.assertEqual((paired / 'sentinel').read_text(), 'keep')
@@ -51,15 +52,15 @@ class PlacementCLI(unittest.TestCase):
             self.assertFalse(os.path.lexists(paired))
         self.assertFalse((self.base / 'outputs').exists())
 
-    def stale_pair(self):
-        paired = self.project / '_apalache-out'
+    def stale_pair(self, slot='_apalache-out'):
+        paired = self.project / slot
         paired.mkdir()
         (paired / 'sentinel').write_text('keep')
 
-    def assert_conflict(self, result):
+    def assert_conflict(self, result, slot=b'_apalache-out'):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(b'output setup failed', result.stderr)
-        self.assertIn(b'_apalache-out', result.stderr)
+        self.assertIn(slot, result.stderr)
 
     def test_fresh_managed_install_prepares_both_slots(self):
         result = self.invoke('install', '././.raven/child')
@@ -438,7 +439,7 @@ class PlacementCLI(unittest.TestCase):
         )
         for stale in (False, True):
             if stale:
-                self.stale_pair()
+                self.stale_pair('.raven')
             for alias in (False, True):
                 for content, diagnostic in cases:
                     with self.subTest(stale=stale, alias=alias, content=content):
@@ -450,13 +451,13 @@ class PlacementCLI(unittest.TestCase):
                                             '--runner', str(probe))
                         self.assertEqual(result.returncode, 1, result.stderr)
                         self.assertEqual(result.stderr, diagnostic)
-                        self.assert_slots_unchanged(stale)
+                        self.assert_slots_unchanged(stale, '.raven')
                         self.assertFalse((self.project / 'out.json').exists())
                         self.assertFalse((self.project / 'probe-ran').exists())
 
     def test_explicit_shrink_conflict_blocks_probe_and_output(self):
         (self.project / 'quint-odin').symlink_to(BINARY.parent.parent / 'quint-odin')
-        self.stale_pair()
+        self.stale_pair('.raven')
         probe = self.fake_tool('probe', 'from pathlib import Path\nPath("probe-ran").touch()')
         (self.project / 'trace.json').write_text('{"#meta": {}, "vars": [], "states": [{}]}')
         output = self.project / 'dest'
@@ -465,14 +466,14 @@ class PlacementCLI(unittest.TestCase):
             with self.subTest(alias=alias):
                 result = self.quint(alias, 'shrink', 'trace.json', 'dest/out.json',
                                     '--runner', '', '--runner', str(probe))
-                self.assert_conflict(result)
-                self.assert_slots_unchanged(True)
+                self.assert_conflict(result, b'.raven')
+                self.assert_slots_unchanged(True, '.raven')
                 self.assertEqual(list(output.iterdir()), [])
                 self.assertFalse((self.project / 'probe-ran').exists())
 
     def test_codegen_validates_spec_before_preparing(self):
         (self.project / 'quint-odin').symlink_to(BINARY.parent.parent / 'quint-odin')
-        self.stale_pair()
+        self.stale_pair('.raven')
         self.fake_tool('quint', 'from pathlib import Path\nPath("typecheck-ran").touch()')
         self.env['PATH'] = f"{self.base}{os.pathsep}{self.env['PATH']}"
         (self.project / 'manifest.json').write_text(
@@ -486,10 +487,10 @@ class PlacementCLI(unittest.TestCase):
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertEqual(result.stderr.splitlines()[-1],
                                      b"FileNotFoundError: [Errno 2] No such file or directory: 'spec.qnt'")
-                    self.assert_slots_unchanged(True)
+                    self.assert_slots_unchanged(True, '.raven')
                     spec.write_text('module Example {}')
-                    self.assert_conflict(self.quint(alias, mode, 'manifest.json'))
-                    self.assert_slots_unchanged(True)
+                    self.assert_conflict(self.quint(alias, mode, 'manifest.json'), b'.raven')
+                    self.assert_slots_unchanged(True, '.raven')
                     self.assertFalse((self.project / 'typecheck-ran').exists())
                     self.assertEqual(list(self.project.glob('*.gen.odin')), [])
 
@@ -574,14 +575,14 @@ os.chmod(out, 0o755)
         )
         for stale in (False, True):
             if stale:
-                self.stale_pair()
+                self.stale_pair('.raven')
             for alias in (False, True):
                 for args, diagnostic in cases:
                     with self.subTest(stale=stale, alias=alias, args=args):
                         result = self.quint(alias, 'shrink', *args)
                         self.assertEqual(result.returncode, 2, result.stderr)
                         self.assertEqual(result.stderr, diagnostic)
-                        self.assert_slots_unchanged(stale)
+                        self.assert_slots_unchanged(stale, '.raven')
                         self.assertFalse((self.project / 'out').exists())
 
     def test_invalid_ir_option_does_not_prepare(self):
@@ -647,7 +648,7 @@ os.chmod(out, 0o755)
                 self.assertFalse((self.project / '_apalache-out').exists())
 
     def test_lean_overrides_are_blocked_before_output_creation(self):
-        self.stale_pair()
+        self.stale_pair('.raven')
         (self.project / 'Example.lean').write_text('def x := 1\n')
         lean = self.fake_tool('lean', 'from pathlib import Path\nPath("lean-ran").touch()')
         self.env['RAVEN_TOOL_LEAN'] = str(lean)
@@ -656,21 +657,22 @@ os.chmod(out, 0o755)
                 output = self.base / (command + '-output')
                 self.env['RAVEN_LEAN_OLEAN'] = str(output)
                 self.env['RAVEN_LEAN_OUT'] = str(output)
-                self.assert_conflict(self.invoke('lean', command, 'Example.lean'))
+                self.assert_conflict(self.invoke('lean', command, 'Example.lean'), b'.raven')
                 self.assertFalse(output.exists())
                 self.assertFalse((self.project / 'lean-ran').exists())
-                self.assert_slots_unchanged(True)
+                self.assert_slots_unchanged(True, '.raven')
 
     def test_runner_and_simulation_block_before_managed_writes(self):
-        self.stale_pair()
+        self.stale_pair('.raven')
         writer = self.fake_tool('writer', 'from pathlib import Path\nPath("writer-ran").touch()')
         self.env['RAVEN_TOOL_ODIN'] = str(writer)
         self.env['RAVEN_TOOL_QUINT'] = str(writer)
+        (self.project / 'trace.itf.json').write_text('{"states":[{}]}')
         for args in (('replay', 'trace.itf.json'), ('shrink', 'trace.itf.json', 'out.json'),
                      ('simulate',), ('test',)):
             with self.subTest(args=args):
-                self.assert_conflict(self.invoke('quint', *args))
-                self.assert_slots_unchanged(True)
+                self.assert_conflict(self.invoke('quint', *args), b'.raven')
+                self.assert_slots_unchanged(True, '.raven')
                 self.assertFalse((self.project / 'writer-ran').exists())
                 self.assertFalse((self.project / 'out.json').exists())
 
@@ -680,7 +682,7 @@ os.chmod(out, 0o755)
         (self.project / 'not-a-module.lean').write_text('def x := 1\n')
         for stale in (False, True):
             if stale:
-                self.stale_pair()
+                self.stale_pair('.raven')
             result = self.invoke('lean', 'olean', str(source))
             self.assertEqual(result.returncode, 2)
             self.assertEqual(result.stderr, f'{source} is not under RAVEN_LEAN_SRC=.\n'.encode())
@@ -688,10 +690,10 @@ os.chmod(out, 0o755)
             self.assertEqual(result.returncode, 2)
             self.assertEqual(result.stderr,
                              b'raven: not-a-module.lean is not a valid module under RAVEN_LEAN_SRC=.\n')
-            self.assert_slots_unchanged(stale)
+            self.assert_slots_unchanged(stale, '.raven')
 
     def test_root_verify_prepares_after_check_and_raw_verify_delegates(self):
-        self.stale_pair()
+        self.stale_pair('.raven')
         fake = self.fake_tool('quint', """
 import json
 import os
@@ -702,15 +704,15 @@ with Path("quint-log").open("a") as log:
 sys.exit(17 if sys.argv[1] == "verify" else 0)
 """)
         self.env['RAVEN_TOOL_QUINT'] = str(fake)
-        self.assert_conflict(self.invoke('verify'))
+        self.assert_conflict(self.invoke('verify'), b'.raven')
         log = self.project / 'quint-log'
         check = [['typecheck', 'specs/counter.qnt'], self.env['HOME']]
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [check])
         args = ('verify', 'a spec.qnt', '--out', 'a report.json')
         for extra in ((), ('--server-endpoint', 'localhost:12345')):
-            self.assert_conflict(self.invoke('quint', *args, *extra))
+            self.assert_conflict(self.invoke('quint', *args, *extra), b'.raven')
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [check])
-        self.assert_slots_unchanged(True)
+        self.assert_slots_unchanged(True, '.raven')
         self.assertFalse((self.project / 'a report.json').exists())
 
     def test_raw_verify_prepares_and_forwards(self):
@@ -718,9 +720,11 @@ sys.exit(17 if sys.argv[1] == "verify" else 0)
 import json, os, sys
 from pathlib import Path
 root = Path(os.environ['EXPECTED_BUILD'])
-assert Path('.raven').is_symlink() and Path('.raven').samefile(root)
-assert Path('_apalache-out').is_symlink() and Path('_apalache-out').samefile(root / '_apalache-out')
-Path('_apalache-out/marker').write_text('written')
+assert not Path('.raven').exists() and not Path('_apalache-out').exists()
+out = Path(os.environ['OUT_DIR'])
+assert out == root / '_apalache-out'
+out.mkdir()
+(out / 'marker').write_text('written')
 with Path('quint-log').open('a') as log:
     print(json.dumps([sys.argv[1:], os.environ['HOME']]), file=log)
 sys.exit(17)
@@ -749,17 +753,20 @@ sys.exit(17)
                         self.assertTrue(1 <= port <= 65535)
                         if extra:
                             self.assertEqual(forwarded[-1], extra[-1])
-                        self.assertTrue((self.project / '.raven').samefile(build))
-                        self.assertTrue((self.project / '_apalache-out').samefile(build / '_apalache-out'))
+                        self.assertFalse(os.path.lexists(self.project / '.raven'))
+                        self.assertFalse(os.path.lexists(self.project / '_apalache-out'))
                         self.assertEqual((build / '_apalache-out/marker').read_text(), 'written')
                         self.assertFalse((self.project / 'a report.json').exists())
 
     def test_standalone_verify_explicit_endpoint_and_conflict(self):
         fake = self.fake_tool('quint', """
 from pathlib import Path
-import sys
-assert Path('.raven').is_symlink() and Path('_apalache-out').is_symlink()
-Path('_apalache-out/marker').write_text('written')
+import os, sys
+assert not Path('.raven').exists() and not Path('_apalache-out').exists()
+out = Path(os.environ['OUT_DIR'])
+assert out == Path(os.environ['RAVEN_OUTPUT_DIR']) / '_apalache-out'
+out.mkdir()
+(out / 'marker').write_text('written')
 print('checker stdout')
 print('checker stderr', file=sys.stderr)
 sys.exit(23)
@@ -770,12 +777,11 @@ sys.exit(23)
         self.assertEqual(result.returncode, 23)
         self.assertEqual(result.stdout, b'checker stdout\n')
         self.assertEqual(result.stderr, b'checker stderr\n')
-        self.assertEqual((self.project / '_apalache-out/marker').read_text(), 'written')
-        paired = self.project / '_apalache-out'
-        paired.unlink()
-        self.stale_pair()
-        self.assert_conflict(self.quint(True, *args))
-        self.assertEqual((paired / 'sentinel').read_text(), 'keep')
+        build = Path(os.fsdecode(self.invoke('home').stdout.strip()))
+        self.assertEqual((build / '_apalache-out/marker').read_text(), 'written')
+        self.stale_pair('.raven')
+        self.assert_conflict(self.quint(True, *args), b'.raven')
+        self.assertEqual((self.project / '.raven/sentinel').read_text(), 'keep')
 
     def test_verify_reports_checker_start_failure_after_preparation(self):
         self.env['RAVEN_TOOL_QUINT'] = str(self.base / 'missing-checker')
@@ -787,8 +793,8 @@ sys.exit(23)
                                         'localhost:12345')
                     self.assertEqual(result.returncode, 126, result.stderr)
                     self.assertIn(b'cannot start', result.stderr)
-                    self.assertTrue((self.project / '.raven').is_symlink())
-                    self.assertTrue((self.project / '_apalache-out').is_symlink())
+                    self.assertFalse(os.path.lexists(self.project / '.raven'))
+                    self.assertFalse(os.path.lexists(self.project / '_apalache-out'))
 
     def test_verify_information_forms_leave_no_placement(self):
         fake = self.fake_tool('quint', """
@@ -807,23 +813,23 @@ sys.exit(19)
                         with tempfile.TemporaryDirectory(dir=self.base) as directory:
                             self.project = Path(directory)
                             if stale:
-                                self.stale_pair()
+                                self.stale_pair('.raven')
                             self.assertEqual(self.quint(alias, *args).returncode, 19)
                             self.assertEqual([json.loads(line) for line in
                                               (self.project / 'quint-log').read_text().splitlines()],
                                              [list(args)])
-                            self.assert_slots_unchanged(stale)
+                            self.assert_slots_unchanged(stale, '.raven')
 
     def test_verify_help_tokens_in_non_information_forms_reject_stale_output(self):
-        self.stale_pair()
+        self.stale_pair('.raven')
         fake = self.fake_tool('quint', "from pathlib import Path\nPath('checker-ran').touch()")
         self.env['RAVEN_TOOL_QUINT'] = str(fake)
         for alias in (False, True):
             for args in (('verify', '--help', 'false'), ('verify', '--help', '--no-help'),
                          ('verify', 'spec.qnt', '--', '--help')):
                 with self.subTest(alias=alias, args=args):
-                    self.assert_conflict(self.quint(alias, *args))
-                    self.assert_slots_unchanged(True)
+                    self.assert_conflict(self.quint(alias, *args), b'.raven')
+                    self.assert_slots_unchanged(True, '.raven')
                     self.assertFalse((self.project / 'checker-ran').exists())
 
     def test_fallback_capture_survives_home_change(self):

@@ -426,9 +426,8 @@ codegen_die :: proc(parts: ..string) -> int {
 }
 
 // Runs `quint typecheck` and reads its IR. code is non-zero after a reported failure.
-typecheck_spec :: proc(spec: string) -> (ir: Json_Data, code: int) {
-	if err := make_directories(".raven"); err.kind != "" {return nil, report_uncaught(err)}
-	scratch, err := make_scratch(".raven", "typecheck.")
+typecheck_spec :: proc(spec, output: string) -> (ir: Json_Data, code: int) {
+	scratch, err := make_scratch(output, "typecheck.")
 	if err.kind != "" {return nil, report_uncaught(err)}
 	defer os.remove_all(scratch)
 	result_path := join_path(absolute(scratch), "result.json")
@@ -493,8 +492,9 @@ cmd_codegen_in :: proc(mode, manifest: string) -> int {
 	}
 	spec_bytes, spec_err := read_file(m.spec)
 	if spec_err.kind != "" {return report_uncaught(spec_err)}
-	if code := build_paths("prepare"); code != 0 {return code}
-	ir, code := typecheck_spec(m.spec)
+	out, setup_code := use_output()
+	if setup_code != 0 {return setup_code}
+	ir, code := typecheck_spec(m.spec, out.dir)
 	if code != 0 {return code}
 	files, err, ok := codegen_render({m, manifest_bytes, spec_bytes, ir}, cwd)
 	if !ok {

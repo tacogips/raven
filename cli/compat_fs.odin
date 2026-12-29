@@ -80,6 +80,14 @@ same_file :: proc(x: ^Attempt, a, b: string) -> (result: bool, ok: bool) {
 	if first_errno != 0 {return false, raise(x, os_error(first_errno, a))}
 	second, second_errno := stat_entry(b, true)
 	if second_errno != 0 {return false, raise(x, os_error(second_errno, b))}
+	if same, known := same_identity(first, second); known {return same, true}
+	first_path := realpath(x, a, true) or_return
+	second_path := realpath(x, b, true) or_return
+	return first_path == second_path, true
+}
+
+same_identity :: proc(first, second: Entry_Stat) -> (same, known: bool) {
+	if first.inode == 0 || second.inode == 0 {return false, false}
 	return first.dev == second.dev && first.inode == second.inode, true
 }
 
@@ -90,7 +98,7 @@ Realpath_Part :: struct {
 
 // Python's os.path.realpath. It keeps the spelling the caller gave, which the platform
 // call does not on a case-insensitive volume.
-realpath :: proc(x: ^Attempt, filename: string, strict: bool) -> (result: string, ok: bool) {
+realpath :: proc(x: ^Attempt, filename: string, strict: bool, windows := ODIN_OS == .Windows) -> (result: string, ok: bool) {
 	if strings.index_byte(filename, 0) >= 0 {
 		return "", raise_value(x, "lstat: embedded null character in path")
 	}
@@ -100,9 +108,15 @@ realpath :: proc(x: ^Attempt, filename: string, strict: bool) -> (result: string
 		for i := len(parts) - 1; i >= 0; i -= 1 {append(rest, Realpath_Part{text = parts[i]})}
 		return len(parts)
 	}
-	part_count := push(&rest, filename)
-	path := "/"
-	if !strings.has_prefix(filename, "/") {path = current_directory(x) or_return}
+	text := native_path(filename, windows)
+	base := ""
+	if !path_is_absolute(text, windows) && !(windows && (drive_prefix(text) || strings.has_prefix(text, "//"))) {
+		base = current_directory(x) or_return
+		base = native_path(base, windows)
+	}
+	path, tail, valid := path_start(text, base, windows)
+	if !valid {return "", unsupported_path(x, filename)}
+	part_count := push(&rest, tail)
 	// A link being resolved maps to "" until its target is known.
 	seen := make(map[string]string)
 	for part_count > 0 {
@@ -115,11 +129,10 @@ realpath :: proc(x: ^Attempt, filename: string, strict: bool) -> (result: string
 		part_count -= 1
 		if name.text == "" || name.text == "." {continue}
 		if name.text == ".." {
-			cut := strings.last_index_byte(path, '/')
-			path = path[:cut] if cut > 0 else "/"
+			path = path_step(path, name.text, windows)
 			continue
 		}
-		newpath := strings.concatenate({path, name.text} if path == "/" else {path, "/", name.text})
+		newpath := path_step(path, name.text, windows)
 		info, errno := stat_entry(newpath, false)
 		if errno != 0 {
 			if strict {return "", raise(x, os_error(errno, newpath))}
@@ -152,13 +165,19 @@ realpath :: proc(x: ^Attempt, filename: string, strict: bool) -> (result: string
 			path = newpath
 			continue
 		}
-		if strings.has_prefix(target, "/") {path = "/"}
+		start, remaining, target_valid := path_start(native_path(target, windows), path, windows)
+		if !target_valid {return "", unsupported_path(x, target)}
+		path = start
 		seen[newpath] = ""
 		append(&rest, Realpath_Part{text = newpath})
 		append(&rest, Realpath_Part{marker = true})
-		part_count += push(&rest, target)
+		part_count += push(&rest, remaining)
 	}
 	return path, true
+}
+
+unsupported_path :: proc(x: ^Attempt, text: string) -> bool {
+	return raise_value(x, "network and drive-relative paths are not supported: ", text)
 }
 
 // Path.resolve

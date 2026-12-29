@@ -22,25 +22,27 @@ raven install [DIR]     copy this binary to DIR/raven (default bin) and link the
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
 raven init [--check]    prepare a project: output storage and the quint-odin imports
 raven verify [--list] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
-raven home              print the active output directory (follows the .raven link)
+raven home [--create]   print the active output directory (follows the .raven link)
 raven builds path       print the configured destination, which can differ from home
 raven builds prepare    set up the output directory for this checkout
 raven builds migrate    move existing output to the destination (stop writers first)
 raven builds run -- PROGRAM [ARG...]   run one program with a private RAVEN_RUN_DIR
-raven home|builds path|prepare|migrate --project DIR   act on the checkout in DIR
+raven home|builds path|prepare|migrate|unlink --project DIR   act on the checkout in DIR
 raven lean audit-file|bindings-file ...   run one audit or binding generation on given files
 raven builds --help     explain the builds actions and run lifecycle
 raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
 raven version`
 
-BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate or run (see raven builds --help)"
+BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate, unlink or run (see raven builds --help)"
 
 BUILDS_USAGE :: `raven builds path                       print the configured destination
 raven builds prepare                    set up the output directory for this checkout
 raven builds migrate                    move existing output to the destination
+raven builds unlink                     remove managed links and keep output
 raven builds run -- PROGRAM [ARG...]    run PROGRAM with a private RAVEN_RUN_DIR
 raven builds --help | help              print this help
 
+raven home --create creates the active output directory if needed.
 raven home prints the active output directory, which follows the .raven link.
 raven builds path prints the configured destination, which can differ from it.
 Capture both before changing HOME or the checkout, and check each lookup:
@@ -58,7 +60,8 @@ Run raven skill or raven skill prompt to print the embedded agent guide.`
 BUILDS_RUN_USAGE :: `raven builds run -- PROGRAM [ARG...]
 
 Raven prepares the output directory, creates a private RAVEN_RUN_DIR, runs
-PROGRAM and waits for that one managed foreground child. Its streams and exit
+PROGRAM and waits for that one managed foreground child. The child receives
+RAVEN_OUTPUT_DIR for durable output. Its streams and exit
 status pass through unchanged. The directory is removed when the child
 succeeds and retained, with its path reported, when the child fails.
 Everything after -- belongs to the child, including a literal --help.`
@@ -369,9 +372,23 @@ dispatch :: proc(argv: []string) -> int {
 		fmt.print(#load("raven-builds.md", string))
 		return 0
 	case "home":
-		project, ok := project_option(args[1:])
-		if !ok {return fail(EXIT_USAGE, "expected raven home")}
-		return build_paths("home", project)
+		project, create, valid := ".", false, true
+		project_seen := false
+		for i := 1; i < len(args) && valid; i += 1 {
+			switch args[i] {
+			case "--create":
+				valid = !create
+				create = true
+			case "--project":
+				valid = !project_seen && i + 1 < len(args) && args[i + 1] != "" && args[i + 1] != "--create" && args[i + 1] != "--project"
+				if valid {i += 1; project = args[i]}
+				project_seen = true
+			case:
+				valid = false
+			}
+		}
+		if !valid {return fail(EXIT_USAGE, "expected raven home")}
+		return build_paths("create" if create else "home", project)
 	case "builds":
 		if len(args) == 2 && (args[1] == "--help" || args[1] == "help") {
 			fmt.println(BUILDS_USAGE)
@@ -382,7 +399,7 @@ dispatch :: proc(argv: []string) -> int {
 		project, ok := project_option(args[2:])
 		if !ok {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
 		switch args[1] {
-		case "path", "prepare", "migrate", "home":
+		case "path", "prepare", "migrate", "home", "unlink":
 			return build_paths(args[1], project)
 		}
 		return fail(EXIT_USAGE, BUILDS_ACTIONS)
@@ -404,9 +421,11 @@ dispatch :: proc(argv: []string) -> int {
 
 main :: proc() {
 	arena: virtual.Arena
-	_ = virtual.arena_init_growing(&arena)
+	if virtual.arena_init_growing(&arena) != nil {out_of_memory()}
+	// lifetime: arena is owned by main through the end of dispatch.
+	command_arena = virtual.arena_allocator(&arena)
 	// lifetime: faults lives in main's frame, which outlives every allocation.
-	faults := Fatal_Allocator{backing = virtual.arena_allocator(&arena), countdown = fault_countdown()}
+	faults := Fatal_Allocator{backing = command_arena, countdown = fault_countdown()}
 	context.allocator = fatal_allocator(&faults)
 	code := dispatch(os.args)
 	virtual.arena_destroy(&arena)

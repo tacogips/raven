@@ -123,17 +123,8 @@ policy_dir :: proc(x: ^Attempt, project: string) -> (policy: Policy, ok: bool) {
 
 // The current output location, without preparing or migrating it.
 active_home :: proc(x: ^Attempt, project: string) -> (result: string, ok: bool) {
-	resolved := resolve_path(x, project, true) or_return
-	local := path_join(resolved, ".raven")
-	_, found := entry_mode(x, local) or_return
-	if !found {
-		policy := policy_dir(x, project) or_return
-		return policy.target, true
-	}
-	home := resolve_path(x, local, true) or_return
-	is_dir := path_is_dir(x, home) or_return
-	if !is_dir {return "", raise_value(x, "expected a directory at ", local)}
-	return home, true
+	out := find_output(x, project) or_return
+	return out.dir, true
 }
 
 placement_conflict :: proc(x: ^Attempt, path, expected: string, reason := "") -> bool {
@@ -212,14 +203,8 @@ traverses_slot_message :: proc(target, slot: string) -> []string {
 // existing output there. root is the build root of a test; "" asks the policy.
 prepare_paths :: proc(x: ^Attempt, fs: Fs_Ops, project_text: string, migrate: bool, root := "") -> bool {
 	project := resolve_path(x, project_text, true) or_return
-	policy: Policy
-	if root != "" {
-		target := checkout_dir(x, project, root) or_return
-		policy = Policy{target, true}
-	} else {
-		policy = policy_dir(x, project) or_return
-	}
-	target, explicit := policy.target, policy.explicit
+	policy := output_policy(x, project, root) or_return
+	target := policy.target
 	local := path_join(project, ".raven")
 	paired := path_join(project, "_apalache-out")
 	if target == project || path_is_relative_to(project, target) {
@@ -229,26 +214,10 @@ prepare_paths :: proc(x: ^Attempt, fs: Fs_Ops, project_text: string, migrate: bo
 	target_paired := path_join(target, "_apalache-out")
 	if migrate {migrate_preflight(x, local, paired, target) or_return}
 	if !migrate {
-		if explicit {
-			link := path_is_symlink(x, target) or_return
-			if link {return destination_conflict(x, target)}
-		}
-		local_info, local_found := entry_mode(x, local) or_return
-		if local_found && local_info.kind == .Symlink {
-			is_dir := path_is_dir(x, local) or_return
-			if !is_dir {return placement_conflict(x, local, target)}
-			if explicit {
-				target_dir := path_is_dir(x, target) or_return
-				same := target_dir && (same_file(x, local, target) or_return)
-				if !same {return placement_conflict(x, local, target)}
-			}
-			target = resolve_path(x, local, false) or_return
-			target_paired = path_join(target, "_apalache-out")
-			if target == project || path_is_relative_to(project, target) {
-				return raise_value(x, "invalid output topology: ", local, " resolves to ", target, "; expected a destination outside the checkout ancestry; inspect with raven home and raven builds path")
-			}
-		} else if local_found {
-			if local_info.kind != .Directory || explicit {return placement_conflict(x, local, target)}
+		out := check_output_slot(x, project, policy) or_return
+		target = out.dir
+		target_paired = path_join(target, "_apalache-out")
+		if out.slot.kind == .Directory {
 			_, paired_found := entry_mode(x, paired) or_return
 			if paired_found {
 				is_dir := path_is_dir(x, paired) or_return
@@ -269,13 +238,7 @@ prepare_paths :: proc(x: ^Attempt, fs: Fs_Ops, project_text: string, migrate: bo
 			check_destination(x, dest, destination_conflict) or_return
 		}
 	}
-	for name in ([]string{".raven", "_apalache-out"}) {
-		slot := path_join(project, name)
-		if path_is_relative_to(target, slot) {
-			if !migrate {return raise_value(x, ..traverses_slot_message(target, slot))}
-			return raise_value(x, "invalid build root ", root if root != "" else "None")
-		}
-	}
+	check_output_topology(x, project, target, root, migrate) or_return
 	if migrate {return migrate_pair(x, fs, local, paired, target)}
 	link_output(x, fs, local, target) or_return
 	link_output(x, fs, paired, target_paired) or_return
@@ -386,6 +349,20 @@ build_paths :: proc(action: string, project := ".") -> int {
 		home, ok := active_home(&x, path)
 		if !ok {return output_setup_failed(x.err)}
 		return write_stdout(strings.concatenate({home, "\n"}))
+	case "create":
+		out, ok := check_output(&x, path)
+		if !ok || !create_output(&x, system_fs_ops(), out) {return output_setup_failed(x.err)}
+		return write_stdout(strings.concatenate({out.dir, "\n"}))
+	case "unlink":
+		removed, ok := unlink_slots(&x, system_fs_ops(), path)
+		for name in removed {fmt.printfln("removed %s", name)}
+		if !ok {return output_setup_failed(x.err)}
+		if len(removed) > 0 {
+			if text, read := read_text(path_join(path, ".gitignore")); read && states_link(text) {
+				fmt.println("note: .gitignore names .raven; raven init makes the link again")
+			}
+		}
+		return 0
 	case "path":
 		policy, ok := policy_dir(&x, path)
 		if !ok {return output_setup_failed(x.err)}

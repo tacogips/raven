@@ -16,13 +16,15 @@ The first model check downloads Apalache and TLC through Quint. Use
 
 ## Build output
 
-`mise run build:cli` and tasks that depend on it prepare two local links.
-`.raven` points to `~/.builds/raven/<directory>-<hash>/` and
-`_apalache-out` points to its `_apalache-out` subdirectory. The hash is
-the first 16 hex digits of SHA-256 of the canonical checkout path. Same-name
-clones and worktrees have distinct paths. Switching branches in place
-reuses the same directory. Set `RAVEN_BUILD_ROOT` before the first run to
-choose another parent. The CLI binaries stay in ignored `bin/`.
+Raven writes verification output directly to a per-checkout directory. The default
+is `~/.builds/raven/<directory>-<hash>/`. The hash is the first 16 hex digits of
+SHA-256 of the canonical checkout path. Same-name clones and worktrees have
+distinct paths. Switching branches in place reuses the same directory.
+The CLI binaries stay in ignored `bin/`.
+
+This repository's `mise run build:cli` still prepares the legacy links.
+`raven builds prepare` creates `.raven` pointing to the storage directory
+and `_apalache-out` pointing to its `_apalache-out` subdirectory.
 
 Set the user policy in `~/.config/raven/config.toml` or, if set,
 `$XDG_CONFIG_HOME/raven/config.toml`. For example,
@@ -35,24 +37,28 @@ build-dir = "~/.builds/raven/{workspace-name}-{workspace-path-hash}"
 A plain absolute parent directory also works. Raven adds the checkout
 name and path hash automatically. Custom leaf patterns must include
 `{workspace-path-hash}`. The environment override `RAVEN_BUILD_ROOT`
-takes precedence. Run `raven home` at the checkout root for the active output
-directory. It follows the existing `.raven` link or uses the existing local
-directory. Before setup it reports the configured destination without writing.
-A dangling link or file fails the lookup. In scripts that change HOME, run `raven builds prepare` first, then capture
-the result with `output=$(raven home)`. Without an explicit policy, an existing
-live link remains pinned when HOME changes. Explicit policy conflicts with an
-existing local directory or mismatched link stop preparation before writing.
-Inspect `raven home` and `raven builds path`; stop writers before an intended
-migration, and resolve conflicting links manually.
-`raven builds --help` (or `raven builds help`) lists the actions `path`,
-`prepare`, `migrate` and `run`. `raven home` is the active output; `raven builds
-path` is the configured destination, which can differ. Capture both before
-changing HOME or the checkout, checking each lookup:
+takes precedence. Run `raven home` at the checkout root to print the active
+directory. It follows an existing `.raven` link, uses an existing local
+`.raven` directory, or prints the configured destination before setup.
+Use `raven home --create` to create the active output directory and print it.
 
 ```sh
-output="$(raven home)" || exit 1
-target="$(raven builds path)" || exit 1
+output="$(raven home --create)" || exit 1
+odin test replay -out:"$output/replay-tests"
 ```
+
+| Variable | Meaning |
+| --- | --- |
+| `RAVEN_BUILD_ROOT` | Parent directory override for Raven output across checkouts |
+| `RAVEN_OUTPUT_DIR` | Absolute path Raven gives its children for durable output in the current checkout |
+| `RAVEN_RUN_DIR` | Absolute path of the private directory for a `raven builds run` child |
+| `RAVEN_TRACE_DIR` | Absolute path of the trace corpus for a `quint test --after-replay` child |
+
+With no explicit policy, an existing live link remains pinned when HOME
+changes. A script that changes HOME can capture the output first or set
+`RAVEN_BUILD_ROOT` before invoking Raven again. An explicit policy conflicts
+with a real local `.raven` directory or a mismatched link. Inspect the active
+directory with `raven home` and the configured destination with `raven builds path`.
 
 `raven builds run -- PROGRAM [ARG...]` waits for one managed foreground child
 (`raven builds run --help` explains it). Raven removes the private
@@ -79,14 +85,17 @@ mkdir -p .agents/skills/raven-builds
 The CLI embeds `cli/raven-builds.md`. The CLI tests compare its output
 byte for byte with the copies in .agents, .codex and .claude.
 
-For a vendored checkout, run
-`raven builds prepare --project .` before writing
-any verification artifacts.
+A vendored checkout can use `raven home --create --project .` for direct
+output and `raven builds prepare --project .` for tasks that write through
+the legacy links.
 
-Without an explicit policy, normal builds preserve existing directories and valid custom links. Explicit policy conflicts and mismatched paired entries are refused before publication.
-Stop verification jobs before using `mise run builds:migrate` to move
-existing local output. Migration refuses to combine two nonempty output
-trees. The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
+Stop verification jobs before migrating an existing local output tree with
+`raven builds migrate`. Migration refuses to combine two nonempty trees.
+Once a project's tasks use the direct output directory, `raven builds unlink`
+removes the two managed links and preserves their output. See the migration
+steps for existing projects. [Direct output migration](docs/migration/raven-direct-output.md#11-what-a-project-changes-in-step-3)
+
+The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
 still override their respective defaults.
 
 ## Set up a project
@@ -100,8 +109,9 @@ $ raven init --check   # changes nothing; exit 1 when something is missing or st
 `quint-odin/`, with the files replays import. It records the SHA-256 of each file
 in `quint-odin/.raven-support` and replaces or removes only files it wrote. The
 other support files are embedded in the binary and published below
-`.raven/support/` on first use. A project needs no link and no copy of Raven's
-sources; a project that has the earlier links keeps using them. Old copies of
+`support/` in the output directory on first use. A fresh project starts
+without links. An existing layout keeps its links, and a root `.gitignore`
+that names `.raven` opts in to link creation during init. Old copies of
 Raven's sources are reported with what to move and are never deleted.
 
 One program must import `quint-odin` through a single path: keep
@@ -125,7 +135,7 @@ Lean bindings, Quint decoders (`raven.model.json`), extractions, replay programs
 `quint-odin` and checked-in traces from the files git tracks or does not ignore. Each
 formal file ends as a part, as `skipped` with a reason or as `unresolved`; an unresolved
 file or an empty result is a failure. Independent parts run at most `--jobs` at a time, each
-with a private directory below `.raven/verify.*`; a failure stops only what needs it, and the
+with a private directory named `verify.*` in the output directory. A failure stops only what needs it, and the
 summary gives a log path per failure and the command that renews a stale file. Exit 0 all
 passed, 1 failed, blocked, unresolved or nothing found, 2 usage or an invalid `raven.json`.
 It builds without optimization. Project mode needs POSIX.

@@ -83,8 +83,15 @@ audit_in :: proc(directory, file, mode: string) -> (result: Json_Data, code: int
 }
 
 run_audit :: proc(file, mode: string) -> (result: Json_Data, code: int) {
-	if err := make_directories(".raven/audit"); err.kind != "" {return nil, report_uncaught(err)}
-	directory, err := make_scratch(".raven/audit", "run.")
+	out := remembered_output
+	if !output_created {
+		followed, err := follow_output()
+		if err.kind != "" {return nil, report_uncaught(err)}
+		out = followed
+	}
+	parent := join_path(out.dir, "audit")
+	if err := make_directories(parent); err.kind != "" {return nil, report_uncaught(err)}
+	directory, err := make_scratch(parent, "run.")
 	if err.kind != "" {return nil, report_uncaught(err)}
 	result, code = audit_in(absolute(directory), file, mode)
 	os.remove_all(directory)
@@ -112,6 +119,7 @@ audit_file :: proc(mode, file, out: string) -> int {
 		failure = "definition audit failed:\n  "
 	case "exports":
 		if out == "" {return audit_fail("exports needs OUT.json")}
+		if code := link_for_operands(out); code != 0 {return code}
 		failure = "export audit failed:\n  "
 	case:
 		return audit_fail("unknown mode ", mode)

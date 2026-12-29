@@ -25,6 +25,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -82,6 +83,14 @@ def tool(path: Path, source: str) -> Path:
     write(path, "#!/usr/bin/env python3\n" + source)
     path.chmod(0o755)
     return path
+
+
+def fixture_output(project: Path, env: dict) -> Path:
+    project = project.resolve()
+    slug = re.sub(r"[^A-Za-z0-9_.-]+", "-", project.name)[:64].strip(".-") or "project"
+    digest = hashlib.sha256(os.fsencode(project)).hexdigest()[:16]
+    root = Path(env.get("RAVEN_BUILD_ROOT") or Path(env["HOME"]) / ".builds/raven")
+    return root.resolve() / f"{slug}-{digest}"
 
 
 def isolated(tmp: Path, **extra: str) -> dict:
@@ -612,7 +621,7 @@ def t_audit_static(tmp: Path) -> None:
           and audit_argv[3:] == ["axioms", str(run_dir / "RavenAudited.olean"), "RavenAudited", str(run_dir / "result.json")], audit_argv)
     check("audit run: compile and audit honor the same explicit tool", [c["argv"][0] for c in calls] == [str(lean), str(lean)], calls)
     check("audit run: FILE is untouched and the run directory is removed",
-          source.read_text() == "theorem t : True := trivial\n" and not Path(work, run_dir).exists() and list((work / ".raven/audit").iterdir()) == [])
+          source.read_text() == "theorem t : True := trivial\n" and not Path(work, run_dir).exists() and list((fixture_output(work, env) / "audit").iterdir()) == [])
     code, out, err = decide(dict(clean, problems=["t depends on sorryAx", "x is a custom axiom"]), "axioms", "Input.lean")
     check("audit axioms: any problem fails", code == 1 and out == "" and err == "audit: axiom audit failed:\n  t depends on sorryAx\n  x is a custom axiom\n", (code, out, err))
     code, out, err = decide(dict(clean, theorems=0), "axioms", "Input.lean")
@@ -911,7 +920,7 @@ def t_shrink(tmp: Path) -> None:
         status, stdout, stderr = shrink("in.json", "out.json", "--runner", "./" + runner.name)
         if (work / "calls").exists():
             calls.extend(json.loads(line) for line in (work / "calls").read_text().splitlines())
-        leftovers = [p.name for p in (work / ".raven").glob("shrink.*")] if (work / ".raven").exists() else []
+        leftovers = [p.name for p in fixture_output(work, env).glob("shrink.*")]
         return status, stdout, (out.read_text(encoding="utf-8") if out.exists() else None), leftovers, stderr
 
     status, stdout, produced, leftovers, _ = go(SHRINK_TRACE, fails_from(1))

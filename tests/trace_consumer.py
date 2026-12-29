@@ -88,6 +88,8 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
             (storage / "builds").mkdir(parents=True)
             (base / "storage-alias").symlink_to(storage, target_is_directory=True)
             (project / ".raven").symlink_to("../storage-alias/builds", target_is_directory=True)
+        else:
+            subprocess.run([ROOT / "bin/raven", "builds", "prepare"], cwd=project, env=env, check=True)
         if mode == "failure": env["CONSUMER_EXIT"] = "37"
         if mode == "edit": env["EDIT"] = "1"
         if mode == "replace": env["REPLACE"] = "1"
@@ -96,7 +98,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
         args = [str(ROOT / "bin/raven"), "quint", "test", "x", "safe", "2", "7", "111", "--after-replay", str(consumer), "", "a b", "--after-replay"]
         result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True, timeout=60)
         assert result.returncode == expected, (mode, result.stdout, result.stderr)
-        folder = project / re.search(r"ITF directory (\S+)", result.stdout)[1]
+        folder = project / re.search(r"ITF directory (.+) \(seed", result.stdout)[1]
         assert folder.exists() == (mode not in ("success", "alias"))
         assert (project / "neighbor-evidence").read_text() == "untouched"
         if mode == "edit":
@@ -140,6 +142,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
                    RAVEN_BUILD_ROOT=str(base / "external"), FAULT=mode)
         env.pop("RAVEN_QUINT_KEEP_ALL", None)
         if keep: env["RAVEN_QUINT_KEEP_ALL"] = "1"
+        subprocess.run([ROOT / "bin/raven", "builds", "prepare"], cwd=project, env=env, check=True)
         result = subprocess.run([str(ROOT / "bin/raven"), "quint", "test", "x", "safe", "2", "7", "111",
                                  "--after-replay", str(consumer)], cwd=project, env=env,
                                 capture_output=True, text=True, timeout=60)
@@ -182,7 +185,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
                              "--after-replay", "raven-consumer-definitely-missing"],
                             cwd=project, env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 127, (result.stdout, result.stderr)
-    folder = project / re.search(r"ITF directory (\S+)", result.stdout)[1]
+    folder = project / re.search(r"ITF directory (.+) \(seed", result.stdout)[1]
     assert [(folder / f"{i}.itf.json").read_text() for i in range(2)] == ["zero", "one"]
 
     # Marker handling is limited to test; ordinary test and simulation never run a consumer.
@@ -241,7 +244,7 @@ assert folder.exists()
             calls = (project / (label + ".calls")).read_text().splitlines()
             assert len(calls) == 1
             folder = Path(calls[0])
-            assert folder == (project / re.search(r"ITF directory (\S+)", result.stdout)[1]).resolve()
+            assert folder == (project / re.search(r"ITF directory (.+) \(seed", result.stdout)[1]).resolve()
             assert folder.exists() == keep
             if keep: assert all((folder / f"{i}.itf.json").read_text() == label for i in range(12))
             return folder
@@ -302,7 +305,7 @@ while not Path("release").exists():
         stderr.seek(0)
         result = subprocess.CompletedProcess(command, process.returncode, stdout.read(), stderr.read())
     assert result.returncode == 0, (result.stdout, result.stderr)
-    printed = re.search(r"ITF directory (\S+)", result.stdout)
+    printed = re.search(r"ITF directory (.+) \(seed", result.stdout)
     assert printed and (project / printed[1]).resolve() == folder
     assert "Replayed 2 traces" in result.stdout
     trace = re.search(r"^RAVEN_TRACE_DIR=(.+)$", result.stdout, re.M)

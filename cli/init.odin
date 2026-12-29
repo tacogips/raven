@@ -27,7 +27,7 @@ UNUSED_LEAN := [?]string{"Audit.lean", "audit_axioms.py", "bindings.py"}
 UNUSED_QUINT := [?]string{"codegen.py", "shrink.py"}
 UNUSED_FILE :: "raven does not read it; it may be removed"
 UNUSED_TREE :: "tool files of another raven version; it may be removed"
-TREE_PARENT :: ".raven/support"
+TREE_PARENT :: "support"
 
 OLD_COPY :: "old copy of Raven's sources; move it out of the project, raven carries its own"
 DANGLING :: "link to a missing file; initialise the Raven submodule or remove the link"
@@ -55,16 +55,18 @@ regular_file :: proc(path: string) -> bool {
 // Publishes the embedded tool tree below .raven/support once per process.
 tool_tree :: proc() -> (dir: string, code: int) {
 	if tool_tree_dir != "" {return tool_tree_dir, 0}
-	if code = build_paths("prepare"); code != 0 {return "", code}
-	published, bad, err := publish_tool_tree()
+	out, setup_code := use_output()
+	if setup_code != 0 {return "", setup_code}
+	parent := join_path(out.dir, TREE_PARENT)
+	published, bad, err := publish_tool_tree(parent)
 	#partial switch err {
 	case .None:
 	case .Changed:
-		return "", fail(EXIT_FAILURE, "%s/%s was changed; remove %s and run the command again", published, bad, published)
+		return "", fail(EXIT_FAILURE, "%s/%s was changed; remove %s and run the command again", shown_path(out, published), bad, shown_path(out, published))
 	case .Out_Of_Memory:
 		return "", fail(EXIT_FAILURE, "out of memory")
 	case:
-		return "", fail(EXIT_FAILURE, "cannot write %s: %v", TREE_PARENT, err)
+		return "", fail(EXIT_FAILURE, "cannot write %s: %v", shown_path(out, parent), err)
 	}
 	tool_tree_dir = published
 	return published, 0
@@ -72,7 +74,7 @@ tool_tree :: proc() -> (dir: string, code: int) {
 
 // publish_tree removes its temporary directory when an allocation fails, so it must see the
 // failure instead of the process ending in the command allocator.
-publish_tool_tree :: proc() -> (published, bad: string, err: support.Error) {
+publish_tool_tree :: proc(parent: string) -> (published, bad: string, err: support.Error) {
 	outer := context.allocator
 	// lifetime: the arena owns every allocation of the publication and is destroyed on return;
 	// published and bad are cloned into the command arena (outer) before that.
@@ -82,9 +84,13 @@ publish_tool_tree :: proc() -> (published, bad: string, err: support.Error) {
 	context.allocator = virtual.arena_allocator(&arena)
 	files, files_err := support.tool_files(context.allocator)
 	if files_err != .None {return "", "", files_err}
-	dir, first_bad, publish_err := support.publish_tree(TREE_PARENT, files, context.allocator)
+	dir, first_bad, publish_err := support.publish_tree(parent, files, context.allocator)
 	// The command allocator ends the process when it fails.
-	return strings.clone(dir, outer), strings.clone(first_bad, outer), publish_err
+	if command_arena.procedure != nil {outer = command_arena}
+	dir_copy, dir_err := strings.clone(dir, outer)
+	bad_copy, bad_err := strings.clone(first_bad, outer)
+	if dir_err != nil || bad_err != nil {out_of_memory()}
+	return dir_copy, bad_copy, publish_err
 }
 
 // Path of one support file, by the order of section 2.2: the file in the project, else the
@@ -98,10 +104,12 @@ support_path :: proc(rel: string) -> (path: string, code: int) {
 			return "", fail(EXIT_FAILURE, "%s is a %s", p, DANGLING)
 		}
 	}
-	// Without a prepared project root the embedded sources are not used and nothing is created.
-	// A leftover _apalache-out also marks a root: `builds prepare` then reports the storage
-	// conflict (and refuses a directory there without creating anything).
-	if !path_lexists(".raven") && !path_lexists("_apalache-out") {
+	// Recognize a prepared project before creating any output.
+	x: Attempt
+	out, found := find_output(&x, ".")
+	if !path_lexists(".raven") && !path_lexists("_apalache-out") &&
+	   !regular_file(join_path(support.IMPORT_DIR, support.MANIFEST)) &&
+	   !(found && os.is_directory(out.dir)) {
 		return "", fail(EXIT_FAILURE, "%s not found; run from the project root, or run raven init there first", rel)
 	}
 	tree, tree_code := tool_tree()
@@ -193,21 +201,25 @@ unused_files :: proc(out: ^[dynamic]string, dir: string, names: []string) {
 }
 
 // Tool trees of other versions: real directories named like one, except this binary's.
-unused_trees :: proc(out: ^[dynamic]string) -> (ok: bool) {
-	if !os.is_directory(TREE_PARENT) {return true}
+unused_trees :: proc(lines: ^[dynamic]string) -> (ok: bool) {
+	x: Attempt
+	out, found := find_output(&x, ".")
+	if !found {return true}
+	parent := join_path(out.dir, TREE_PARENT)
+	if !os.is_directory(parent) {return true}
 	files, files_err := support.tool_files(context.allocator)
 	if files_err != .None {return false}
 	own := support.tree_name(files)
-	infos, list_err := os.read_directory_by_path(TREE_PARENT, -1, context.allocator)
+	infos, list_err := os.read_directory_by_path(parent, -1, context.allocator)
 	if list_err != nil {return true} // a report only: an unreadable cache is not a problem
 	names := make([dynamic]string)
 	for info in infos {
 		if info.name == string(own[:]) || !is_tree_name(info.name) {continue}
-		if real_dir(join_path(TREE_PARENT, info.name)) {append(&names, info.name)}
+		if real_dir(join_path(parent, info.name)) {append(&names, info.name)}
 	}
 	slice.sort(names[:])
 	for name in names {
-		append(out, fmt.aprintf("unused %s/%s: %s", TREE_PARENT, name, UNUSED_TREE))
+		append(lines, fmt.aprintf("unused %s/%s: %s", shown_path(out, parent), name, UNUSED_TREE))
 	}
 	return true
 }
@@ -232,15 +244,12 @@ print_unused :: proc() -> int {
 	return 0
 }
 
-// Storage entries that `builds prepare` would make and are not there.
+// A present but unusable slot still needs attention.
+missing_slot := [1]string{".raven"}
+
 missing_storage :: proc() -> []string {
-	missing := make([dynamic]string)
-	root_ok := os.is_directory(".raven")
-	if !root_ok {append(&missing, ".raven")}
-	if (!root_ok && !os.is_directory("_apalache-out")) || (is_link(".raven") && !os.is_directory("_apalache-out")) {
-		append(&missing, "_apalache-out")
-	}
-	return missing[:]
+	if path_lexists(".raven") && !os.is_directory(".raven") {return missing_slot[:]}
+	return nil
 }
 
 // What `--check` reports for the steps of a plan.
@@ -358,7 +367,12 @@ cmd_init :: proc(args: []string) -> int {
 	storage := [2]string{".raven", "_apalache-out"}
 	existed: [2]bool
 	for name, i in storage {existed[i] = path_lexists(name)}
-	if code := build_paths("prepare"); code != 0 {return code}
+	ignored, _ := read_text(".gitignore")
+	if existed[0] || states_link(ignored) {
+		if code := build_paths("prepare"); code != 0 {return code}
+	} else {
+		if _, code := use_output(); code != 0 {return code}
+	}
 	changes := 0
 	for line in findings.kept {fmt.println(line)}
 	if code := print_unused(); code != 0 {return code}

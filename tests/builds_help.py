@@ -36,9 +36,10 @@ with tempfile.TemporaryDirectory(prefix='builds help ', dir=ROOT / '.raven') as 
     for r in (help_flag, help_word):
         assert r.returncode == 0 and r.stderr == '' and 'RAVEN_RUN_DIR' in r.stdout, r
     assert help_flag.stdout == help_word.stdout
+    assert 'raven builds unlink' in help_flag.stdout and 'raven home --create' in help_flag.stdout
     root = raw('--help')
     assert root.returncode == 0 and root.stderr == ''
-    for needle in ('raven home', 'raven builds path', 'raven builds prepare', 'raven builds migrate', 'raven builds run'):
+    for needle in ('raven home [--create]', 'raven builds path', 'raven builds prepare', 'raven builds migrate', 'raven builds run'):
         assert needle in root.stdout, needle
     skill = raw('skill')
     assert skill.returncode == 0 and skill.stdout == (ROOT / 'cli' / 'raven-builds.md').read_text()

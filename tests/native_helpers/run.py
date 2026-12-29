@@ -6,7 +6,7 @@
   python run.py --tables    print cli/compat_printable.gen.odin
 
 The expectations are recorded from the Python files of commit BASE, never from the
-Odin code. An allowed difference (N1..N8 of docs/migration/raven-native.md) is named
+Odin code. An allowed difference (N1..N9 of docs/migration/raven-native.md) is named
 in the case table; a case that differs without a rule fails, and so does a rule that
 a case does not need. Everything runs in scratch directories.
 """
@@ -269,6 +269,10 @@ def compare(item: dict, reference: dict, actual: dict) -> str | None:
             return "an override needs a rule"
     elif item["rules"] and item["rules"] != ["N1"]:
         return f"rule {item['rules']} has no expectation"
+    if item["id"].startswith("shrink/") and ".raven/shrink.<R>/" in expected["stderr"]:
+        # N9: the same probe fails with the decided directory in its diagnostic.
+        expected = {**expected, "stderr": expected["stderr"].replace(
+            ".raven/shrink.<R>/", "<W>/p/.raven/shrink.<R>/")}
     if actual == expected:
         return None
     lines = [f"  {key}:\n    expected {json.dumps(expected[key])[:1500]}\n    actual   {json.dumps(actual[key])[:1500]}"

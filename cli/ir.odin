@@ -29,8 +29,8 @@ raven:spec; the real compiler check then gets -collection:raven=$RAVEN_SPEC_ROOT
 RAVEN_IR_NO_ODIN_CHECK=1 skips the real-compiler check.`
 
 IR_ATTRIBUTE :: "-custom-attribute:raven_checked,raven_wrap"
-IR_WORKER :: ".raven/raven-ir"
-IR_STAMP :: ".raven/raven-ir.stamp"
+IR_WORKER :: "raven-ir"
+IR_STAMP :: "raven-ir.stamp"
 IR_BUILD_FLAGS :: "-o:minimal"
 
 ir_commands := [?]string {
@@ -118,8 +118,8 @@ ir_odin_fingerprint :: proc() -> (fp: string, code: int) {
 
 // "size:hash" of the worker binary on disk, "" when it is missing, empty or unreadable.
 // The stamp records it so a worker replaced behind the stamp's back is noticed.
-ir_binary_digest :: proc() -> string {
-	data, err := os.read_entire_file(IR_WORKER, context.allocator)
+ir_binary_digest :: proc(worker: string) -> string {
+	data, err := os.read_entire_file(worker, context.allocator)
 	if err != nil || len(data) == 0 {
 		return ""
 	}
@@ -155,54 +155,59 @@ ir_parse_stamp :: proc(text: string) -> (s: Ir_Stamp, ok: bool) {
 // match is still accepted (nothing needs compiling); otherwise the status is 127 (missing
 // compiler). The binary and the stamp are published with rename, so an interrupted or
 // concurrent build never leaves a half-written worker that looks fresh.
-ensure_ir_worker :: proc(force: bool, root: string) -> int {
+ensure_ir_worker :: proc(force: bool, root: string) -> (worker: string, code: int) {
+	x: Attempt
+	selected, found := find_output(&x, ".")
+	if !found {return "", output_setup_failed(x.err)}
+	worker = join_path(selected.dir, IR_WORKER)
+	stamp_path := join_path(selected.dir, IR_STAMP)
 	src, src_ok := ir_source_fingerprint(root)
 	if !src_ok {
-		return fail(EXIT_FAILURE, "cannot fingerprint ir/")
+		return "", fail(EXIT_FAILURE, "cannot fingerprint ir/")
 	}
 	odin_fp, odin_code := ir_odin_fingerprint()
-	if !force && is_executable_file(IR_WORKER) {
-		if text, ok := read_text(IR_STAMP); ok {
+	if !force && is_executable_file(worker) {
+		if text, ok := read_text(stamp_path); ok {
 			if stamp, parsed := ir_parse_stamp(text); parsed && stamp.src == src {
-				bin := ir_binary_digest()
+				bin := ir_binary_digest(worker)
 				if bin != "" && stamp.bin == bin && (odin_code != 0 || stamp.odin == odin_fp) {
-					return 0
+					return worker, 0
 				}
 			}
 		}
 	}
 	if odin_code != 0 {
-		return fail(
+		return "", fail(
 			EXIT_NOT_FOUND if odin_code == EXIT_NOT_FOUND else EXIT_FAILURE,
 			"the IR worker must be built but `odin version` failed (is `odin` on PATH?)",
 		)
 	}
-	if code := build_paths("prepare"); code != 0 {return code}
-	if !mkdir_p(".raven") {
-		return fail(EXIT_FAILURE, "cannot create .raven")
-	}
-	tmp := fmt.aprintf("%s.new.%d", IR_WORKER, os.get_pid())
+	out, setup_code := use_output()
+	if setup_code != 0 {return "", setup_code}
+	worker = join_path(out.dir, IR_WORKER)
+	stamp_path = join_path(out.dir, IR_STAMP)
+	tmp := fmt.aprintf("%s.new.%d", worker, os.get_pid())
 	defer os.remove(tmp)
-	code := run({"odin", "build", strings.concatenate({root, "/cmd"}), fmt.aprintf("-out:%s", tmp), IR_BUILD_FLAGS, IR_ATTRIBUTE})
+	code = run({"odin", "build", strings.concatenate({root, "/cmd"}), fmt.aprintf("-out:%s", tmp), IR_BUILD_FLAGS, IR_ATTRIBUTE})
 	if code != 0 {
-		return code
+		return "", code
 	}
-	if err := os.rename(tmp, IR_WORKER); err != nil {
-		return fail(EXIT_FAILURE, "cannot publish %s: %v", IR_WORKER, err)
+	if err := os.rename(tmp, worker); err != nil {
+		return "", fail(EXIT_FAILURE, "cannot publish %s: %v", worker, err)
 	}
-	stamp := Ir_Stamp{src, odin_fp, ir_binary_digest()}
+	stamp := Ir_Stamp{src, odin_fp, ir_binary_digest(worker)}
 	if stamp.bin == "" {
-		return fail(EXIT_FAILURE, "%s is missing or empty after the build", IR_WORKER)
+		return "", fail(EXIT_FAILURE, "%s is missing or empty after the build", worker)
 	}
-	stamp_tmp := fmt.aprintf("%s.new.%d", IR_STAMP, os.get_pid())
+	stamp_tmp := fmt.aprintf("%s.new.%d", stamp_path, os.get_pid())
 	defer os.remove(stamp_tmp)
 	if err := os.write_entire_file(stamp_tmp, transmute([]byte)ir_stamp_text(stamp)); err != nil {
-		return fail(EXIT_FAILURE, "cannot write %s: %v", stamp_tmp, err)
+		return "", fail(EXIT_FAILURE, "cannot write %s: %v", stamp_tmp, err)
 	}
-	if err := os.rename(stamp_tmp, IR_STAMP); err != nil {
-		return fail(EXIT_FAILURE, "cannot publish %s: %v", IR_STAMP, err)
+	if err := os.rename(stamp_tmp, stamp_path); err != nil {
+		return "", fail(EXIT_FAILURE, "cannot publish %s: %v", stamp_path, err)
 	}
-	return 0
+	return worker, 0
 }
 
 // The Odin source operands of `args` (the arguments after the command): option values
@@ -249,7 +254,8 @@ cmd_ir :: proc(args: []string) -> int {
 		if len(args) > 2 {return EXIT_USAGE}
 		root, root_code := ir_root()
 		if root_code != 0 {return root_code}
-		return ensure_ir_worker(force, root)
+		_, code := ensure_ir_worker(force, root)
+		return code
 	case !ir_is_command(cmd):
 		fmt.eprintln(IR_USAGE)
 		return EXIT_USAGE
@@ -261,8 +267,7 @@ cmd_ir :: proc(args: []string) -> int {
 
 	parsed, diagnostic := irargs.parse(cmd, args[1:])
 	if diagnostic != "" {fmt.eprintln(diagnostic); return EXIT_USAGE}
-	has_output := parsed.output != ""
-	// Resolved before prepare, which creates .raven.
+	// Locate the project before preparing its output.
 	root, root_code := ir_root()
 	if root_code != 0 {return root_code}
 	spec_root := ""
@@ -271,12 +276,9 @@ cmd_ir :: proc(args: []string) -> int {
 		if spec_code != 0 {return spec_code}
 		spec_root = resolved
 	}
-	if cmd == "quint-vectors" || cmd == "lean-vectors" || ((cmd == "extract-quint" || cmd == "extract-lean") && has_output) {
-		if code := build_paths("prepare"); code != 0 {return code}
-	}
-	if code := ensure_ir_worker(false, root); code != 0 {
-		return code
-	}
+	if code := link_for_operands(parsed.output, parsed.native_prefix); code != 0 {return code}
+	worker, worker_code := ensure_ir_worker(false, root)
+	if worker_code != 0 {return worker_code}
 
 	// The Odin compiler is the first gate: the source must be a valid Odin package.
 	if os.get_env_alloc("RAVEN_IR_NO_ODIN_CHECK", context.allocator) != "1" {
@@ -298,7 +300,7 @@ cmd_ir :: proc(args: []string) -> int {
 	}
 
 	argv := make([dynamic]string)
-	append(&argv, IR_WORKER)
+	append(&argv, worker)
 	append(&argv, ..args)
 	return run(argv[:])
 }

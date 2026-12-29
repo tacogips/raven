@@ -92,9 +92,9 @@ def main():
             r = run(work, ["replay", "t.json", "", "-x", "a b"], RAVEN_RUNNER=pkg)
             (rec,) = records(work)
             out = rec["argv"][-1]
-            assert rec["argv"][:2] == ["build", pkg] and out.startswith("-out:.raven/runner."), (pkg, rec)
+            assert rec["argv"][:2] == ["build", pkg] and out.startswith(f"-out:{work / '.raven/runner.'}"), (pkg, rec)
             parent, _, name = out[5:].rpartition("/")
-            assert name == leaf and parent.count("/") == 1, (pkg, out)
+            assert name == leaf and Path(parent).parent == work / ".raven", (pkg, out)
             assert rec["dir_existed"], f"{pkg}: dir not reserved before compiler"
             assert r.returncode == 0, (pkg, r.stderr)
             got = json.loads(r.stdout)
@@ -130,7 +130,7 @@ def main():
         for env in ({}, {"RAVEN_RUNNER": ""}, {"RAVEN_RUNNER": "replay"}):
             run(work, ["replay", "t.json"], **env)
             (rec,) = records(work)
-            assert rec["argv"] == ["build", "replay", "-out:.raven/replay"], rec
+            assert rec["argv"] == ["build", "replay", f"-out:{work / '.raven/replay'}"], rec
             assert scratch(work) == ["runner.keep"]
             survivors(default_built=True)
 

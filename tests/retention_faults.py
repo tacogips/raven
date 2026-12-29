@@ -83,6 +83,8 @@ def exercise(base, mode, code):
     env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
                RAVEN_BUILD_ROOT=str(base / "external volume"), RAVEN_RUNNER="replay", FAULT=mode)
     env.pop("RAVEN_QUINT_KEEP_ALL", None)
+    subprocess.run([ROOT / "bin/raven", "builds", "prepare"], cwd=project, env=env, check=True)
+    storage = (project / ".raven").resolve()
     args = [ROOT / "bin/raven", "quint", "test", "fixture with spaces.qnt", "ok", "2", "7", "111"]
     result = subprocess.run(args, cwd=project, env=env, capture_output=True, text=True, timeout=30)
     assert result.returncode == code, (mode, result)
@@ -91,14 +93,14 @@ def exercise(base, mode, code):
     folder = project / match[1]
     emitted = json.loads((project / "quint.args").read_text())
     assert emitted[0:2] == ["run", args[3]] and emitted[emitted.index("--seed") + 1] == "111"
-    assert emitted[emitted.index("--out-itf") + 1] == match[1] + "/{seq}.itf.json"
+    assert emitted[emitted.index("--out-itf") + 1] == str(storage / folder.name / "{seq}.itf.json")
     assert (folder / "0.itf.json").read_text() == "zero", mode
     assert (folder / "1.itf.json").exists() == (mode not in ("generator", "incomplete"))
     if mode in ("generator", "incomplete", "build"):
         assert not (project / "replay.args").exists()
     else:
         actual = json.loads((project / "replay.args").read_text())
-        assert actual == [match[1] + f"/{i}.itf.json" for i in range(2)], actual
+        assert actual == [str(storage / folder.name / f"{i}.itf.json") for i in range(2)], actual
     if not code:
         assert "cleanup skipped" in result.stderr, (mode, result)
     if mode in ("extra", "preextra"):
@@ -131,7 +133,7 @@ def overlap(base):
                                 text=True, timeout=35)
         assert result.returncode == 0, result
         folder = Path(json.loads((project / (label + ".argv")).read_text())[0]).parent
-        assert f"ITF directory {folder} (seed 777)" in result.stdout
+        assert f"ITF directory .raven/{folder.name} (seed 777)" in result.stdout
         assert not (project / folder).exists()
         return folder
 

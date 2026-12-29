@@ -80,6 +80,7 @@ rejects each line; the implementation may not add one silently.
 | N6 | SIGINT, SIGTERM and SIGHUP end `raven` itself with 128+n. Scratch below `.raven` can remain. A published file is always the old or the complete new one. `builds migrate` rolls back first (Python did this for SIGINT only). | There is no child to absorb the signal. |
 | N7 | `RAVEN_TOOL_PYTHON`, `RAVEN_TOOL_PYTHON3` and `RAVEN_TOOL_PYTHON3_13` have no effect, and the message `cannot find Python for verification storage` is gone. | Nothing starts Python. |
 | N8 | The argparse interface of `build_paths.py` (`--help`, abbreviated options) is not kept. Section 4 gives the options of the commands. | It was never a `raven` interface. |
+| N9 | Helper scratch paths are absolute and output lives in the decided directory. Audit storage errors name the resolved path. | [Direct output migration](raven-direct-output.md) |
 
 Text is UTF-8 whatever the locale. Bytes that are not UTF-8 in a path are printed to stderr as
 `\udcXX`, as Python does.

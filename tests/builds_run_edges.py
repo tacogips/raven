@@ -32,21 +32,21 @@ def lookup(root):
             for malformed in (('run',), ('run', str(fake)), ('run', '--'), ('run', '--', '')):
                 result = run(project, env, *malformed)
                 assert result.returncode == 2 and list(project.iterdir()) == [tools], result
-            if index == 0:
-                # prepare is built in: no interpreter runs, whatever the variables name.
-                result = run(project, env, 'prepare')
-                assert result.returncode == 0 and not (project / 'called').exists(), result
+            # Preparing the legacy fixture runs without an interpreter.
+            result = run(project, env, 'prepare')
+            assert result.returncode == 0 and not (project / 'called').exists(), result
             for program in (interpreter, str(tools / interpreter)):
                 check = """
 import os, sys, json
 from pathlib import Path
 cwd, override, tmp, expected = sys.argv[1:]
-assert {k:v for k,v in os.environ.items() if k != "RAVEN_RUN_DIR"} == json.loads(expected)
+assert {k:v for k,v in os.environ.items() if k not in ("RAVEN_RUN_DIR", "RAVEN_OUTPUT_DIR")} == json.loads(expected)
 assert Path.cwd() == Path(cwd) and os.environ["HOME"] == cwd
 assert os.environ.get("TMPDIR", "") == tmp
 assert os.environ["RAVEN_TOOL_PYTHON3"] == os.environ["RAVEN_TOOL_PYTHON3_13"] == override
 private = Path(os.environ["RAVEN_RUN_DIR"])
 assert private.is_absolute() and private.parent.samefile(".raven")
+assert Path(os.environ["RAVEN_OUTPUT_DIR"]) == private.parent
 assert private.stat().st_mode & 0o077 == 0
 assert not list(private.iterdir())
 (private / "result").write_text("ok")
@@ -54,7 +54,7 @@ print(private)
 print("child stderr", file=sys.stderr)
 """
                 result = run(project, env, 'run', '--', program, '-c', check,
-                             str(project), override, env.get('TMPDIR', ''), __import__('json').dumps({k:v for k,v in env.items() if k != 'RAVEN_RUN_DIR'}))
+                             str(project), override, env.get('TMPDIR', ''), __import__('json').dumps({k:v for k,v in env.items() if k not in ("RAVEN_RUN_DIR", "RAVEN_OUTPUT_DIR")}))
                 assert result.returncode == 0 and result.stderr == 'child stderr\n', result
                 path = Path(result.stdout.strip())
                 assert path.parent.samefile(project / '.raven') and not path.exists()
@@ -66,6 +66,8 @@ def changed_tree(root):
         project = root / case
         project.mkdir()
         env = dict(os.environ, RAVEN_BUILD_ROOT=str(root / 'external root'), RAVEN_KEEP_TEST_SCRATCH='0')
+        prepared = run(project, env, "prepare")
+        assert prepared.returncode == 0, prepared
         code = """
 from pathlib import Path
 import os, sys

@@ -90,6 +90,7 @@ exit_code_of :: proc(state: os.Process_State) -> int {
 
 // Environment of this process with KEY=VALUE pairs added or replaced.
 env_with :: proc(extra: []string) -> []string {
+	export_output()
 	current, _ := os.environ(context.allocator)
 	out := make([dynamic]string)
 	outer: for entry in current {
@@ -109,6 +110,7 @@ env_with :: proc(extra: []string) -> []string {
 // (128+signal if it was killed). `stdout` may redirect standard output into a file.
 // extra_env holds KEY=VALUE pairs added to the inherited environment.
 run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil, allow_tool_override := true) -> int {
+	export_output()
 	exe, found := find_tool(argv[0], allow_tool_override)
 	if !found {
 		return fail(
@@ -142,6 +144,7 @@ run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil, a
 
 // Runs a command, capturing stdout; stderr is forwarded to ours.
 run_capture :: proc(argv: []string) -> (out: string, code: int) {
+	export_output()
 	exe, found := find_tool(argv[0])
 	if !found {
 		return "", EXIT_NOT_FOUND

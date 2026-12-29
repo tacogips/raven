@@ -24,6 +24,8 @@ import sys
 import tempfile
 import traceback
 
+from init_run import computed_output
+
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / "bin/raven"
 TIMEOUT = 1800
@@ -213,15 +215,15 @@ def files(project: Path, entries: dict) -> None:
         write(project / name, text)
 
 
-def leftovers(project: Path) -> list:
-    storage = project / ".raven"
+def leftovers(lab: Lab, project: Path) -> list:
+    storage = computed_output(project, lab.env["RAVEN_BUILD_ROOT"])
     return sorted(p.name for p in storage.iterdir() if p.name.startswith(("verify.", "renew."))) if storage.is_dir() else []
 
 
 def logs(project: Path, r) -> dict:
     """The log of each failed part by its label."""
     found = {}
-    for label, path in re.findall(r"^failed (.+?): exit \d+, log (\S+)$", r.stdout, re.M):
+    for label, path in re.findall(r"^failed (.+?): exit \d+, log (.+)$", r.stdout, re.M):
         found[label] = (project / path).read_text()
     return found
 
@@ -310,7 +312,7 @@ def p1(lab: Lab) -> None:
     r = lab.run(["verify"], project)
     require(r.returncode == 0, shown(r))
     require("raven verify: 33 passed, 0 failed, 0 blocked, 0 unresolved, 0 skipped\n" in r.stdout, shown(r))
-    require(not leftovers(project), f"left over: {leftovers(project)}")
+    require(not leftovers(lab, project), f"left over: {leftovers(lab, project)}")
     require(git_status(lab, project) == before, "the run changed the sources:\n" + git_status(lab, project))
 
 
@@ -376,7 +378,7 @@ def p15(lab: Lab) -> None:
     require(r.returncode == 0, shown(r))
     r = lab.run(["verify", "examples/bounded_layout"], project, dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
     require(r.returncode == 0, shown(r))
-    run_dir = project / ".raven" / leftovers(project)[0]
+    run_dir = computed_output(project, lab.env["RAVEN_BUILD_ROOT"]) / leftovers(lab, project)[0]
     replays = [p / "log.txt" for p in run_dir.iterdir() if p.name.endswith("-replay")]
     require(len(replays) == 1, f"replays: {replays}")
     text = replays[0].read_text()
@@ -578,8 +580,10 @@ def p9(lab: Lab) -> None:
             if a == "--out-itf" and call["tool"] == "quint":
                 outputs.append(call["args"][i + 1])
     require(len(outputs) == len(set(outputs)) == 3, f"outputs: {outputs}")
-    require(all(re.match(r"\.raven/verify\.[^/]+/\d{3}-(build|model)/", o) for o in outputs), f"outputs: {outputs}")
-    require(len({o.split("/")[2] for o in outputs}) == 3, f"two parts share a directory: {outputs}")
+    root = computed_output(project, lab.env["RAVEN_BUILD_ROOT"])
+    pattern = re.escape(str(root)) + r"/verify\.[^/]+/\d{3}-(build|model)/"
+    require(all(re.match(pattern, o) for o in outputs), f"outputs: {outputs}")
+    require(len({Path(o).relative_to(root).parts[1] for o in outputs}) == 3, f"two parts share a directory: {outputs}")
     r = lab.fake_run(["verify"], project, {"signal": ["quint run specs/a.qnt"]})
     require(r.returncode == 1 and "failed model specs/a.qnt: exit 143," in r.stdout, shown(r))
 
@@ -605,7 +609,7 @@ def adversarial_suite():
 
 def p11(lab: Lab) -> None:
     suite = adversarial_suite()
-    expected = json.loads((ROOT / "tests/adversarial/cli/expected.json").read_text())["R13"]
+    expected = suite.load_expected()["R13"]
     area = Path(tempfile.mkdtemp(prefix="p11 ", dir=lab.scratch))
     old = suite.Lab(area)
     old.bin = lab.raven.parent

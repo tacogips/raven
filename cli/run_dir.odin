@@ -15,8 +15,9 @@ cmd_builds_run :: proc(args: []string) -> int {
 	when ODIN_OS == .Windows {
 		return fail(EXIT_FAILURE, "private verification runs require POSIX directory handles")
 	} else {
-		if code := build_paths("prepare"); code != 0 {return code}
-		return run_in_private_directory(args[1:])
+		out, code := use_output()
+		if code != 0 {return code}
+		return run_in_private_directory(out, args[1:])
 	}
 }
 
@@ -32,10 +33,11 @@ is_run_name :: proc(name: string) -> bool {
 // Accept only the physical run directory created by builds run for this checkout.
 managed_run_root :: proc() -> string {
 	when ODIN_OS == .Windows {return ""} else {
-		root, err := os.get_absolute_path(".raven", context.allocator)
-		if err != nil {return ""}
+		x: Attempt
+		out, ok := find_output(&x, ".")
+		if !ok {return ""}
 		hint := os.get_env_alloc("RAVEN_RUN_DIR", context.allocator)
-		prefix := strings.concatenate({root, "/"})
+		prefix := join_path(out.dir, "")
 		if !strings.has_prefix(hint, prefix) || !is_run_name(hint[len(prefix):]) {return ""}
 		info, stat_err := os.lstat(hint, context.allocator)
 		if stat_err != nil || info.type != .Directory {return ""}

@@ -100,6 +100,10 @@ to `quint-odin` in one commit (step 4), never only part of one program.
 
 ### 2.2 Where the other support files come from
 
+The current output and link rules are documented in
+[Direct output migration](raven-direct-output.md). The storage steps below describe the
+original linked layout.
+
 They are embedded in the binary with `#load_directory` and `#load`, so a
 read-only or relocated installation works. Nothing has to be found on disk.
 
@@ -140,6 +144,10 @@ its meaning. No project may delete anything because of step 1 alone, except
 where section 13 says so.
 
 ## 3. User journey
+
+The current output and link rules are documented in
+[Direct output migration](raven-direct-output.md). The storage steps below describe the
+original linked layout.
 
 New project, in any directory, with or without git:
 
@@ -225,6 +233,10 @@ program could write the file. POSIX offers no compare-and-rename. The window is
 one system call pair and is stated here instead of hidden.
 
 ## 5. Packages and public API
+
+The current output and link rules are documented in
+[Direct output migration](raven-direct-output.md). The storage steps below describe the
+original linked layout.
 
 New package `support` (directory `support/`). It imports only `core:`; `cli`
 imports it. It is separate from `cli` because the replay and the unit tests run

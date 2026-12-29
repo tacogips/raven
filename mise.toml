@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify"]
+depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -148,7 +148,7 @@ description = "Build bin/raven and its alias links from cli/ (clean-checkout boo
 sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
-  "odin build cli -out:cli/raven-boot",
+  "odin build cli -o:none -out:cli/raven-boot",
   "cli/raven-boot install bin",
 ]
 
@@ -186,6 +186,18 @@ run = [
   "python tests/retention_external.py",
   "python tests/retention_faults.py",
   "python tests/trace_consumer.py",
+]
+
+[tasks."test:direct-output"]
+depends = ["build:cli"]
+description = "Direct output, linked layouts, child environment, and mutation controls"
+run = [
+  "odin check cli -vet",
+  "odin check cli -target:linux_amd64",
+  "odin check cli -target:windows_amd64",
+  'out="$(bin/raven home --create)" && odin test cli -o:none -keep-executable -out:"$out/direct-output-unit" -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -- -tests:main.test_output_layouts,main.test_output_directory_replaced,main.test_unlink_second_failure,main.test_states_link,main.test_windows_paths,main.test_windows_realpath,main.test_same_file_without_identity,main.test_realpath',
+  "python -I -B tests/direct_output.py",
+  "python -I -B tests/direct_output.py --mutants",
 ]
 
 [tasks."test:native"]

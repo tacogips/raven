@@ -407,8 +407,9 @@ SOURCE = "theorem t : True := trivial\n"
 def audit_case(name, mode="axioms", result=CLEAN, lean=None, args=None, extra=(), env=None, rules=(), expect=None):
     text = result if isinstance(result, (str, bytes)) else json.dumps(result)
     args = ([mode, "Input.lean"] + (["out.json"] if mode == "exports" else [])) if args is None else args
+    storage = [] if any(item[1] == "p/.raven" for item in extra) else [folder("p/.raven")]
     return case("audit/" + name, AUDIT, args, ["lean", "audit-file", *args],
-                [file("p/Input.lean", SOURCE), file("p/result.json", text), *extra], env=env, fake={"lean": lean or {}}, rules=rules, expect=expect)
+                [*storage, file("p/Input.lean", SOURCE), file("p/result.json", text), *extra], env=env, fake={"lean": lean or {}}, rules=rules, expect=expect)
 
 
 def audit_cases():
@@ -440,8 +441,10 @@ def audit_cases():
         audit_case("compiler-killed", lean={"compile": {"kill": True}}),
         audit_case("output-not-utf8", lean={"compile": {"stderr": "\udcff"}}),
         audit_case("missing-compiler", env={"RAVEN_TOOL_LEAN": "absent-lean"}),
-        audit_case("audit-is-file", extra=[file("p/.raven/audit", "x")]),
-        audit_case("raven-is-file", extra=[file("p/.raven", "x")]),
+        audit_case("audit-is-file", extra=[file("p/.raven/audit", "x")], rules=["N9"],
+                   expect={"stderr": "FileExistsError: [Errno 17] File exists: '<W>/p/.raven/audit'\n"}),
+        audit_case("raven-is-file", extra=[file("p/.raven", "x")], rules=["N9"],
+                   expect={"stderr": "ValueError: expected a directory at <W>/p/.raven\n"}),
     ]
     for name, result in [("missing-problems", {"declarations": 1, "theorems": 1}), ("missing-theorems", {"declarations": 1, "problems": []}),
                          ("null-result", None)]:

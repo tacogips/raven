@@ -190,6 +190,15 @@ fresh_dir :: proc(name: string) -> string {
 	return dir
 }
 
+prepare_fixture :: proc(dir: string) -> string {
+	prepared := exec({tool("raven"), "builds", "prepare"}, nil, dir)
+	check(prepared.code == 0, "prepare legacy fixture", prepared.err)
+	// Builds prepare writes the absolute target into the link.
+	path, err := os.read_link(fmt.aprintf("%s/.raven", dir), context.allocator)
+	check(err == nil, "read legacy fixture link", fmt.tprintf("%v", err))
+	return path
+}
+
 write :: proc(path, text: string) {
 	os.make_directory_all(dir_of(path))
 	_ = os.write_entire_file(path, transmute([]byte)text)
@@ -325,6 +334,7 @@ test_dispatch :: proc() {
 	check_contains(flag.out, "path", "builds help lists path")
 	check_contains(flag.out, "prepare", "builds help lists prepare")
 	check_contains(flag.out, "migrate", "builds help lists migrate")
+	check_contains(flag.out, "unlink", "builds help lists unlink")
 	check_contains(flag.out, "run -- PROGRAM", "builds help lists run")
 	check_contains(flag.out, `output="$(raven home)"`, "builds help quotes home capture")
 	check_contains(flag.out, `target="$(raven builds path)"`, "builds help quotes path capture")
@@ -345,7 +355,7 @@ test_dispatch :: proc() {
 		append(&argv, ..bad)
 		r = exec(argv[:])
 		check(r.code == 2 && r.out == "", fmt.tprintf("builds usage error %v exits 2 with empty stdout", bad))
-		check_contains(r.err, "path, prepare, migrate or run", fmt.tprintf("builds usage error %v lists actions", bad))
+		check_contains(r.err, "path, prepare, migrate, unlink or run", fmt.tprintf("builds usage error %v lists actions", bad))
 		check_contains(r.err, "raven builds --help", fmt.tprintf("builds usage error %v points to help", bad))
 	}
 	run_bad := [][]string{{"builds", "run"}, {"builds", "run", "--"}, {"builds", "run", "--bogus"}, {"builds", "run", "--help", "--", "marker"}, {"builds", "run", "--help", "extra"}, {"builds", "run", "--", ""}}
@@ -426,6 +436,7 @@ test_errors :: proc() {
 test_inputs :: proc() {
 	fmt.println("== inputs: argument arrays, spaced paths, defaults (fake tools) ==")
 	dir := fresh_dir("inputs")
+	output := prepare_fixture(dir)
 	make_fakes(dir, {"quint", "odin", "lean"})
 	log := fmt.aprintf("%s/log", dir)
 	env := []string {
@@ -482,10 +493,10 @@ test_inputs :: proc() {
 		"quint\ttypecheck\tm two.qnt",
 		"quint\ttypecheck\tm one.qnt",
 		"run\tprobe",
-		"fake-odin\tbuild\treplay\t-out:.raven/replay",
+		fmt.aprintf("fake-odin\tbuild\treplay\t-out:%s/replay", output),
 		"replay\tprobe",
-		"env\tRAVEN_RUNNER_BIN\t.raven/replay",
-		"fake-odin\tbuild\treplay\t-out:.raven/replay",
+		fmt.aprintf("env\tRAVEN_RUNNER_BIN\t%s/replay", output),
+		fmt.aprintf("fake-odin\tbuild\treplay\t-out:%s/replay", output),
 		"replay\ttr 1.itf.json\ttr2.itf.json",
 	}
 	check_int(len(lines), len(want), "recorded invocation count")
@@ -574,7 +585,7 @@ test_inputs :: proc() {
 	r = run({tool("raven-quint"), "shrink", "bad trace", "min trace", "--runner", "bin/my exe"}, env, dir)
 	check_int(r.code, 0, "application explicit runner")
 	check(os.exists(fmt.aprintf("%s/min trace", dir)), "preserve application paths")
-	check_contains(read(log), "my exe\t.raven/shrink.", "the application runner is probed")
+	check_contains(read(log), fmt.aprintf("my exe\t%s/shrink.", output), "the application runner is probed")
 
 	// A failing codegen step stops the loop.
 	os.remove(log)
@@ -589,7 +600,7 @@ test_inputs :: proc() {
 	lines = log_lines(log)
 	build_ok := false
 	if len(lines) > 0 {
-		pre :: "fake-odin\tbuild\tpkgs/my runner/\t-out:.raven/runner."
+		pre := fmt.aprintf("fake-odin\tbuild\tpkgs/my runner/\t-out:%s/runner.", output)
 		suf :: "/runner_my runner"
 		l := lines[0]
 		if strings.has_prefix(l, pre) && strings.has_suffix(l, suf) {
@@ -615,7 +626,7 @@ test_inputs :: proc() {
 		port, parsed := strconv.parse_int(port_text, 10)
 		check(strings.has_prefix(lines[1], prefix) && parsed && port > 0 && port <= 65535 &&
 		      port != 8822 && fmt.tprintf("%d", port) == port_text, "verify isolated TLC endpoint", lines[1])
-		check(strings.has_prefix(lines[2], "fake-quint\trun\tspecs/counter.qnt\t--backend\trust\t--invariant\tsafe\t--max-samples\t10\t--n-traces\t10\t--max-steps\t30\t--seed\t42\t--out-itf\t.raven/traces."), "verify step 3", lines[2])
+		check(strings.has_prefix(lines[2], fmt.aprintf("fake-quint\trun\tspecs/counter.qnt\t--backend\trust\t--invariant\tsafe\t--max-samples\t10\t--n-traces\t10\t--max-steps\t30\t--seed\t42\t--out-itf\t%s/traces.", output)), "verify step 3", lines[2])
 		check(strings.has_suffix(lines[2], "/{seq}.itf.json\t--verbosity\t1"), "trace file pattern", lines[2])
 	}
 	// verify stops at the first failing step with its exit code.
@@ -700,6 +711,7 @@ test_inputs :: proc() {
 test_ir_linked_sources :: proc() {
 	when ODIN_OS == .Darwin {
 		dir := fresh_dir("ir-linked")
+		prepare_fixture(dir)
 		make_fakes(dir, {"odin"})
 		write(fmt.aprintf("%s/vendor/raven/cmd.odin", dir), "cmd one")
 		write(fmt.aprintf("%s/vendor/raven/args.odin", dir), "args one")
@@ -759,6 +771,7 @@ test_ir_wrapper :: proc() {
 	test_ir_linked_sources()
 	fmt.println("== ir wrapper: odin check flags, advanced flags, worker freshness (fake odin) ==")
 	dir := fresh_dir("ir-fresh")
+	output := prepare_fixture(dir)
 	make_fakes(dir, {"odin"})
 	write(fmt.aprintf("%s/ir/cmd/main.odin", dir), "package main\n")
 	write(fmt.aprintf("%s/ir/a.odin", dir), "package ir\nA :: 1\n")
@@ -774,12 +787,12 @@ test_ir_wrapper :: proc() {
 	)
 	check_int(r.code, 0, "ir check through fakes")
 	lines := log_lines(log)
-	check_int(count_prefix(lines, "fake-odin\tbuild\tir/cmd\t-out:.raven/raven-ir.new."), 1, "worker built once")
+	check_int(count_prefix(lines, fmt.aprintf("fake-odin\tbuild\tir/cmd\t-out:%s/raven-ir.new.", output)), 1, "worker built once")
 	check(
 		os.exists(fmt.aprintf("%s/.raven/raven-ir", dir)) && os.exists(fmt.aprintf("%s/.raven/raven-ir.stamp", dir)),
 		"worker and stamp published",
 	)
-	check_int(count_prefix(lines, "fake-odin\tbuild\tir/cmd\t-out:.raven/raven-ir.new."), 1, "build line")
+	check_int(count_prefix(lines, fmt.aprintf("fake-odin\tbuild\tir/cmd\t-out:%s/raven-ir.new.", output)), 1, "build line")
 	check(
 		fmt.aprintf("fake-odin\tcheck\tpkg dir\t-no-entry-point\t-collection:raven=/spec root\t-vet\t-collection:x=/a b\t%s", ATTR) in set_of(lines),
 		"directory operand: no -file, advanced collection, RAVEN_ODIN_FLAGS words",
@@ -1001,6 +1014,7 @@ test_bootstrap :: proc() {
 	r = exec({fmt.aprintf("%s/bin/raven", tree), "self-link"}, nil, tree)
 	check_int(r.code, 0, "self-link is idempotent")
 
+	prepare_fixture(tree)
 	r = exec({fmt.aprintf("%s/bin/raven-ir", tree), "build-worker"}, nil, tree)
 	check(r.code == 0, "worker builds in a clean tree", r.err)
 	check(os.exists(fmt.aprintf("%s/.raven/raven-ir", tree)), "worker under .raven")

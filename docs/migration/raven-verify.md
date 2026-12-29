@@ -172,6 +172,9 @@ selection as well. `raven.json` is always checked as a whole. Absolute paths and
 
 ## 4. Invariants
 
+Invariant 5 now uses a private directory under the active output directory.
+See [Direct output migration](raven-direct-output.md).
+
 1. **Nothing vanishes.** The inventory is a partition of the formal files found. Zero parts is exit 1.
 2. **No failure is lost.** Exit 0 means every planned part has the state passed.
 3. **Bound.** At most `jobs` parts run. A part starts only after all it needs have passed; if one of those fails it is blocked, never run.

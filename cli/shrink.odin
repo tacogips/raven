@@ -268,7 +268,7 @@ Verdict :: struct {
 	step, action, kind: string,
 }
 
-// PATH step DIGITS action WORD, optionally " kind WORD"; the rest is ignored.
+// Parse the text after the exact probe path and " step " have matched.
 parse_diagnostic :: proc(line: string) -> (verdict: Verdict, ok: bool) {
 	run_end :: proc(s: string, at: int) -> int {
 		i := at
@@ -279,13 +279,10 @@ parse_diagnostic :: proc(line: string) -> (verdict: Verdict, ok: bool) {
 		}
 		return i
 	}
-	i := run_end(line, 0)
-	if i == 0 || !strings.has_prefix(line[i:], " step ") {return}
-	i += len(" step ")
-	start := i
+	i := 0
 	for i < len(line) && is_ascii_digit(line[i]) {i += 1}
-	if i == start || !strings.has_prefix(line[i:], " action ") {return}
-	step := line[start:i]
+	if i == 0 || !strings.has_prefix(line[i:], " action ") {return}
+	step := line[:i]
 	for len(step) > 1 && step[0] == '0' {step = step[1:]}
 	i += len(" action ")
 	end := run_end(line, i)
@@ -350,7 +347,7 @@ probe_once :: proc(s: ^Shrink_Run, n: int) -> (verdict: Verdict, ok: bool) {
 		s.err = strings.concatenate({"Runner crashed or failed without a step diagnostic (status ", status, "):\n", stderr}, keep)
 		return
 	}
-	d, parsed := parse_diagnostic(line)
+	d, parsed := parse_diagnostic(line[len(head):])
 	if !parsed {
 		s.err = strings.concatenate({"Unparseable step diagnostic: ", line}, keep)
 		return
@@ -412,20 +409,28 @@ shrink_error :: proc(message: string) -> int {
 	return EXIT_FAILURE
 }
 
-// The former shrink.py. implicit: the runner was just built, so output is prepared.
-cmd_shrink :: proc(trace, output, runner: string, implicit: bool) -> int {
+// Validate the trace before preparing storage or building the implicit runner.
+shrink_input :: proc(trace: string) -> (spans: Trace_Spans, code: int) {
 	data, read_err := read_file(trace)
-	if read_err.kind != "" {return shrink_error(read_err.message)}
-	spans, scan_err := shrink_scan(decode_utf8_replace(data))
-	if scan_err != "" {return shrink_error(strings.concatenate({"Cannot shrink ", trace, ": ", scan_err}))}
-	if len(spans.states) == 0 {return shrink_error("Missing states")}
+	if read_err.kind != "" {return {}, shrink_error(read_err.message)}
+	scanned, scan_err := shrink_scan(decode_utf8_replace(data))
+	if scan_err != "" {return {}, shrink_error(strings.concatenate({"Cannot shrink ", trace, ": ", scan_err}))}
+	if len(scanned.states) == 0 {return {}, shrink_error("Missing states")}
+	return scanned, 0
+}
+
+cmd_shrink :: proc(trace, output, runner: string) -> int {
+	spans, code := shrink_input(trace)
+	if code != 0 {return code}
+	if link_code := link_for_operands(output); link_code != 0 {return link_code}
+	return shrink_with_runner(spans, output, runner)
+}
+
+shrink_with_runner :: proc(spans: Trace_Spans, output, runner: string) -> int {
 	os.unset_env("RAVEN_PREPARE_CALLBACK")
-	if !implicit {
-		if code := build_paths("prepare"); code != 0 {return code}
-	}
-	if err := make_directories(".raven"); err.kind != "" {return shrink_error(err.message)}
-	// Relative: the runner echoes this path back in diagnostics.
-	directory, err := make_scratch(".raven", "shrink.")
+	out, code := use_output()
+	if code != 0 {return code}
+	directory, err := make_scratch(out.dir, "shrink.")
 	if err.kind != "" {return shrink_error(err.message)}
 	run := new(Shrink_Run)
 	run.trace, run.runner, run.case_file = spans, runner, join_path(directory, "case.json")

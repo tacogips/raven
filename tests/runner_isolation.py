@@ -84,6 +84,8 @@ def main():
             (pkg / "main.odin").write_text(DRIVER.replace("OWNER", name))
         (work / "trace.json").write_text('{"vars":[],"states":[{},{}]}')
         (work / "spec.qnt").write_text("module spec { var x: int action init = x\' = 0 action step = x\' = x + 1 val safe = x >= 0 }")
+        subprocess.run([CLI, "builds", "prepare"], cwd=work, check=True,
+                       env=dict(os.environ, RAVEN_BUILD_ROOT=str(work / "output")))
         overlap(work, ["replay", "trace.json"], False)
         overlap(work, ["replay", "trace.json"], True)
         overlap(work, ["test", "spec.qnt", "safe", "1", "2", "12345"], False)

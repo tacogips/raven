@@ -10,6 +10,7 @@ migrate_pair :: proc(x: ^Attempt, fs: Fs_Ops, local, paired, target: string) -> 
 
 system_fs_ops :: proc() -> Fs_Ops {
 	return Fs_Ops {
+		unlink = proc(data: rawptr, path: string) -> Text_Error {return remove_file(path)},
 		mkdir = proc(data: rawptr, path: string) -> Text_Error {return make_dir(path)},
 		symlink = proc(data: rawptr, target, path: string) -> Text_Error {return make_link(target, path)},
 	}

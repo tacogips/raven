@@ -12,7 +12,7 @@ raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROG
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC [quint verify options]
-  Verification prepares build output links and rejects conflicting slots.
+  Verification prepares the output directory and checks the .raven slot.
   No arguments, help, --help, and --version do not prepare output.
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
 raven-quint check-codegen MANIFEST...  fail if generated files are stale or edited
@@ -24,37 +24,42 @@ RAVEN_QUINT_KEEP_ALL=1 retains successful test traces
 RAVEN_TRACE_DIR provides the absolute trace directory to the after-replay program`
 
 // Builds the runner package and runs the consumer synchronously. The default package keeps
-// its Stage 1 output path .raven/replay. Any other package builds into a directory made by
+// the shared replay output name. Any other package builds into a directory made by
 // os.make_directory_temp, so concurrent invocations (even of the same package) never share
 // an output path. The directory is removed when the last consumer has exited, on every path.
 // `shrinking` shrinks with RAVEN_RUNNER_BIN set; otherwise the binary is run directly with
 // `args`.
 run_with_runner :: proc(args: []string, shrinking: bool) -> int {
+	spans: Trace_Spans
+	if shrinking {
+		input, code := shrink_input(args[0])
+		if code != 0 {return code}
+		spans = input
+		if link_code := link_for_operands(args[1]); link_code != 0 {return link_code}
+	}
 	pkg := os.get_env_alloc("RAVEN_RUNNER", context.allocator)
 	if pkg == "" {
 		pkg = "replay"
 	}
-	if code := build_paths("prepare"); code != 0 {return code}
-	if !mkdir_p(".raven") {
-		return fail(EXIT_FAILURE, "cannot create .raven")
-	}
+	out, setup_code := use_output()
+	if setup_code != 0 {return setup_code}
 	bin: string
 	if pkg == "replay" {
-		bin = ".raven/replay"
+		bin = join_path(out.dir, "replay")
 	} else {
-		dir, dir_err := os.make_directory_temp(".raven", "runner.", context.allocator)
+		dir, dir_err := os.make_directory_temp(out.dir, "runner.", context.allocator)
 		if dir_err != nil {
-			return fail(EXIT_FAILURE, "cannot create a runner directory under .raven: %v", dir_err)
+			return fail(EXIT_FAILURE, "cannot create a runner directory under %s: %v", shown_path(out, out.dir), dir_err)
 		}
 		// Scope covers both the build and the consumer; removes exactly this directory.
 		defer os.remove_all(dir)
 		bin = join_path(dir, strings.concatenate({"runner_", basename(pkg)}))
-		return build_and_consume(pkg, bin, args, shrinking)
+		return build_and_consume(pkg, bin, args, shrinking, spans)
 	}
-	return build_and_consume(pkg, bin, args, shrinking)
+	return build_and_consume(pkg, bin, args, shrinking, spans)
 }
 
-build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> int {
+build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool, spans: Trace_Spans) -> int {
 	if code := run({"odin", "build", pkg, fmt.aprintf("-out:%s", bin)}); code != 0 {
 		return code
 	}
@@ -63,7 +68,7 @@ build_and_consume :: proc(pkg, bin: string, args: []string, shrinking: bool) -> 
 		if err := os.set_env("RAVEN_RUNNER_BIN", bin); err != nil {
 			return fail(EXIT_FAILURE, "cannot set RAVEN_RUNNER_BIN: %v", err)
 		}
-		return cmd_shrink(args[0], args[1], bin, true)
+		return shrink_with_runner(spans, args[1], bin)
 	}
 	argv := make([dynamic]string)
 	append(&argv, bin)
@@ -141,14 +146,22 @@ cmd_quint :: proc(args: []string) -> int {
 		return run({"quint", "typecheck", spec})
 	case "verify":
 		info := len(rest) == 0 || (len(rest) == 1 && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "--version"))
+		extra := make([dynamic]string)
 		if !info {
-			if code := build_paths("prepare"); code != 0 {return code}
+			out, code := use_output()
+			if code != 0 {return code}
+			append(&extra, strings.concatenate({"OUT_DIR=", out.apalache}))
+			if os.get_env_alloc("TMPDIR", context.allocator) == "" {
+				temp, err := os.temp_directory(context.allocator)
+				if err != nil {return fail(EXIT_FAILURE, "cannot locate system temporary directory: %v", err)}
+				append(&extra, strings.concatenate({"TMPDIR=", temp if temp != "" else "/tmp"}))
+			}
 		}
 		argv, ok := quint_verify_args(rest, checker_endpoint)
 		if !ok {
 			return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
 		}
-		return run(argv[:])
+		return run(argv[:], extra_env = extra[:])
 	case "codegen", "check-codegen":
 		if cmd == "codegen" && len(rest) > 0 && rest[0] == "--all" {
 			return cmd_renew(.Codegen, false, rest[1:])
@@ -193,7 +206,7 @@ cmd_quint :: proc(args: []string) -> int {
 			for i := 0; i < len(rest); i += 1 {
 				if rest[i] == "--runner" {i += 1} else {append(&operands, rest[i])}
 			}
-			return cmd_shrink(operands[0], operands[1], runner, false)
+			return cmd_shrink(operands[0], operands[1], runner)
 		}
 		return run_with_runner(rest, true)
 	case "replay":
@@ -222,24 +235,22 @@ cmd_quint :: proc(args: []string) -> int {
 		count = count * 10 + int(c - '0')
 	}
 
-	if code := build_paths("prepare"); code != 0 {return code}
-	if !mkdir_p(".raven") {
-		return fail(EXIT_FAILURE, "cannot create .raven")
-	}
-	parent := ".raven"
+	out, setup_code := use_output()
+	if setup_code != 0 {return setup_code}
+	parent := out.dir
 	if cmd == "simulate" && os.get_env_alloc("RAVEN_QUINT_KEEP_ALL", context.allocator) != "1" {
 		if managed := managed_run_root(); managed != "" {parent = managed}
 	}
 	dir, dir_err := os.make_directory_temp(parent, "traces.", context.allocator)
 	if dir_err != nil {
-		return fail(EXIT_FAILURE, "cannot create a trace directory under .raven: %v", dir_err)
+		return fail(EXIT_FAILURE, "cannot create a trace directory under %s: %v", shown_path(out, out.dir), dir_err)
 	}
 	cleanup := cmd == "test" && os.get_env_alloc("RAVEN_QUINT_KEEP_ALL", context.allocator) != "1"
 	owner: Trace_Owner
 	owned := false
 	if cleanup || len(consumer) > 0 {
 		if _, ok := strconv.parse_int(count_s, 10); ok {
-			owner, owned = trace_owner(dir)
+			owner, owned = trace_owner(out, dir)
 			if owned {
 				entries, read_err := os.read_directory_by_path(owner.dir, -1, context.allocator)
 				owned = read_err == nil && len(entries) == 0
@@ -247,9 +258,7 @@ cmd_quint :: proc(args: []string) -> int {
 		}
 	}
 
-	display_dir := dir
-	if parent != ".raven" {display_dir = join_path(join_path(".raven", basename(parent)), basename(dir))}
-	fmt.printfln("ITF directory %s (seed %s)", display_dir, seed)
+	fmt.printfln("ITF directory %s (seed %s)", shown_path(out, dir), seed)
 	code := run(
 		{
 			"quint",
@@ -322,37 +331,30 @@ cmd_quint :: proc(args: []string) -> int {
 }
 
 Trace_Owner :: struct {
+	output: Output,
 	dir: string,
 	placement, parent, child: os.File_Info,
 }
 
-// Follow the accepted placement and retain identities to detect replacements.
-trace_owner :: proc(dir: string) -> (Trace_Owner, bool) {
-	placement, err := os.lstat(".raven", context.allocator)
-	if err != nil || placement.inode == 0 || (placement.type != .Symlink && placement.type != .Directory) {
-		return {}, false
+// Retain identities to detect replacements before releasing a trace directory.
+trace_owner :: proc(out: Output, dir: string) -> (Trace_Owner, bool) {
+	placement: os.File_Info
+	if out.linked {
+		info, err := os.lstat(".raven", context.allocator)
+		if err != nil || info.inode == 0 || u64(info.inode) != out.slot.inode ||
+		   u64(info.device) != out.slot.dev || (info.type != .Symlink && info.type != .Directory) {
+			return {}, false
+		}
+		placement = info
 	}
-	root := ".raven"
-	if placement.type == .Symlink {
-		target, link_err := os.read_link(root, context.allocator)
-		if link_err != nil || target == "" {return {}, false}
-		root = target
-	}
-	parent, parent_err := os.stat(root, context.allocator)
+	parent, parent_err := os.lstat(out.dir, context.allocator)
 	if parent_err != nil || parent.type != .Directory || parent.inode == 0 {
 		return {}, false
 	}
-
-	name := basename(dir)
-	if !strings.has_prefix(name, "traces.") || dirname(dir) != ".raven" {
-		return {}, false
-	}
-	path := join_path(root, name)
-	child, child_err := os.lstat(path, context.allocator)
-	if child_err != nil || child.type != .Directory || child.inode == 0 {
-		return {}, false
-	}
-	return Trace_Owner{path, placement, parent, child}, true
+	if !strings.has_prefix(basename(dir), "traces.") || dirname(dir) != out.dir {return {}, false}
+	child, child_err := os.lstat(dir, context.allocator)
+	if child_err != nil || child.type != .Directory || child.inode == 0 {return {}, false}
+	return Trace_Owner{out, dir, placement, parent, child}, true
 }
 
 same_trace_node :: proc(a, b: os.File_Info) -> bool {
@@ -360,7 +362,7 @@ same_trace_node :: proc(a, b: os.File_Info) -> bool {
 }
 
 trace_owner_matches :: proc(owner: Trace_Owner) -> bool {
-	current, ok := trace_owner(join_path(".raven", basename(owner.dir)))
+	current, ok := trace_owner(owner.output, owner.dir)
 	return ok && current.dir == owner.dir &&
 	       same_trace_node(current.placement, owner.placement) &&
 	       same_trace_node(current.parent, owner.parent) &&

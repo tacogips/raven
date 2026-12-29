@@ -9,10 +9,9 @@ import "core:sys/posix"
 
 // Pin both directories until the foreground program and cleanup have returned.
 // In particular a deleted/recreated leaf cannot reuse the inode being checked.
-run_in_private_directory :: proc(args: []string) -> int {
-	root, root_err := os.get_absolute_path(".raven", context.allocator)
-	slot, slot_err := os.lstat(".raven", context.allocator)
-	if root_err != nil || slot_err != nil || slot.inode == 0 {
+run_in_private_directory :: proc(out: Output, args: []string) -> int {
+	root := out.dir
+	if out.linked && out.slot.inode == 0 {
 		return fail(EXIT_FAILURE, "cannot resolve Raven output")
 	}
 	flags := posix.O_Flags{.DIRECTORY, .NOFOLLOW, .CLOEXEC}
@@ -48,7 +47,7 @@ run_in_private_directory :: proc(args: []string) -> int {
 		fmt.eprintfln("Retained verification output: %s", dir)
 		return code
 	}
-	if err := finish_run(name, keep, slot, base, owned); err != "" {
+	if err := finish_run(out, name, keep, base, owned); err != "" {
 		write_stderr(strings.concatenate({"Raven verification storage: ", err, "\n"}))
 		return fail(EXIT_FAILURE, "could not verify or remove private output %s", dir)
 	}
@@ -59,14 +58,16 @@ run_in_private_directory :: proc(args: []string) -> int {
 }
 
 // Check the live directory handles before removing a run; "" on success.
-finish_run :: proc(name: string, keep: bool, slot: os.File_Info, base, owned: posix.stat_t) -> string {
+finish_run :: proc(out: Output, name: string, keep: bool, base, owned: posix.stat_t) -> string {
 	REPLACED :: "verification directory was replaced"
 	if !is_run_name(name) {return "invalid run name or action"}
-	current: posix.stat_t
-	if posix.lstat(".raven", &current) != .OK {return os_error(last_errno(), ".raven").message}
-	if u64(current.st_dev) != u64(slot.device) || u64(current.st_ino) != u64(slot.inode) {return REPLACED}
-	parent := posix.open(".raven", posix.O_Flags{.DIRECTORY, .CLOEXEC})
-	if parent < 0 {return os_error(last_errno(), ".raven").message}
+	if out.linked {
+		current: posix.stat_t
+		if posix.lstat(".raven", &current) != .OK {return os_error(last_errno(), ".raven").message}
+		if u64(current.st_dev) != out.slot.dev || u64(current.st_ino) != out.slot.inode {return REPLACED}
+	}
+	parent := posix.open(strings.clone_to_cstring(out.dir), {.DIRECTORY, .NOFOLLOW, .CLOEXEC})
+	if parent < 0 {return os_error(last_errno(), out.dir).message}
 	defer posix.close(parent)
 	opened: posix.stat_t
 	if posix.fstat(parent, &opened) != .OK {return os_error(last_errno(), ".raven").message}

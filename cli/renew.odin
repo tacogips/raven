@@ -104,16 +104,15 @@ cmd_renew :: proc(kind: formal.Part_Kind, lean: bool, args: []string) -> int {
 	if len(parts) == 0 {
 		return fail(EXIT_FAILURE, "nothing to renew under %s", selection_text(selection[:]))
 	}
-	if code = build_paths("prepare"); code != 0 {return code}
-	if !mkdir_p(".raven") {return fail(EXIT_FAILURE, "cannot create .raven")}
+	out, setup_code := use_output()
+	if setup_code != 0 {return setup_code}
 	if kind == .Bindings {
 		if code = use_mise_lean(); code != 0 {return code}
 	}
 	exe, exe_err := os.get_executable_path(context.allocator)
 	if exe_err != nil {return fail(EXIT_FAILURE, "cannot locate the running binary: %v", exe_err)}
-	temporary, dir_err := os.make_directory_temp(".raven", "renew.", context.allocator)
-	if dir_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under .raven: %v", dir_err)}
-	dir := join_path(".raven", basename(temporary))
+	dir, dir_err := os.make_directory_temp(out.dir, "renew.", context.allocator)
+	if dir_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), dir_err)}
 	defer os.remove_all(dir)
 	for name in VERIFY_REMOVED_ENV {os.unset_env(name)}
 	failed := 0

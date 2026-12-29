@@ -132,8 +132,17 @@ def spawn(argv: list, cwd: Path, env: dict, timeout: int = 600):
     return rc, p.stdout.decode(errors="replace"), p.stderr.decode(errors="replace")
 
 
+def normalize_output_paths(text: str) -> str:
+    text = text.replace("<T>/.raven/", ".raven/")
+    return text.replace('"--root=<T>/.raven"', '"--root=.raven"')
+
+
+def load_expected() -> dict:
+    return json.loads(normalize_output_paths((HERE / "expected.json").read_text()))
+
+
 def normalize(text: str, tree: Path) -> str:
-    text = text.replace(str(tree), "<T>")
+    text = normalize_output_paths(text.replace(str(tree), "<T>"))
     text = re.sub(r'/verify\.[0-9]+(?=/|:|")', "", text)
     text = re.sub(r"\.raven/raven-ir\.new\.\d+", ".raven/raven-ir", text)
     text = re.sub(r"traces\.[A-Za-z0-9]+", "traces.X", text)
@@ -549,7 +558,7 @@ def run_pair(lab: Lab, c: dict):
 
 def differential(lab: Lab) -> None:
     say("\n== differential: aliases, dispatch and recorded tool calls ==")
-    expected = json.loads((HERE / "expected.json").read_text())
+    expected = load_expected()
     control("C06", set(expected) == {c["id"] for c in CASES}, "all CLI cases have recorded expectations")
 
     # Positive controls: the fakes record exact argv, exit rules apply to both sides, and the
