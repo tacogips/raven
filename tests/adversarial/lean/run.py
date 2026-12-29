@@ -87,7 +87,7 @@ IR = TMP + "/raven-ir"
 START = time.monotonic()
 PWD = str(ROOT)
 
-# PATH: the Lean toolchain of mise (what `mise where github:leanprover/lean4` gives)
+# The Lean distribution provides the pinned tools without changing the system linker.
 ENV = dict(os.environ)
 try:
     _w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True,

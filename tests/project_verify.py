@@ -1,12 +1,12 @@
 """Acceptance tests of `raven verify` in a project (docs/migration/raven-verify.md, section 9).
 
-  python -B tests/project_verify.py            cases P1-P13 and P15-P17, then the mutation controls
+  python -B tests/project_verify.py            cases P1-P13 and P15-P19, then the mutation controls
   python -B tests/project_verify.py replay     scheduler model replay, then its coverage (P14)
   python -B tests/project_verify.py coverage   the consumer of `replay`; reads RAVEN_TRACE_DIR
   python -B tests/project_verify.py cases P2 M4  only the named ones
 
 Run from the repository root with bin/raven built. Expected values are literals from the rules of
-the design, never output of `raven verify`. Independent cases run in at most three workers, each
+the design, never output of `raven verify`. Independent cases run in at most two workers, each
 in its own scratch project below .raven with a space in its path.
 """
 
@@ -24,10 +24,12 @@ import sys
 import tempfile
 import traceback
 
+from _port_base_common import veil_home
+
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / "bin/raven"
 TIMEOUT = 1800
-WORKERS = 3
+WORKERS = 2
 MODEL = "specs/verify_schedule.qnt"
 ATTRIBUTE = "-custom-attribute:raven_checked,raven_wrap"
 
@@ -148,10 +150,11 @@ class Lab:
     def __init__(self, scratch: Path, raven: Path = RAVEN):
         self.scratch = scratch
         self.raven = raven
-        self.tools = {name: real_tool(name) for name in ("python", "odin", "quint", "lean", "java")}
+        self.tools = {name: real_tool(name) for name in ("python", "odin", "quint", "lean")}
         base = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_")}
         directories = list(dict.fromkeys(str(Path(p).parent) for p in self.tools.values()))
         base["PATH"] = os.pathsep.join(directories + [base.get("PATH", "")])
+        base["RAVEN_VEIL_HOME"] = veil_home()
         base["QUINT_HOME"] = os.environ.get("QUINT_HOME") or str(Path.home() / ".quint")
         home = scratch / "home"
         home.mkdir(exist_ok=True)
@@ -241,7 +244,7 @@ COPIED = [
 
 REAL_CONFIG = {
     "version": 1,
-    "models": {"specs/counter.qnt": {"verify": ["--backend", "tlc"]}},
+    "models": {"specs/counter.qnt": {"verify": ["safe"]}},
     "replays": {"replay": {"models": ["specs/counter.qnt"]}},
 }
 
@@ -269,7 +272,7 @@ model        specs/extracted/tab_focus.qnt (typecheck only)
 model        specs/gate_controller_spec.qnt (simulate 1000x60)
 model        specs/kv_lease.qnt (simulate 1000x60)
 model        specs/tab_focus_spec.qnt (simulate 1000x60)
-check        specs/counter.qnt (--backend tlc)
+check        specs/counter.qnt (safe: veil)
 vectors      proofs/extracted/GateController.lean (from examples/gate_controller)
 vectors      proofs/extracted/TabFocus.lean (from examples/tab_focus)
 vectors      specs/extracted/gate_controller.qnt (from examples/gate_controller)
@@ -310,7 +313,7 @@ def p1(lab: Lab) -> None:
     r = lab.run(["verify", "--list"], project)
     require(r.returncode == 0, shown(r))
     require(r.stdout.startswith(REAL_INVENTORY), "inventory differs:\n" + r.stdout)
-    r = lab.run(["verify"], project)
+    r = lab.run(["verify", "--jobs", "1"], project)
     require(r.returncode == 0, shown(r))
     require("raven verify: 33 passed, 0 failed, 0 blocked, 0 unresolved, 0 skipped\n" in r.stdout, shown(r))
     require(not leftovers(project), f"left over: {leftovers(project)}")
@@ -337,7 +340,7 @@ def p2(lab: Lab) -> None:
         change_line(project / name, prefix)
     # The bindings, one extraction and one decoder, and what is built on them.
     selection = ["lean-odin", "specs/extracted/tab_focus.qnt", "examples/gate_controller/replay/raven.model.json"]
-    r = lab.run(["verify", *selection], project)
+    r = lab.run(["verify", "--jobs", "1", *selection], project)
     require(r.returncode == 1, shown(r))
     failed = sorted(re.findall(r"^failed (.+?): exit", r.stdout, re.M))
     require(failed == [
@@ -360,7 +363,7 @@ def p2(lab: Lab) -> None:
         require(done.returncode == 0 and "updated " in done.stdout, command + "\n" + shown(done))
     for name, data in originals.items():
         require((project / name).read_bytes() == data, f"{name} differs from the original after renewal")
-    r = lab.run(["verify", *selection], project)
+    r = lab.run(["verify", "--jobs", "1", *selection], project)
     require(r.returncode == 0, shown(r))
     again = lab.run(["lean", "bindings", "--all"], project)
     require(again.returncode == 0 and again.stdout == "current lean-odin/lean.odin\n", shown(again))
@@ -377,7 +380,8 @@ def p15(lab: Lab) -> None:
             shutil.copyfile(ROOT / item, target)
     r = lab.run(["init"], project)
     require(r.returncode == 0, shown(r))
-    r = lab.run(["verify", "examples/bounded_layout"], project, dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
+    r = lab.run(["verify", "--jobs", "1", "examples/bounded_layout"], project,
+                dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
     require(r.returncode == 0, shown(r))
     run_dir = project / ".raven" / leftovers(project)[0]
     replays = [p / "log.txt" for p in run_dir.iterdir() if p.name.endswith("-replay")]
@@ -647,6 +651,49 @@ def p12(lab: Lab) -> None:
     require(r.returncode == 1 and "git ls-files" in r.stderr and "proof " not in r.stdout, shown(r))
 
 
+def p18(lab: Lab) -> None:
+    from veil_cli import Lab as VeilLab
+
+    with tempfile.TemporaryDirectory(prefix="raven-veil-project-", dir="/tmp") as directory:
+        link = Path(directory) / "fixture"
+        link.symlink_to(lab.scratch, target_is_directory=True)
+        veil = VeilLab(link / "p18", binary=lab.raven)
+        write(veil.project / "model.qnt", model("model", "  val other = false\n"))
+        write(veil.project / "raven.json", json.dumps({"version": 1, "models": {
+            "model.qnt": {"verify": ["safe", "other"]},
+        }}))
+        veil.configure(veil="violation", violated="raven_inv2")
+        result = veil.call("verify", ".")
+        require(result.returncode == 1 and "failed check model.qnt:" in result.stdout, shown(result))
+        compiled, = (e["argv"] for e in veil.events() if e["argv"][0] == "compile")
+        require(compiled[compiled.index("--invariant") + 1] == "safe,other", repr(compiled))
+        checked, = (e["argv"] for e in veil.events() if e["argv"][0] == "verify")
+        require({"raven_inv1", "raven_inv2"} <= set(checked[checked.index("--invariants") + 1:]), repr(checked))
+        require("violated other: veil" in "".join(logs(veil.project, result).values()), shown(result))
+
+        write(veil.project / "model.qnt", model("model", "  val other = true\n  action never = all { false, x' = x }\n"))
+        for name, config, witness in (
+            ("other", {}, "holds other: veil"),
+            ("never", {"simulate": "violation", "action_names": ["never"]}, "expected a named definition"),
+        ):
+            write(veil.project / "raven.json", json.dumps({"version": 1, "models": {
+                "model.qnt": {"verify": ["safe"], "refute": [name]},
+            }}))
+            veil.configure(**config)
+            result = veil.call("verify", ".")
+            require(result.returncode == 1 and "failed refute model.qnt:" in result.stdout, shown(result))
+            _, = (args for e in veil.events() if (args := e["argv"])[0] == "run" and
+                  "--invariant" in args and args[args.index("--invariant") + 1] == name)
+            require(witness in "".join(logs(veil.project, result).values()), shown(result))
+
+        (veil.home / ".raven-ready").unlink()
+        veil.configure()
+        result = veil.call("verify", ".")
+        require(result.returncode == 1 and "failed tool veil:" in result.stdout and "blocked check" in result.stdout,
+                shown(result))
+        require(not any(e["argv"][0] in ("compile", "verify") for e in veil.events()), repr(veil.events()))
+
+
 def p13(lab: Lab) -> None:
     project = replay_project(lab, "p13")
     traps = project.parent / "traps"
@@ -789,7 +836,7 @@ def receipt_run(lab: Lab, project: Path, operand: str, generated: bool,
         expected.append([runner, *RECEIPT_CASES])
     invoked = [json.loads(line) for line in marker.read_text().splitlines()]
     require(sorted(invoked) == sorted(expected), f"{invoked=}\n{expected=}\n{shown(r)}")
-    return r
+    return r, run
 
 
 def p16(lab: Lab) -> None:
@@ -823,7 +870,7 @@ def p16(lab: Lab) -> None:
     receipt_run(lab, project, RECEIPT_REPLAY, generated=True, checked=True)
     wrong = RECEIPT_CASES[1]
     write(project / wrong, RECEIPT_ITF.replace('"0"', '"9"'))
-    r = receipt_run(lab, project, "cases", generated=False, checked=True, status=1)
+    r, _ = receipt_run(lab, project, "cases", generated=False, checked=True, status=1)
     label = f"replay {RECEIPT_REPLAY}"
     require(f"failed {label}: exit 7," in r.stdout, shown(r))
     require(f"receipt wrong x: {wrong}\n" in logs(project, r).get(label, ""), shown(r))
@@ -832,7 +879,7 @@ def p16(lab: Lab) -> None:
 
     config["replays"][RECEIPT_REPLAY]["flags"].append("-define:FAIL_AFTER_DECODE=true")
     write(project / "raven.json", json.dumps(config))
-    r = receipt_run(lab, project, RECEIPT_MODEL, generated=True, checked=False, status=1)
+    r, _ = receipt_run(lab, project, RECEIPT_MODEL, generated=True, checked=False, status=1)
     require(f"failed {label}: exit 13," in r.stdout, shown(r))
     require("receipt deliberate failure after decode\n" in logs(project, r).get(label, ""), shown(r))
 
@@ -1033,6 +1080,47 @@ def p17(lab: Lab) -> None:
     receipt_selection(lab)
 
 
+def p19(lab: Lab) -> None:
+    project = receipt_project(lab, "p19 imported replay harness")
+    machine = RECEIPT_MODEL
+    library = project / "specs/receipt_machine.qnt"
+    write(project / machine, 'module receipt_harness { import receipt_machine.* from "./receipt_machine" }\n')
+    config = receipt_config()
+    entry = config["models"][machine]
+    entry.update(main="receipt_harness", init="boot", step="stay", verify=["checked"], refute=["neverZero"])
+
+    for expression, exit_code, verdict in (
+        ("[0][x] == 0", 0, "holds checked: veil, 1 state"),
+        ("x != 0", 1, "violated checked: veil"),
+        ("[0][x + 1] == 0", 3, "undefined value (nth in checked)"),
+    ):
+        write(library, f"""module receipt_machine {{
+  var x: int
+  action boot = x' = 0
+  action stay = x' = x
+  invariant checked = {expression}
+  val simulationSafe = x == 0
+  val neverZero = x != 0
+}}
+""")
+        if exit_code:
+            # Keep sampling valid so the check's verdict is independent of simulation.
+            entry["invariant"] = "simulationSafe"
+        write(project / "raven.json", json.dumps(config))
+        r, run = receipt_run(lab, project, machine, generated=True, checked=False, status=int(exit_code != 0))
+        check_path, = run.glob("*-check/log.txt")
+        refute_path, = run.glob("*-refute/log.txt")
+        model_path, = run.glob("*-model/log.txt")
+        check_log, refute_log, model_log = (path.read_text() for path in (check_path, refute_path, model_path))
+        simulation = "simulationSafe" if exit_code else "checked"
+        require(f"--main receipt_harness --init boot --step stay --invariant {simulation}" in model_log, model_log)
+        require("--backend rust" in model_log, model_log)
+        require("violated neverZero: simulator" in refute_log, refute_log)
+        require(verdict in check_log, check_log)
+        if exit_code:
+            require(f"failed check {machine}: exit {exit_code}, log " in r.stdout, shown(r))
+
+
 # ------------------------------------------------------------------ the model (P14)
 
 def coverage() -> int:
@@ -1140,8 +1228,8 @@ def m5(lab: Lab) -> None:
 
 def m6(lab: Lab) -> None:
     for invariant in ("neverSettled", "neverBlocked", "neverFull"):
-        r = lab.command([RAVEN, "quint", "verify", MODEL, "--backend", "tlc", "--invariant", invariant], ROOT, dict(os.environ))
-        require(r.returncode != 0 and "violat" in (r.stdout + r.stderr).lower(), f"{invariant}: {shown(r)}")
+        r = lab.command([RAVEN, "quint", "refute", MODEL, invariant], ROOT, dict(os.environ))
+        require(r.returncode == 0 and f"violated {invariant}:" in r.stdout, f"{invariant}: {shown(r)}")
 
 
 def m7(lab: Lab) -> None:
@@ -1167,7 +1255,9 @@ def unchanged(lab: Lab) -> None:
         case(control)
 
 
-CASES = {f.__name__.upper(): f for f in (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16, p17)}
+CASES = {f.__name__.upper(): f for f in (
+    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16, p17, p18, p19,
+)}
 MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8)}}
 
 

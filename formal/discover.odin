@@ -29,6 +29,13 @@ Source :: struct {
 	prefix:  string,    // Manifest
 }
 
+Engine_Config :: struct {
+	set: bool,
+	name: Engine,
+	max_steps: int,
+	reason: string,
+}
+
 Model_Config :: struct {
 	main:    string,
 	init:    string,
@@ -40,6 +47,8 @@ Model_Config :: struct {
 	steps:   int,
 	seed:    int,
 	verify:  []string,
+	refute:  []string,
+	engine:  Engine_Config,
 }
 
 Replay_Config :: struct {
@@ -85,6 +94,7 @@ Part_Kind :: enum {
 	Build,
 	Model,
 	Check,
+	Refute,
 	Vectors,
 	Replay,
 }
@@ -94,6 +104,7 @@ Tool :: enum {
 	Worker,
 	Quint,
 	Checker,
+	Veil,
 }
 
 Part :: struct {
@@ -103,7 +114,8 @@ Part :: struct {
 	inputs:       []string, // for the selection
 	after:        []int,    // indexes of parts, always smaller than its own
 	tool:         Tool,
-	config:       Model_Config, // Model, Check: complete, defaults filled in
+	config:       Model_Config, // Model, Check, Refute: defaults filled in
+	property:     string,       // name selected by a Refute part
 	runs:         []string,
 	simulate:     bool,
 	traces:       bool,
@@ -384,27 +396,36 @@ model_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 			m := modules[chosen]
 			cfg := full[k]
 			info.module, info.actions, info.values, info.runs = m.name, m.actions, m.values, m.runs
-			for pair in ([][2]string{{c.init, "init"}, {c.step, "step"}}) {
-				if pair[0] != "" && !has(m.actions, pair[0]) {
-					problem(w, s.path, cat(w.allocator, "no action ", pair[0]) or_return) or_return
+			has_expectations := len(c.verify) > 0 || len(c.refute) > 0
+			simulate: bool
+			if has_expectations {
+				if c.invariant == "" && (!has(m.values, "safe") || has(c.refute, "safe")) {
+					cfg.invariant = c.verify[0] if len(c.verify) > 0 else ""
+				}
+				simulate = cfg.invariant != ""
+			} else {
+				for pair in ([][2]string{{c.init, "init"}, {c.step, "step"}}) {
+					if pair[0] != "" && !has(m.actions, pair[0]) {
+						problem(w, s.path, cat(w.allocator, "no action ", pair[0]) or_return) or_return
+					}
+				}
+				if c.invariant != "" && !has(m.values, c.invariant) {
+					problem(w, s.path, cat(w.allocator, "no value ", c.invariant) or_return) or_return
+				}
+				has_init, has_step := has(m.actions, cfg.init), has(m.actions, cfg.step)
+				simulate = has_init && has_step && has(m.values, cfg.invariant)
+				if has_init && has_step && !simulate {
+					reason: string
+					if c.invariant == "" {
+						reason = default_invariant_hint(w.allocator, s.path, cfg.invariant, m.values) or_return
+					} else {
+						reason = cat(w.allocator, MISSING_INVARIANT_PREFIX, cfg.invariant) or_return
+					}
+					unresolved(w, s.path, reason) or_return
+					continue
 				}
 			}
-			if c.invariant != "" && !has(m.values, c.invariant) {
-				problem(w, s.path, cat(w.allocator, "no value ", c.invariant) or_return) or_return
-			}
-			has_init := has(m.actions, cfg.init)
-			has_step := has(m.actions, cfg.step)
-			simulate := has_init && has_step && has(m.values, cfg.invariant)
-			if has_init && has_step && !simulate {
-				reason: string
-				if c.invariant == "" {
-					reason = default_invariant_hint(w.allocator, s.path, cfg.invariant, m.values) or_return
-				} else {
-					reason = cat(w.allocator, MISSING_INVARIANT_PREFIX, cfg.invariant) or_return
-				}
-				unresolved(w, s.path, reason) or_return
-				continue
-			}
+			full[k] = cfg
 			runs := m.runs
 			part := Part {
 				kind     = .Model,
@@ -433,18 +454,20 @@ model_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 			indexes[k] = add_part(w, part, {s.path}, {}) or_return
 			info.machine = info.machine || (k == 0 && (simulate || len(runs) > 0 || cfg.runs != ""))
 			if len(c.verify) > 0 {
-				if !simulate {
-					problem(w, s.path, "verify needs init, step and an invariant") or_return
-					continue
+				names := strings.join(c.verify, ", ", w.allocator) or_return
+				detail := cat(w.allocator, names, ": ", engine_name(c.engine.name)) or_return
+				if c.engine.name == .Apalache {
+					detail = cat(w.allocator, detail, ", ", number(c.engine.max_steps, w.allocator) or_return, " steps") or_return
 				}
-				check := Part {
-					kind   = .Check,
-					path   = s.path,
-					config = cfg,
-					module = m.name,
-					detail = strings.join(c.verify, " ", w.allocator) or_return,
-				}
+				if c.engine.name != .Veil {detail = cat(w.allocator, detail, ", needs Java") or_return}
+				if c.engine.set {detail = cat(w.allocator, detail, ": ", c.engine.reason) or_return}
+				check := Part{kind = .Check, path = s.path, config = cfg, module = m.name, detail = detail}
 				add_part(w, check, {s.path}, {}) or_return
+			}
+			for name in c.refute {
+				detail := cat(w.allocator, name, ": simulator, then veil") or_return
+				refute := Part{kind = .Refute, path = s.path, config = cfg, module = m.name, property = name, detail = detail}
+				add_part(w, refute, {s.path}, {}) or_return
 			}
 		}
 		append(&w.models, info) or_return
@@ -717,17 +740,20 @@ setup_and_tool_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		case .Model:
 			need[.Quint] = true
 		case .Check:
-			need[.Quint], need[.Checker] = true, true
+			need[.Quint] = true
+			need[.Veil if p.config.engine.name == .Veil else .Checker] = true
+		case .Refute:
+			need[.Quint] = true
 		case .Vectors:
 			if !p.lean {need[.Quint] = true}
 		}
 	}
 	at: [Tool]int
-	for tool in ([]Tool{.Worker, .Quint, .Checker}) {
+	for tool in ([]Tool{.Worker, .Quint, .Checker, .Veil}) {
 		if !need[tool] {continue}
-		path := "worker" if tool == .Worker else "quint" if tool == .Quint else "checker"
+		path := "worker" if tool == .Worker else "quint" if tool == .Quint else "checker" if tool == .Checker else "veil"
 		needs := [1]int{at[.Quint]}
-		count := 1 if tool == .Checker else 0
+		count := 1 if tool == .Checker || tool == .Veil else 0
 		at[tool] = add_part(w, Part{kind = .Tool, tool = tool, path = path}, {}, needs[:count]) or_return
 	}
 	for i in 0 ..< len(w.parts) {
@@ -739,7 +765,9 @@ setup_and_tool_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		case .Model:
 			tool = .Quint
 		case .Check:
-			tool = .Checker
+			tool = .Veil if p.config.engine.name == .Veil else .Checker
+		case .Refute:
+			tool = .Quint
 		case .Vectors:
 			if !p.lean {tool = .Quint}
 		}

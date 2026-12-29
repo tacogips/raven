@@ -5,14 +5,19 @@ permissions:
 jobs:
   verify:
     runs-on: macos-latest
-    # The suite runs Apalache, TLC, Lean proofs, native replay and every mutant sequentially.
+
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
       - uses: jdx/mise-action@v3
       # Fails when the checked-in skills drift or a generated file is stale before the long run.
       - run: mise run build:cli
+      - run: mise exec -- bin/raven veil install
+        env:
+          RAVEN_VEIL_HOME: ${{ runner.temp }}/raven-veil
       - run: mise exec -- python tests/stage9_examples.py check skills
       - run: mise run verify:layout-induction
       # Every Stage 1-9 positive, negative, staleness and mutation gate, plus the advanced and self suites.
       - run: mise run test
+        env:
+          RAVEN_VEIL_HOME: ${{ runner.temp }}/raven-veil

@@ -4,6 +4,7 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "../formal"
@@ -117,6 +118,44 @@ path_of :: proc(r: ^Reader, where_at, path: string, sort: Sort) -> string {
 }
 
 @(private = "file")
+property_names :: proc(r: ^Reader, at: string, value: q.Json_Value) -> []string {
+	names := strings_of(r, at, value)
+	if len(names) == 0 {complain(r, at, "expected a non-empty list of invariant names")}
+	for name, i in names {
+		if !formal.quint_name(name) {
+			complain(r, at, fmt.aprintf("%q is not an invariant name; verify and refute take names such as [\"safe\"]", name))
+		}
+		if slice.contains(names[:i], name) {complain(r, at, fmt.aprintf("duplicate invariant %q", name))}
+	}
+	return names
+}
+
+@(private = "file")
+model_engine :: proc(r: ^Reader, at: string, value: q.Json_Value) -> formal.Engine_Config {
+	engine := formal.Engine_Config{set = true}
+	named, max_given := false, false
+	for member in object_of(r, at, value) {
+		key := fmt.aprintf("%s.%s", at, member.key)
+		switch member.key {
+		case "name":
+			engine.name, named = formal.parse_engine(string_of(r, key, member.value))
+		case "reason":
+			engine.reason = string_of(r, key, member.value)
+		case "max_steps":
+			max_given = true
+			engine.max_steps = positive_of(r, key, member.value)
+		case:
+			complain(r, key, "unknown engine key")
+		}
+	}
+	if !named {complain(r, at, "engine.name must be veil, tlc or apalache")}
+	if strings.trim_space(engine.reason) == "" {complain(r, at, "engine.reason must be non-empty")}
+	if named && engine.name == .Apalache && !max_given {complain(r, at, "apalache requires engine.max_steps")}
+	if named && engine.name != .Apalache && max_given {complain(r, at, "engine.max_steps requires apalache")}
+	return engine
+}
+
+@(private = "file")
 model_config :: proc(r: ^Reader, where_at: string, value: q.Json_Value) -> formal.Model_Config {
 	c: formal.Model_Config
 	for m in object_of(r, where_at, value) {
@@ -141,10 +180,21 @@ model_config :: proc(r: ^Reader, where_at: string, value: q.Json_Value) -> forma
 		case "seed":
 			c.seed = positive_of(r, at, m.value)
 		case "verify":
-			c.verify = strings_of(r, at, m.value)
+			c.verify = property_names(r, at, m.value)
+		case "refute":
+			c.refute = property_names(r, at, m.value)
+		case "engine":
+			c.engine = model_engine(r, at, m.value)
 		case:
 			complain(r, where_at, fmt.aprintf("unknown key %q", m.key))
 		}
+	}
+	for name in c.refute {
+		if slice.contains(c.verify, name) {complain(r, where_at, fmt.aprintf("%q is in both verify and refute", name))}
+	}
+	if c.engine.set && len(c.verify) == 0 {complain(r, where_at, "engine requires verify")}
+	for pair in ([][2]string{{"main", c.main}, {"init", c.init}, {"step", c.step}, {"invariant", c.invariant}}) {
+		if pair[1] != "" && !formal.quint_name(pair[1]) {complain(r, where_at, fmt.aprintf("%s requires a name", pair[0]))}
 	}
 	return c
 }

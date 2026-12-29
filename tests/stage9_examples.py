@@ -9,7 +9,7 @@ positional phase names work too; default: all):
   check     extractions are current (check-quint / check-lean) and tampering is rejected, the
             generated adapters are current, the handwritten harnesses typecheck
   diff      real Quint and real Lean evaluate the extractions and agree with the IR evaluator
-  verify    Quint enumerates layout paths to depth two. Apalache checks all tab actions and
+  verify    Quint enumerates layout paths to depth two. Veil checks all tab actions and
             the gap regression. Re-extracted Odin mutants must violate a named invariant
   replay    real Quint traces replay on the compiled Odin; native mutants are caught, shrunk and
             kept under tests/regression
@@ -19,7 +19,7 @@ positional phase names work too; default: all):
   skills    .claude/skills and .codex/skills are byte-identical and cover raven-ir
 
 RAVEN_UPDATE=1 rewrites the checked-in regression traces. RAVEN_PY_SKIP_MODEL_CHECK=1 skips the
-Apalache runs of `verify` (witnesses and everything else still run).
+Veil runs of `verify` (witnesses and everything else still run).
 
 Run from the repository root: mise exec -- python tests/stage9_examples.py
 """
@@ -36,7 +36,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _port_base_common import checker_endpoint, sed_first
+from _port_base_common import sed_first, verify_counterexample
 from _port_extract_common import (
     ATTR,
     RAVEN_IR,
@@ -65,11 +65,10 @@ class Mutant:
     name: str
     old: str
     new: str
-    invariant: str  # Apalache must report a violation of this invariant
+    invariant: str  # Veil and refute must report a violation of this invariant
     theorem: str  # this theorem of the unchanged proof file must fail
     replay_pattern: str  # the native mutant must fail replay with this diagnostic
     regression: str
-    verify_steps: int
 
 
 @dataclass
@@ -81,7 +80,6 @@ class Example:
     spec_main: str
     proofs: str
     max_steps: int
-    invariants: list[str]
     witnesses: list[tuple[str, str, str]]  # (invariant, trace prefix, marker the trace must contain)
     random_traces: int
     random_steps: int
@@ -117,10 +115,6 @@ TAB = Example(
     spec_main="tab_focus_spec",
     proofs="proofs/TabFocusProofs.lean",
     max_steps=4,
-    invariants=(
-        "no_overflow focus_valid closed_tab_never_focused focus_total stale_completion_ignored "
-        "epoch_monotone epochs_fresh closed_is_blank state_in_range"
-    ).split(),
     witnesses=[
         ("never_ready", "ready_", '"Tab_Status_Ready"'),
         ("never_stale_dropped", "stale_", '"Complete"'),
@@ -137,7 +131,6 @@ TAB = Example(
             "stale_completion_is_noop",
             r"field st\.tab[0-2]\.status: expected",
             "tests/regression/tab_forget_request_epoch.itf.json",
-            4,
         ),
         Mutant(
             "close_loses_focus",
@@ -147,7 +140,6 @@ TAB = Example(
             "close_updates_focus_safely",
             r"field st\.active: expected",
             "tests/regression/tab_close_loses_focus.itf.json",
-            4,
         ),
     ],
 )
@@ -160,10 +152,6 @@ LAYOUT = Example(
     spec_main="bounded_layout_spec",
     proofs="proofs/BoundedLayoutProofs.lean",
     max_steps=2,
-    invariants=(
-        "no_underflow fits_viewport collapsed_is_zero focused_pane_visible main_always_visible "
-        "main_keeps_minimum bounds_respected viewport_tracks state_in_range"
-    ).split(),
     witnesses=[
         ("never_inspector_visible", "inspector_", '"Toggle"'),
         ("never_hidden_by_resize", "hidden_", '"Resize"'),
@@ -180,7 +168,6 @@ LAYOUT = Example(
             "need_toNat",
             r"field st\.",
             "tests/regression/layout_drop_gaps.itf.json",
-            2,
         ),
     ],
 )
@@ -356,12 +343,8 @@ def run() -> None:
                 say(f"{ex.name}: {groups} Quint vector groups, {guards} Lean vectors, 0 disagreements")
 
         # ----------------------------------------------------------------- verify
-        def verify_cmd(spec: str, ex: Example, invariants: list[str], steps: int) -> list[str]:
-            actions = ["--init", "gapInit", "--step", "gapStep"] if ex == LAYOUT else []
-            return [
-                "quint", "verify", spec, *checker_endpoint(), "--main", ex.spec_main, *actions, "--invariants", *invariants,
-                "--max-steps", str(steps), "--verbosity", "1",
-            ]  # fmt: skip
+        def verify_cmd(spec: str, ex: Example, invariant: str, actions=()) -> list[str]:
+            return [RAVEN_QUINT, "verify", spec, "--main", ex.spec_main, *actions, "--invariant", invariant]
 
         traces_dir = Path(d) / "traces"
         traces_dir.mkdir()
@@ -407,25 +390,30 @@ def run() -> None:
                     fail(f"layout paths did not detect {m.name}")
 
         if phase("verify") and SKIP_MODEL_CHECK:
-            say("== verify: Apalache skipped (RAVEN_PY_SKIP_MODEL_CHECK=1) ==")
+            say("== verify: Veil skipped (RAVEN_PY_SKIP_MODEL_CHECK=1) ==")
         elif phase("verify"):
-            say("== independent invariants (Apalache) ==")
+            say("== independent invariants (Veil) ==")
+            gap = ["--init", "gapInit", "--step", "gapStep"]
             for ex in EXAMPLES:
-                h.run(verify_cmd(ex.spec, ex, ["safe"], ex.max_steps))
-                scope = "gapInit/gapStep" if ex == LAYOUT else "init/step"
-                say(f"{ex.name} {scope}: safe holds to depth {ex.max_steps} (invariants: {' '.join(ex.invariants)})")
+                h.run(verify_cmd(ex.spec, ex, "safe"))
+                if ex == LAYOUT:
+                    h.run(verify_cmd(ex.spec, ex, "safe", gap))
             say("== mutants of the Odin source are re-extracted and must violate a named invariant ==")
             for ex in EXAMPLES:
                 for m in ex.mutants:
                     spec = f"{mutant_roots[(ex.name, m.name)]}/specs/{Path(ex.spec).name}"
-                    expect_failure(f"❌ {m.invariant}", verify_cmd(spec, ex, [m.invariant], m.verify_steps))
+                    actions = gap if ex == LAYOUT else []
+                    verify_counterexample(h, verify_cmd(spec, ex, m.invariant, actions), m.invariant)
+                    h.run([RAVEN_QUINT, "refute", spec, m.invariant, "--main", ex.spec_main, *actions])
                     say(f"{ex.name}/{m.name}: counterexample against {m.invariant}")
 
         if phase("verify") or phase("replay"):
             say("== reachability witnesses (the harnesses are not vacuous) ==")
             for ex in EXAMPLES:
                 for inv, prefix, marker in ex.witnesses:
-                    witness(ex, inv, prefix, marker)
+                    h.run([RAVEN_QUINT, "refute", ex.spec, inv, "--main", ex.spec_main])
+                    if phase("replay"):
+                        witness(ex, inv, prefix, marker)
                 say(f"{ex.name}: {', '.join(w[0] for w in ex.witnesses)} are reachable")
 
         # ----------------------------------------------------------------- replay

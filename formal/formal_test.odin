@@ -111,7 +111,7 @@ src :: proc(path: string, kind: Source_Kind, text := "") -> Source {
 @(private = "file")
 listed :: proc(plan: Plan, a: mem.Allocator) -> string {
 	out := make([dynamic]string, a)
-	names := [Part_Kind]string{.Setup = "setup", .Tool = "tool", .Bindings = "bindings", .Codegen = "codegen", .Extraction = "extraction", .Proof = "proof", .Definitions = "definitions", .Build = "build", .Model = "model", .Check = "check", .Vectors = "vectors", .Replay = "replay"}
+	names := [Part_Kind]string{.Setup = "setup", .Tool = "tool", .Bindings = "bindings", .Codegen = "codegen", .Extraction = "extraction", .Proof = "proof", .Definitions = "definitions", .Build = "build", .Model = "model", .Check = "check", .Refute = "refute", .Vectors = "vectors", .Replay = "replay"}
 	for p in plan.parts {
 		line := fmt.aprintf("%s %s (%s)", names[p.kind], p.path, p.detail, allocator = a)
 		append(&out, line)

@@ -11,7 +11,11 @@ QUINT_USAGE :: `raven-quint check|simulate|test [spec [invariant [traces [steps 
 raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROGRAM [ARG...]]
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
-raven-quint verify SPEC [quint verify options]
+raven-quint verify SPEC --invariant NAME
+raven-quint refute SPEC NAME [--main M] [--init A] [--step A]
+  Veil by default. Options besides --main, --init, --step, --invariant,
+  --invariants and --max-steps require --backend. --max-steps selects Apalache.
+  Use raven veil install to prepare Veil. Exit 3 means no verdict.
   Verification prepares build output links and rejects conflicting slots.
   No arguments, help, --help, and --version do not prepare output.
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
@@ -140,15 +144,9 @@ cmd_quint :: proc(args: []string) -> int {
 	case "check":
 		return run({"quint", "typecheck", spec})
 	case "verify":
-		info := len(rest) == 0 || (len(rest) == 1 && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "--version"))
-		if !info {
-			if code := build_paths("prepare"); code != 0 {return code}
-		}
-		argv, ok := quint_verify_args(rest, checker_endpoint)
-		if !ok {
-			return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
-		}
-		return run(argv[:])
+		return cmd_quint_verify(rest)
+	case "refute":
+		return cmd_refute(rest)
 	case "codegen", "check-codegen":
 		if cmd == "codegen" && len(rest) > 0 && rest[0] == "--all" {
 			return cmd_renew(.Codegen, false, rest[1:])

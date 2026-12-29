@@ -47,7 +47,7 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 		block_open := (language == .Lean && c == '/' && next == '-') || (language != .Lean && c == '/' && next == '*')
 		switch {
 		case line_comment:
-			for i < len(text) && text[i] != '\n' {i += 1}
+			for i < len(text) && text[i] != '\n' && (language != .Quint || text[i] != '\r') {i += 1}
 		case block_open:
 			depth := 1
 			i += 2
@@ -71,7 +71,7 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 			start := i + 1
 			i += 1
 			for i < len(text) && text[i] != c {
-				if text[i] == '\\' && c == '"' {i += 1}
+				if text[i] == '\\' && c == '"' && language != .Quint {i += 1}
 				i += 1
 			}
 			end := min(i, len(text))
@@ -108,6 +108,19 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 @(private)
 is_word :: proc(t: Token, word: string) -> bool {
 	return !t.quote && t.text == word
+}
+
+// "from" is reserved in Quint. Its following string names a source file.
+// Paths borrow the same text that the caller copies into the run directory.
+quint_source_imports :: proc(text: string, allocator: mem.Allocator) -> (imports: []string, err: mem.Allocator_Error) {
+	list := tokens(text, .Quint, allocator) or_return
+	defer delete(list)
+	paths := make([dynamic]string, allocator) or_return
+	defer if err != nil {delete(paths)}
+	for i := 1; i < len(list); i += 1 {
+		if is_word(list[i-1], "from") && list[i].quote {append(&paths, list[i].text) or_return}
+	}
+	return paths[:], nil
 }
 
 Quint_Module :: struct {
@@ -184,7 +197,7 @@ scan_quint :: proc(text: string, allocator: mem.Allocator) -> (modules: []Quint_
 		switch {
 		case is_word(t, "action"):
 			append(&actions, declared) or_return
-		case is_word(t, "val") || is_word(t, "def"):
+		case is_word(t, "val") || is_word(t, "def") || is_word(t, "invariant"):
 			append(&values, declared) or_return
 		case is_word(t, "temporal"):
 			continue
