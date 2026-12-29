@@ -250,8 +250,8 @@ def run_fixture(name: str, src: str) -> tuple[str, bool, str]:
 # ------------------------------------------------------------------------- main
 
 def main() -> int:
-    toolchain = subprocess.check_output(["mise", "where", "github:leanprover/lean4"], text=True).strip()
-    os.environ["PATH"] = str(Path(toolchain) / "bin") + os.pathsep + os.environ["PATH"]
+    lean = subprocess.check_output(["mise", "which", "lean"], text=True).strip()
+    os.environ["PATH"] = str(Path(lean).parent) + os.pathsep + os.environ["PATH"]
     fast = "--fast" in sys.argv
     if fast and "--update-lock" in sys.argv:
         sys.exit("Updating the semantic lock requires the full self-verification suite")

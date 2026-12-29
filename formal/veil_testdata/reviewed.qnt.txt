@@ -1,0 +1,38 @@
+module reviewed {
+  type Choice = Empty | One(int)
+  var n: int
+  var dict: str -> int
+  action init = all { n' = 1, dict' = Map("a\b" -> 2) }
+  action step = any {
+    { nondet k = (if (1 / n == 5) Set(0) else Set(0)).oneOf()
+      all { n' = [0][k], dict' = dict } },
+    { nondet k = Set(1 / (n + 1)).oneOf()
+      all { n' = k, dict' = dict } },
+  }
+
+  val stringKey = dict.get("a\b") == 2
+  val divZero = 1 / 0 == 1
+  val powZero = 0 ^ 0 == 1
+  val impliesBoth = implies(1 / n == 5, 1 / (n + 1) == 1)
+  val impliesGuard = implies(1 / n == 5, true)
+  val ifBoth = if (1 / n == 5) 1 / (n + 1) == 1 else true
+  val ifGuard = if (1 / n == 5) true else true
+  val collection = (if (1 / n == 5) Set(1) else Set(1)).forall(k => 1 / k == 1)
+  val foldInputs = (if (1 / n == 5) Set(1) else Set(1)).fold(1 / (n + 1), (a, k) => k / a) == 1
+  val matched = match (if (1 / n == 5) One(1) else One(1)) { | Empty => true | One(k) => 1 / k == 1 }
+  val setByInputs = Map(0 -> 1).setBy(if (1 / n == 5) 0 else 0, v => 2 / v) == Map(0 -> 2)
+  val partialArgs = [5][if (1 / n == 5) 0 else 0] == 5
+  def divide(k: int): int = 1 / k
+  def invoke(f: int => int, k: int): int = f(k)
+  val higherNamed = invoke(divide, n) == invoke(divide, n)
+  val modZero = 1 % 0 == 0
+  val collectionInput = Map(1 -> Set(2)).get(n).forall(k => k == k)
+  val selectInput = Map(1 -> [2]).get(n).select(k => k == k) == [2]
+  val selectBoth = Map(1 -> [1]).get(n).select(k => 1 / k == 1) == [1]
+  val foldCollection = Map(1 -> Set(2)).get(n).fold(0, (a, k) => a + k) == 2
+  val foldStart = Set(2).fold(1 / n, (a, k) => a + k) == 3
+  val matchValue = match (Map(1 -> One(2)).get(n)) { | Empty => true | One(k) => k == 2 }
+  val orFirst = or { 1 / n == 1, true }
+  val andFirst = and { 1 / n == 1, true }
+  val duplicateKeys = Set((1, 1), (1, 3)).setToMap().keys().contains(1)
+}

@@ -19,9 +19,9 @@ ROOT = Path(__file__).resolve().parents[3]
 os.chdir(ROOT)
 FLAGS = ["-custom-attribute:raven_checked,raven_wrap"]
 env = dict(os.environ)
-w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True)
+w = subprocess.run(["mise", "which", "lean"], capture_output=True, text=True)
 if w.returncode == 0 and w.stdout.strip():
-    env["PATH"] = w.stdout.strip() + "/bin" + os.pathsep + env.get("PATH", "")
+    env["PATH"] = str(Path(w.stdout.strip()).parent) + os.pathsep + env.get("PATH", "")
 
 
 def call(argv, **kw):

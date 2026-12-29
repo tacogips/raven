@@ -1,0 +1,15 @@
+module state {
+  var extra: int
+  action start = extra' = 0
+  action keep = extra' = extra
+}
+
+module coverage {
+  import state as imported
+  var n: int
+  action init = all { n' = 0, imported::start }
+  action step = n' = if (n < 3) n + 1 else n
+  action incompleteInit = n' = 0
+  action completeStep = all { step, imported::keep }
+  val safe = n >= 0
+}

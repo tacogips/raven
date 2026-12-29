@@ -22,6 +22,7 @@ import os
 import shutil
 import signal
 import sys
+from pathlib import Path
 
 DEFAULT_C = "LEAN_EXPORT lean_object* initialize_Verified(uint8_t builtin) {\n"
 PROTOTYPE = "LEAN_EXPORT uint8_t raven_f(uint8_t);\n"
@@ -46,7 +47,9 @@ def rule(table: dict, line: str):
 def main() -> int:
     name = os.path.basename(sys.argv[0])
     args = sys.argv[1:]
-    cfg = json.loads(os.environ.get("FAKE_CFG") or "{}")
+    internal_path = Path(os.environ["QUINT_HOME"]) / "fake.json" if "QUINT_HOME" in os.environ else None
+    internal = json.loads(internal_path.read_text()) if internal_path and internal_path.is_file() else {}
+    cfg = json.loads(os.environ.get("FAKE_CFG") or internal.get("FAKE_CFG", "{}"))
     entry = {"tool": name, "args": args}
     env = {k: os.environ[k] for k in ("RAVEN_RUNNER_BIN", "LEAN_PATH") if k in os.environ}
     if env:
@@ -63,7 +66,7 @@ def main() -> int:
         )
     elif name in ("cc", "odin") and mise_bin in path_parts:
         entry["mise_on_path"] = True
-    log = os.environ.get("FAKE_LOG")
+    log = os.environ.get("FAKE_LOG") or internal.get("FAKE_LOG")
     if log:
         fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
         os.write(fd, (json.dumps(entry) + "\n").encode())
@@ -99,6 +102,14 @@ def main() -> int:
     if name == "lean" and args == ["--print-prefix"]:
         print(cfg.get("lean_prefix", "/fake lean/prefix"))
         return code
+    if name == "quint" and args == ["--version"]:
+        print("0.35.0")
+    if name == "quint" and internal and "--out" in args and not code:
+        out = Path(args[args.index("--out") + 1])
+        if args[:1] == ["compile"]:
+            out.write_text(Path(internal["compiled"]).read_text())
+        if args[:1] == ["verify"]:
+            out.write_text('{"status":"ok","exploredStates":4}')
     if name == "quint" and args[:1] == ["typecheck"] and "--out" in args and not code:
         with open(args[args.index("--out") + 1], "w") as f:
             json.dump(IR, f)

@@ -16,7 +16,8 @@ them; it imports only core. The unit tests and the model replay run its steps
 without a process, which package main cannot offer.
 
 Keep formal apart from cli for the same reason: it holds the scanners, the discovery
-and the schedule of `raven verify`, imports only core and does no input or output.
+and schedule of `raven verify`, plus engine selection, Quint IR validation and verdict decoding.
+It imports only core. The CLI owns the Veil processes, installation lock and filesystem cache.
 
 The compiler source list for ir includes examples/gate_controller through
 ir/ir_test.odin. Reproduce the project attributes explicitly. This is a

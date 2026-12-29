@@ -4,13 +4,13 @@
   diff     real Quint evaluates the extracted code of the gate controller and of every valid
            corpus package and agrees with the IR evaluator on boundary and random inputs
            (results and faults); tampered primitives are caught by the same vectors
-  verify   quint typecheck + quint verify (Apalache, TLC) of the independent invariants,
+  verify   quint typecheck + raven quint verify (Veil) of the independent invariants,
            reachability witnesses, and re-extracted mutants that must violate a named invariant
   replay   real Quint traces replay against the compiled Odin package; native mutants are
            caught, shrunk to a minimal prefix and kept as regression traces
 
 STAGE7_PHASES=unit,check,... runs a subset (default: all). RAVEN_UPDATE=1 rewrites the
-checked-in regression traces. RAVEN_PY_SKIP_MODEL_CHECK=1 skips the Apalache/TLC part of
+checked-in regression traces. RAVEN_PY_SKIP_MODEL_CHECK=1 skips the Veil part of
 `verify` (the reachability witnesses still run when verify or replay is selected).
 
 Run from the repository root: mise exec -- python tests/stage7_extract_quint.py
@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _port_base_common import checker_endpoint, sed_first
+from _port_base_common import sed_first, verify_counterexample
 from _port_extract_common import (
     ATTR,
     RAVEN_IR,
@@ -230,78 +230,24 @@ def run() -> None:
         traces.mkdir(exist_ok=True)
 
         if phase("verify") and SKIP_MODEL_CHECK:
-            say("== verify: Apalache/TLC skipped (RAVEN_PY_SKIP_MODEL_CHECK=1) ==")
+            say("== verify: Veil skipped (RAVEN_PY_SKIP_MODEL_CHECK=1) ==")
         elif phase("verify"):
-            say("== independent invariants (Apalache) ==")
-            h.run(
-                [
-                    "quint",
-                    "verify",
-                    *checker_endpoint(),
-                    SPEC,
-                    "--main",
-                    "gate_controller_spec",
-                    "--invariants",
-                    *INVARIANTS,
-                    "--max-steps",
-                    "6",
-                    "--verbosity",
-                    "1",
-                ]
-            )
-            say("== mutants of the Odin source are re-extracted and must violate a named invariant ==")
-
-            def verify_mutant(name: str, invariant: str) -> None:
-                expect_failure(
-                    f"❌ {invariant}",
-                    [
-                        "quint",
-                        "verify",
-                        *checker_endpoint(),
-                        f"{d}/{name}/specs/gate_controller_spec.qnt",
-                        "--main",
-                        "gate_controller_spec",
-                        "--invariants",
-                        *INVARIANTS,
-                        "--max-steps",
-                        "6",
-                        "--verbosity",
-                        "1",
-                    ],
-                )
+            say("== independent invariants (Veil) ==")
+            h.run([RAVEN_QUINT, "verify", SPEC, "--main", "gate_controller_spec", "--invariants", *INVARIANTS])
+            for name, invariant in [
+                ("open_above_threshold", "open_is_safe"),
+                ("no_fault_latch", "fault_latches"),
+                ("arming_overflow", "no_fault"),
+            ]:
+                model = f"{d}/{name}/specs/gate_controller_spec.qnt"
+                selectors = ["--main", "gate_controller_spec"]
+                verify_counterexample(h, [RAVEN_QUINT, "verify", model, *selectors, "--invariant", invariant], invariant)
+                h.run([RAVEN_QUINT, "refute", model, invariant, *selectors])
                 say(f"{name}: counterexample against {invariant}")
 
-            verify_mutant("open_above_threshold", "open_is_safe")
-            verify_mutant("no_fault_latch", "fault_latches")
-            verify_mutant("arming_overflow", "no_fault")
-
-            say("== TLC: exhaustive check of the narrow-integer lamp timer, and its re-extracted mutant ==")
             h.run([RAVEN_IR, "check-quint", "examples/lamp_timer", "specs/extracted/lamp_timer.qnt"])
             h.run(["quint", "typecheck", "specs/lamp_timer_spec.qnt"])
-            code = run_both_to(
-                h,
-                [
-                    "quint",
-                    "verify",
-                    *checker_endpoint(),
-                    "specs/lamp_timer_spec.qnt",
-                    "--main",
-                    "lamp_timer_spec",
-                    "--backend",
-                    "tlc",
-                    "--invariant",
-                    "safe",
-                    "--verbosity",
-                    "3",
-                ],
-                h.path("tlc.log"),
-            )
-            if code != 0:
-                eprint(read_text(h.path("tlc.log")))
-                fail("TLC rejects the lamp timer")
-            for ln in read_text(h.path("tlc.log")).splitlines():
-                if re.search(r"states generated, [0-9]+ distinct states found, 0 states left on queue", ln):
-                    say(ln)
+            h.run([RAVEN_QUINT, "verify", "specs/lamp_timer_spec.qnt", "--invariant", "safe"])
             lamp = Path(d) / "lamp"
             (lamp / "examples" / "lamp_timer").mkdir(parents=True)
             (lamp / "specs" / "extracted").mkdir(parents=True)
@@ -321,44 +267,9 @@ def run() -> None:
                     str(lamp / "specs" / "extracted" / "lamp_timer.qnt"),
                 ]
             )
-            expect_failure(
-                "found a counterexample",
-                [
-                    "quint",
-                    "verify",
-                    *checker_endpoint(),
-                    str(lamp / "specs" / "lamp_timer_spec.qnt"),
-                    "--main",
-                    "lamp_timer_spec",
-                    "--backend",
-                    "tlc",
-                    "--invariant",
-                    "safe",
-                    "--verbosity",
-                    "1",
-                ],
-            )
-            say("lamp timer mutant: TLC counterexample")
-            # TLC has 32-bit integers: the gate controller (u32, i32) is out of its reach, which is why
-            # it is checked with Apalache. If TLC ever accepts it this test says so and the docs change.
-            expect_failure(
-                "TLC can't handle a number this big",
-                [
-                    "quint",
-                    "verify",
-                    *checker_endpoint(),
-                    SPEC,
-                    "--main",
-                    "gate_controller_spec",
-                    "--backend",
-                    "tlc",
-                    "--invariant",
-                    "safe",
-                    "--max-steps",
-                    "6",
-                ],
-            )
-            say("the gate controller is rejected by TLC for integer width, as documented")
+            lamp_model = str(lamp / "specs" / "lamp_timer_spec.qnt")
+            verify_counterexample(h, [RAVEN_QUINT, "verify", lamp_model, "--invariant", "safe"], "safe")
+            h.run([RAVEN_QUINT, "refute", lamp_model, "safe"])
 
         def witness(invariant: str, prefix: str) -> None:
             """A run that violates it, i.e. proof that the state is reachable."""
@@ -399,9 +310,12 @@ def run() -> None:
 
         if phase("verify") or phase("replay"):
             say("== reachability witnesses (the harness is not vacuous) ==")
-            witness("never_open", "open_")
-            witness("never_fault_mode", "fault_")
-            witness("never_armed_unsafe", "armed_unsafe_")
+            for invariant, prefix in [
+                ("never_open", "open_"), ("never_fault_mode", "fault_"), ("never_armed_unsafe", "armed_unsafe_"),
+            ]:
+                h.run([RAVEN_QUINT, "refute", SPEC, invariant, "--main", "gate_controller_spec"])
+                if phase("replay"):
+                    witness(invariant, prefix)
             say("Open, Fault and a full unsafe arming period are all reachable")
 
         if phase("replay"):

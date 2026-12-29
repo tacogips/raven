@@ -11,6 +11,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:time"
 
 
 EXIT_FAILURE :: 1
@@ -329,4 +330,32 @@ fnv_string :: proc(f: ^Fnv, s: string) {
 	fnv_bytes(f, transmute([]byte)s)
 	// Length-prefix-free separator so ("ab","c") and ("a","bc") differ.
 	fnv_bytes(f, []byte{0})
+}
+
+// Runs an already resolved program. A non-nil env replaces the caller's
+// environment. The Veil cache is held while the child remains live.
+run_prepared :: proc(argv, env: []string, directory: string, stdout: ^os.File = nil, stderr: ^os.File = nil,
+	tick: time.Duration = 0, cache := "") -> int {
+	process, err := os.process_start({
+		command = argv, env = env, working_dir = directory, stdin = os.stdin,
+		stdout = stdout if stdout != nil else os.stdout,
+		stderr = stderr if stderr != nil else os.stderr,
+	})
+	if err != nil {return fail(EXIT_NOT_EXECUTABLE, "cannot start %q: %v", argv[0], err)}
+	if tick > 0 {
+		for {
+			state, waited := os.process_wait(process, tick)
+			if waited == .Timeout {
+				veil_cache_dates(cache, time.now(), false)
+				continue
+			}
+			if waited == nil {
+				return 128 + state.signal if state.signal != 0 else state.exit_code
+			}
+			break
+		}
+	}
+	code, ok := wait_exit_code(process)
+	if !ok {return fail(EXIT_NO_VERDICT, "waiting for %q failed", argv[0])}
+	return code
 }

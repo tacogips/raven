@@ -1,0 +1,61 @@
+module definedness {
+  type Choice = Empty | One(int)
+  var n: int
+  var choice: Choice
+  pure val dict = Map(1 -> 2)
+  pure val xs = [1, 2]
+  pure val group = Set(1, 2)
+
+  action init = all { n' = dict.get(1), choice' = One(1) }
+  action step = any {
+    all { n > 0, choice' = choice, n' = 10 / n },
+    all { n <= 0, n' = n, choice' = One(xs[n]) },
+    { nondet k = group.oneOf() all { n' = n % k, choice' = choice } },
+  }
+
+  val hasGet = dict.get(n) == 2
+  val hasSet = dict.set(n, 1) == dict
+  val hasSetBy = dict.setBy(n, v => 1 / v) == dict
+  val hasNth = xs[n] == 1
+  val hasReplaceAt = xs.replaceAt(n, 1) == xs
+  val hasHead = xs.head() == 1
+  val hasTail = xs.tail() == []
+  val hasSlice = xs.slice(n, n + 1) == xs
+  val hasDiv = 1 / n == 1
+  val hasMod = 1 % n == 0
+  val hasPow = 0 ^ n == 0
+  val hasAssert = assert(n != 0)
+  val safeLiterals = and { 9 / 3 == 3, 9 % 3 == 0, 0 ^ 1 == 0 }
+
+  val guardedAnd = and { n > 0, 1 / n == 1 }
+  val guardedOr = or { n == 1, 1 / n == 1 }
+  val guardedImplies = implies(n != 0, 1 / n == 1)
+  val guardedIf = if (n == 0) xs[n] == 1 else 1 / n == 1
+  val guardedForall = group.forall(k => 1 / k == 1)
+  val guardedExists = group.exists(k => 1 / k == 1)
+  val guardedFilter = group.filter(k => 1 / k == 1) == group
+  val guardedMap = group.map(k => 1 / k) == group
+  val guardedMapBy = group.mapBy(k => 1 / k) == dict
+  val guardedSelect = xs.select(k => 1 / k == 1) == xs
+  val guardedFold = group.fold(1, (a, k) => k / a) == 1
+  val guardedFoldl = xs.foldl(1, (a, k) => k / a) == 1
+  val guardedFoldr = xs.foldr(1, (k, a) => k / a) == 1
+  val guardedMatch = match choice { | Empty => true | One(k) => 1 / k == 1 }
+
+  def divide(k: int): int = 1 / k
+  def invoke(f: int => int, k: int): int = f(k)
+  val guardedCall = divide(2 % n) == 1
+  val guardedHigher = invoke(z => 1 / z, 2 % n) == 1
+  val guardedNamed = group.map(divide) == group
+  val guardedLocalVal = { val x = 1 / n if (n == 0) true else x == 1 }
+  val guardedLocalDef = { def div(k: int): int = 1 / k if (n == 0) true else div(n) == 1 }
+  val unusedLocal = { val x = 1 / n true }
+
+  pure def at(i: int): int = xs[i]
+  pure def alias = at
+  val refusedAlias = alias(n) == 0
+  val refusedBuiltin = Set(xs).map(head) == group
+  val refusedLet = group.map({ val k = n x => x / k }) == group
+  val refusedLocalOperator = { def apply(f: int => int): int = f(n) apply(k => 1 / k) == 1 }
+  val refusedChooseSome = group.chooseSome() == 1
+}

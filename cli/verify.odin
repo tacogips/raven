@@ -16,7 +16,8 @@ project. PATH selects files or directories below the root. --list only prints wh
 --jobs N runs at most N parts at a time (1 to 64, default: cores, at most 4).
 Exit 0 all passed; 1 a part failed or was blocked, something is unresolved or nothing was found;
 2 usage or an invalid raven.json.
-raven.json holds what the sources do not say; "raven init --verify" writes one.
+raven.json accepts verify and refute lists of invariant names. Checks use Veil by default.
+Use raven veil install to prepare Veil. "raven init --verify" writes a starter raven.json.
 RAVEN_KEEP_TEST_SCRATCH=1 keeps the run directory below .raven.`
 
 NOTE_STARTER :: "raven: no raven.json: only the starter steps run; raven verify . checks the project"
@@ -39,7 +40,7 @@ verify_starter :: proc() -> int {
 	if code := cmd_quint({"check"}); code != 0 {
 		return code
 	}
-	if code := cmd_quint({"verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"}); code != 0 {
+	if code := cmd_quint({"verify", "specs/counter.qnt", "--invariant", "safe"}); code != 0 {
 		return code
 	}
 	if code := cmd_quint({"test"}); code != 0 {
@@ -70,6 +71,8 @@ kind_word :: proc(kind: formal.Part_Kind) -> string {
 		return "model"
 	case .Check:
 		return "check"
+	case .Refute:
+		return "refute"
 	case .Vectors:
 		return "vectors"
 	case .Replay:
@@ -355,7 +358,12 @@ cmd_verify :: proc(args: []string) -> int {
 	if code != 0 {return code}
 	print_inventory(project)
 	count := listed_count(project.plan)
-	fmt.printfln("raven verify: %s, %d skipped, %d unresolved", plural(count, "part"), len(project.plan.skipped), len(project.plan.unresolved))
+	java := 0
+	for part in project.plan.parts {
+		if part.kind == .Check && part.config.engine.name != .Veil {java += 1}
+	}
+	suffix := fmt.aprintf("; %d needs Java", java) if java > 0 else ""
+	fmt.printfln("raven verify: %s, %d skipped, %d unresolved%s", plural(count, "part"), len(project.plan.skipped), len(project.plan.unresolved), suffix)
 	if list {
 		print_note(project.plan)
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}
