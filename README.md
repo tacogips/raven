@@ -198,7 +198,9 @@ Set `RAVEN_VEIL_HOME` or `[veil] home` in `~/.config/raven/config.toml`
 to choose another volume. Use a path without spaces or a plain-name link.
 `RAVEN_VEIL_CACHE_GB` takes precedence over `[veil] cache-gb`.
 `raven veil install --check` tests the pinned tools and reports readiness and
-size without downloading. The installer uses a private home for git and npm.
+size without downloading. If it reports outdated Lean build settings, run
+`raven veil install` once to update the workspace and rebuild cached checkers
+on demand. The installer uses a private home for git and npm.
 `raven veil clean` removes compiled checkers. `raven veil clean --all`
 also removes the installation.
 
@@ -222,11 +224,13 @@ induction check and its explicit TLC CLI integration test.
    reads of state variables out of `init`.
 4. If Veil cannot translate the model, review its error. A local `val` binding
    before the `all` block can resolve assignments that read one another
-   through a definition. Rename a record field called `mk`. Quint 0.35.0
+   through a definition. Rename a record field called `mk`. If Lean reaches
+   its recursion limit, split deep expressions or large actions. Quint 0.35.0
    could translate 50 of 68 sampled neighbouring models.
 5. If the model keeps growing, give it its real limit or import it into a
    harness that counts steps. Veil can fully explore finite state graphs
-   with enumerable choices. Keep `--max-steps N` for a bounded Apalache
+   with enumerable choices. Exhaustive Veil searches have no time or state
+   limit in Raven. Keep `--max-steps N` for a bounded Apalache
    check over unbounded or impractically large domains.
 6. Use `--backend tlc` for a finite model when necessary. TLC can miss
    missing keys in `set` and `setBy`, out-of-range `replaceAt`, reversed

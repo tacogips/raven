@@ -181,7 +181,7 @@ No proof on the text is attempted: apart from literals every condition is checke
 | translated for Veil by Quint, random sample of the 710 | 50 of 68, so about three quarters |
 | the 18 others | 6 recursion limit of Lean, 4 assignments that read each other through a definition, 3 a record field named `mk`, 5 other errors of Lean, one of them slowness beyond 75 s |
 
-The earlier count of 8 models that need TLC looked only at the text and was wrong. A higher recursion limit in the file did not help any of the ten models tried. Quint has no option for it.
+The earlier count of 8 models that need TLC looked only at the text and was wrong. The translation sample predates the workspace recursion setting. See the large model measurements below for the scope of that change.
 
 Not covered: `fold` over a set is checked only for the order that the engine takes, as with TLC.
 
@@ -197,8 +197,32 @@ raven: downloads elan 4.2.4, Lean 4.35.0 (about 0.6 GB), Veil and Lake dependenc
 raven: needs about 5 GB of disk, git, curl and npm; takes from several minutes to most of an hour
 ```
 
-`--check` changes nothing and downloads nothing. It prints `ready DIR` or `not installed DIR`, then `installation N GB, C checkers N GB, limit N GB`, all on stdout. If not ready it also prints `raven: Veil is not installed; run: raven veil install (about 5 GB)` on stderr, so the log of `tool veil` (section 8) names the command.
+`--check` changes nothing and downloads nothing. It prints `ready DIR` or `not installed DIR`, then `installation N GB, C checkers N GB, limit N GB`, all on stdout. When the directory is unusable, stderr reports the reason and the install command for the `tool veil` log (section 8).
 Exit 0: ready, also when it already was. Exit 1: failed, or with `--check` not ready. Exit 2: usage, invalid setting. While another `install` or `clean` runs both wait and say so.
+
+Run `raven veil install` once on older installations to apply the large-model build setting. The installer reuses the pinned downloads and dependency checkout. `--check` compares the installed `lakefile.lean` option and the `.raven-ready` stamp with Raven's current build setting and reports an outdated installation if either differs. The installer applies the setting under the installation lock, clears the checker and proof caches, runs both warm verdict checks, and writes the stamp. Subsequent checks build their checkers on demand. Quint's checker key hashes the library digest, compiled spec and generated Lean source. The Lake option is outside that key, so Raven invalidates the caches during the upgrade.
+
+#### Large model checker builds
+
+Quint 0.35.0 invokes `lake lean` on a generated file that imports `Quint` and loads the compiled model with `quint_module`. On two models of about 460 lines, Lean reported its recursion error at that command during elaboration. Lean 4.35.0 defaults to a depth of 512. Increasing the Lean thread stack to 32 MiB with `--tstack=32768` still produced the error. Lean emitted a binary and exited with an error, so Quint discarded the build. `-DmaxRecDepth=4096` let one model elaborate and enter exploration with the default thread stack. The other still failed at the same command with a command-line depth of 16,384. Veil also sets a depth of 1,024 inside its module scope. Source line count omits the structure and nesting that determine elaboration depth.
+
+Raven sets `-DmaxRecDepth=4096` using the root package's `moreLeanArgs` in its private Lake workspace. `lake lean` reads it for generated files outside the package's libraries. Quint supplies no user flag for this setting. The option changes how much recursion Lean permits while it translates the model. State generation, reachable states, invariant selection and the rules for accepting a verdict are independent of this setting. An exhausted build still returns exit 3. Break up deeply nested expressions, split large actions or invariants, or use explicit TLC for finite models whose semantics agree with TLC's. [Lake configuration](https://lean-lang.org/doc/reference/latest/Build-Tools-and-Distribution/Lake/)
+
+On the unbounded model that compiled, the native checker grew to about 343 MiB RSS after six seconds of exploration, when the test stopped it. A separate three-second run of the checker reported over 1.3 million distinct states on its own progress stream. The automatic Raven command showed the engine selection during exploration. When the test killed only the checker, Raven reported the signal and returned exit 3.
+
+Measured on Darwin arm64 with Quint 0.35.0 and Lean 4.35.0. The dependencies were already built, and each model needed a fresh native checker. Build time covers the `lake lean` subprocess, including elaboration, C emission and native linking. Peak RSS is the per-process maximum reported by `getrusage` for the build and its children. Each model has four reachable states. The 1,000-line model groups its predicates into three definitions, so its longest conjunction is shorter than the one in the 460-line model.
+
+| Synthetic Quint source lines | Checker build wall time | Peak build RSS | Veil distinct states |
+| ---: | ---: | ---: | ---: |
+| 200 | 19.1 s | 1,096 MiB | 4 |
+| 460 | 41.3 s | 1,122 MiB | 4 |
+| 1,000 | 38.8 s | 1,052 MiB | 4 |
+
+On the 460-line fixture, Veil and `--backend tlc` both accepted `safe` and
+rejected the mutant. Both counted four distinct states for the successful
+check. TLC counted four distinct states on the mutant, and Veil returned
+the four-state trace `0, 1, 2, 3`. That trace contains the entire reachable
+state space of this deterministic fixture.
 
 ### `raven veil clean [--all]`
 
@@ -376,8 +400,8 @@ This is the guide for the README, in this order.
 3. It ends: done. The check now covers every state instead of the first N steps, without Java.
 4. It says an operator has no value: the model is wrong there, or the property is. Guard the use, or `put` instead of `set`.
 5. It says that assignments read each other through a definition: read the old values first. With `val na = f(b)` and `val nb = g(a)`, `all { a' = na, b' = nb }` is refused and `{ val x = na val y = nb all { a' = x, b' = y } }` is accepted (E19). A record field named `mk`: rename it.
-6. For another refusal, such as Lean's recursion limit, use `--backend tlc` or an `engine` entry with that reason in `raven.json`. TLC needs Java. It can miss a missing key in `set` or `setBy`, out-of-range `replaceAt`, reversed `slice` bounds and a failed `assert`. TLC floors division and uses floor-based remainder with negative dividends. TLC's remainder operator rejects a negative divisor. Veil and the simulator truncate toward zero. TLC can also evaluate a partial expression after an earlier disjunct in an action guard has already succeeded.
-7. It does not end, or Quint names an infinite set. The first check may compile for a minute; after several minutes look for a counter, list or set that only grows. Then the first of these that fits:
+6. If Lean's build limits are exhausted, split deep expressions or large actions and invariants. For other translation failures, use `--backend tlc` or an `engine` entry with that reason in `raven.json` where TLC's semantics fit. TLC needs Java. It can miss a missing key in `set` or `setBy`, out-of-range `replaceAt`, reversed `slice` bounds and a failed `assert`. TLC floors division and uses floor-based remainder with negative dividends. TLC's remainder operator rejects a negative divisor. Veil and the simulator truncate toward zero. TLC can also evaluate a partial expression after an earlier disjunct in an action guard has already succeeded.
+7. If the check has entered exploration and the model has an unbounded reachable counter, list or set, a complete successful check cannot finish. Raven currently forwards no live state count on the automatic path and sets no search time, state or memory limit. Stop the check and use the first of these that fits:
 
    | | How | What the result says | Java |
    | --- | --- | --- | --- |
@@ -565,7 +589,7 @@ Open:
 - For the owner: about a quarter of the neighbouring models need an edit or an explicit TLC, because Quint does not translate them. Raven could start TLC by itself after such a failure. Not done: whether Quint fails also depends on the installation and the time given, TLC misses five kinds of undefined values, and Java would become a common need instead of an exception.
 - For the owner: `verify` in `raven.json` holds names instead of arguments.
 - `--max-steps N` could be served by Veil with a counting module written by Raven. Not done: it changes what an existing request runs.
-- Time limits, a limit across several `raven verify` runs, and memory of parallel compilations.
+- Live distinct-state counts, search time and memory limits, a limit across several `raven verify` runs, and memory of parallel compilations. A first search policy could report distinct states every 10 seconds and stop after 5 minutes, 1 million distinct states or 1 GiB of checker memory, whichever comes first. A limit stop must report the last count and exit 3. Quint 0.35.0's `--out` path suppresses intermediate output. Its native checker emits progress on stderr, but Raven would need Quint to expose that stream and cancel the checker reliably, or would need to own that process itself. Quint 0.35.0 reads Veil's `no_violation_found` without checking the termination reason, so passing an internal search bound through that result would weaken the verdict.
 - Linux and hosted CI. Veil's build there is unverified.
 - An existing `~/.quint` installation is not reused because its state is unknown; a user pays the disk space twice.
-- Upstream: undefined values that become defaults, Lean's recursion limit on large models, the field name `mk`, assignments that read each other, the unquoted `tar`, the fixed four checkers, the evaluator missing from `quint veil install`, a checker that takes the property at run time.
+- Upstream: undefined values that become defaults, direct support in Quint for Lean's recursion setting, the field name `mk`, assignments that read each other, the unquoted `tar`, the fixed four checkers, the evaluator missing from `quint veil install`, a checker that takes the property at run time.

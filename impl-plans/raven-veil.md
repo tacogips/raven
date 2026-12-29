@@ -1,5 +1,29 @@
 # Veil backend implementation evidence
 
+## Lean recursion on large models
+
+The review invariant for this change is that Lean may spend more work elaborating
+the same checker. Raven still requires the matching Quint exit status and complete
+verdict before it reports a result.
+
+Lean 4.35.0 reported the depth failure at the generated `quint_module` command
+for both inputs. A stack-only control used a 32 MiB Lean thread stack and still
+failed. Lean emitted a checker binary and exited with an error, so Quint
+discarded it. The workspace depth option succeeded on one of the
+two inputs and moved the failure mode into unbounded exploration. Its checker
+rose to about 343 MiB RSS in six seconds before the experiment stopped it. A
+separate three-second sample of the same checker reported over 1.3 million
+distinct states on its native progress stream. Raven's automatic command showed
+only its engine selection line during that search. Cancelling just the native
+checker in a separate run gave Raven exit 3 and a signal diagnostic. The other
+model still failed with `-DmaxRecDepth=16384`. An option probe read 1,024 inside
+Veil's module scope while Lean's command state retained the 4,096 workspace depth.
+
+The Lake package option applies to generated sources via `lake lean`. The
+installation records the policy and invalidates the existing checker and proof
+caches under the existing lock. The [migration guide](../docs/migration/raven-veil.md)
+records the synthetic build results and the open search limit and progress work.
+
 The reviewed invariant is that a check emits a verdict only when the selected
 engine reports a complete result consistent with the child exit status. In
 automatic mode, the wrapper checks the definedness of every supported use
