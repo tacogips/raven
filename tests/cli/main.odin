@@ -637,7 +637,9 @@ test_inputs :: proc() {
 		_ = os.make_directory_all(fmt.aprintf("%s/.lake/packages/%s", workspace, name))
 	}
 	write(fmt.aprintf("%s/.quint-built", workspace), "")
-	write(fmt.aprintf("%s/.raven-ready", home), "")
+	lake_args :: `  moreLeanArgs := #["-DmaxRecDepth=4096"] -- Raven Veil` + "\n"
+	write(fmt.aprintf("%s/lakefile.lean", workspace), lake_args)
+	write(fmt.aprintf("%s/.raven-ready", home), "0.35.0\n" + lake_args)
 	write(fmt.aprintf("%s.lock", home), "")
 	write(fmt.aprintf("%s/fake.json", home), log)
 	_ = os.make_directory_all(fmt.aprintf("%s/specs", dir))

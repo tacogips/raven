@@ -142,6 +142,20 @@ veil_automatic :: proc(choice: formal.Choice, settings: Veil_Settings, quint, di
 			fmt.eprintln("raven: Veil could not run git; set RAVEN_TOOL_GIT to a working executable, run raven veil clean --all, then raven veil install")
 			return EXIT_NO_VERDICT
 		}
+		if strings.contains(text, "Veil could not build a model checker for the spec") {
+			limit := ""
+			switch {
+			case strings.contains(text, "maximum recursion depth has been reached"):
+				limit = "Lean's recursion limit while elaborating the Veil module; break up deeply nested expressions or split large actions or invariants"
+			case strings.contains(text, "maximum recursion depth reached in the code generator"):
+				limit = "Lean's code generator recursion limit; split large actions or invariants"
+			case strings.contains(text, "maximum number of heartbeats"):
+				limit = "Lean's elaboration work limit; simplify large expressions, actions or invariants"
+			case strings.contains(text, "stack overflow") || strings.contains(text, "deep recursion was detected"):
+				limit = "Lean's stack limit; break up deeply nested expressions or split large actions or invariants"
+			}
+			if limit != "" {fmt.eprintfln("raven: checker build hit %s", limit)}
+		}
 		fmt.eprintln("raven: --backend tlc also visits every reachable state (needs Java)")
 		if strings.contains(text, "read each other through a definition") {
 			fmt.eprintln("raven: bind the old values with val before the all block, then assign from those bindings")

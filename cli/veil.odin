@@ -206,6 +206,9 @@ veil_marker :: proc(settings: Veil_Settings) -> string {
 
 VEIL_REPAIR_HINT :: "run: raven veil install. If repair fails, run: raven veil clean --all, then raven veil install"
 VEIL_TOOLCHAIN :: "veil/elan/toolchains/leanprover--lean4---v4.35.0/bin"
+VEIL_LAKE_DEFAULT :: "  moreLeanArgs := #[]"
+VEIL_LAKE_ARGS :: `  moreLeanArgs := #["-DmaxRecDepth=4096"] -- Raven Veil`
+VEIL_READY_STAMP :: VEIL_QUINT_VERSION + "\n" + VEIL_LAKE_ARGS + "\n"
 VEIL_PACKAGES := [?]string{
 	"Lasso", "Loom", "Qq", "VerifiedHAMT", "aesop", "auto", "batteries", "cvc5",
 	"lentil", "proofwidgets", "smt", "veil",
@@ -251,7 +254,41 @@ veil_ready_problem :: proc(settings: Veil_Settings, quint: string, env: []string
 	if issue := veil_dependencies(settings, quint, env, quiet); issue != "" {
 		return fmt.aprintf("%s; %s", issue, VEIL_REPAIR_HINT)
 	}
+	stamp, _ := read_text(veil_marker(settings))
+	if stamp != VEIL_READY_STAMP || !veil_lake_policy(settings) {
+		return "Veil's Lean build settings are outdated or missing; run: raven veil install"
+	}
 	return ""
+}
+
+veil_lake_policy :: proc(settings: Veil_Settings, install_tmp := "") -> bool {
+	for workspace in veil_workspaces(settings.home) {
+		if !os.is_file(join_path(workspace, ".quint-built")) {continue}
+		config := join_path(workspace, "lakefile.lean")
+		info, access := stat_entry(config, false)
+		if access != 0 || info.kind != .Regular {return false}
+		text, ok := read_text(config)
+		if !ok {return false}
+		lines := strings.split(text, "\n")
+		index := -1
+		for line, i in lines {
+			if !strings.has_prefix(line, "  moreLeanArgs := ") {continue}
+			if index >= 0 {return false}
+			index = i
+		}
+		if index < 0 {return false}
+		previous := lines[index]
+		if previous == VEIL_LAKE_ARGS {continue}
+		if install_tmp == "" || (previous != VEIL_LAKE_DEFAULT && !strings.has_suffix(previous, " -- Raven Veil")) {
+			return false
+		}
+		// Lake passes package moreLeanArgs to external files via `lake lean`.
+		// Quint's checker digest does not include this workspace edit.
+		lines[index] = VEIL_LAKE_ARGS
+		tmp := join_path(install_tmp, "lakefile.lean")
+		if os.write_entire_file(tmp, strings.join(lines, "\n")) != nil || os.rename(tmp, config) != nil {return false}
+	}
+	return true
 }
 
 veil_install_path :: proc(directory: string, system_dirs: []string) -> (string, bool) {
@@ -363,6 +400,15 @@ veil_install :: proc(settings: Veil_Settings, quint: string, quiet: ^os.File) ->
 	if issue := veil_dependencies(settings, quint, runtime, quiet); issue != "" {
 		return fail(EXIT_FAILURE, "Veil installation did not become ready: %s; %s", issue, VEIL_REPAIR_HINT)
 	}
+	if !veil_lake_policy(settings, tmp) {
+		return fail(EXIT_FAILURE, "cannot set Veil's Lean build options; run: raven veil clean --all, then raven veil install")
+	}
+	// No other Raven check can use the workspace until the updated policy is
+	// installed, the old artifacts are removed and both warm checks pass.
+	for workspace in veil_workspaces(settings.home) {
+		if !veil_remove_workspace_entry(workspace, ".lake/quint_checkers") {return EXIT_FAILURE}
+	}
+	if !veil_prune(settings, true) {return EXIT_FAILURE}
 	if run_prepared({quint, "run", model, "--backend", "rust", "--invariant", "safe", "--max-samples", "1", "--max-steps", "3", "--seed", "42"}, runtime, tmp) != 0 {
 		return fail(EXIT_FAILURE, "warming Quint's Rust evaluator failed")
 	}
@@ -376,7 +422,7 @@ veil_install :: proc(settings: Veil_Settings, quint: string, quiet: ^os.File) ->
 			return fail(EXIT_FAILURE, "Veil installation self-check %s failed; run: raven veil clean --all, then raven veil install", name)
 		}
 	}
-	if err := os.write_entire_file(veil_marker(settings), VEIL_QUINT_VERSION); err != nil {
+	if err := os.write_entire_file(veil_marker(settings), VEIL_READY_STAMP); err != nil {
 		return fail(EXIT_FAILURE, "cannot mark Veil installation ready: %v", err)
 	}
 	fmt.printfln("ready %s", settings.home)

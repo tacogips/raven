@@ -150,7 +150,7 @@ veil_leftovers :: proc(base, prefix, suffix: string, now: time.Time, all: bool) 
 
 // Check each ancestor without following links. The leaf itself may be a
 // symlink, in which case remove_all unlinks it.
-veil_remove_proof_cache :: proc(workspace, directory: string) -> bool {
+veil_remove_workspace_entry :: proc(workspace, directory: string) -> bool {
 	parent := workspace
 	for component in strings.split(dirname(directory), "/") {
 		parent = join_path(parent, component)
@@ -175,7 +175,7 @@ veil_prune :: proc(settings: Veil_Settings, all: bool) -> bool {
 		ok = veil_leftovers(lake, "raven-trash.", "", now, all) && ok
 		if all {
 			for directory in ([]string{"Quint/Cache", ".lake/build/lib/lean/Quint/Cache", ".lake/build/ir/Quint/Cache"}) {
-				ok = veil_remove_proof_cache(workspace, directory) && ok
+				ok = veil_remove_workspace_entry(workspace, directory) && ok
 			}
 		}
 	}

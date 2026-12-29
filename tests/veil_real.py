@@ -126,6 +126,34 @@ def write_spec(path, body):
     return path.relative_to(ROOT)
 
 
+def large_model(path, lines, upper_bound):
+    # Each conjunct reaches the Lean elaborator. Only the counter affects the
+    # state space, so its complete exploration still has four distinct states.
+    body = ["var n: int", "action init = n' = 0",
+            "action step = if (n < 3) n' = n + 1 else n' = n"]
+    groups = 3 if lines > 460 else 1
+    rows, remainder = divmod(lines - 6 - 2 * groups, groups)
+    names = []
+    for group in range(groups):
+        name = f"rangeCheck{group}"
+        names.append(name)
+        body.append(f"val {name} = and {{")
+        for i in range(1, rows + (group < remainder) + 1):
+            body.append(f"    n >= -{i},")
+        body.append("  }")
+    body.append(f"val safe = and {{ {', '.join(names)}, n <= {upper_bound} }}")
+    return write_spec(path, "\n".join(body))
+
+
+def large_models(scratch):
+    env = base_env({"QUINT_HOME": str(scratch / "quint"), "ELAN_HOME": str(scratch / "elan")})
+    for bound, name, code, verdict in ((3, "large_safe", 0, "holds"), (2, "large_mutant", 1, "violated")):
+        spec = large_model(scratch / f"{name}.qnt", 460, bound)
+        assert len((ROOT / spec).read_text().splitlines()) == 460
+        args = (RAVEN, "quint", "verify", spec, "--invariant", "safe")
+        expect(command(*args, env=env), code, f"{verdict} safe: veil, 4 states")
+
+
 PARTIAL = {
     "get": "Map(1 -> 2).get(n) == 2",
     "set": "Map(1 -> 2).set(n, 3) == Map(1 -> 3)",
@@ -465,6 +493,9 @@ def main():
         return
     with tempfile.TemporaryDirectory(prefix="veil-real-", dir=ROOT / ".raven") as scratch:
         area = Path(scratch)
+        if sys.argv[1:] == ["large"]:
+            large_models(area)
+            return
         review_cases = ("duplicate-map-keys", "refute-definition", "source-snapshot",
                         "imported-action-coverage", "set-fold-order")
         if sys.argv[1:] and all(case in review_cases for case in sys.argv[1:]):
@@ -483,6 +514,7 @@ def main():
         source_root = Path(veil_home())
         java_free_checks(area / "java-free")
         explicit_veil_isolation(area / "explicit-veil")
+        large_models(area)
         reviewed_definedness(area / "definedness")
         for case in review_cases:
             review_verdict(area / case, case)

@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 
-from veil_fixture import fake_home
+from veil_fixture import LAKE_ARGS, LAKE_DEFAULT, fake_home
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARY = Path(os.environ.get("RAVEN_TEST_BINARY", ROOT / "bin/raven")).absolute()
@@ -283,6 +283,33 @@ def damaged_installation(area):
     lean.symlink_to("/usr/bin/true")
     (lab.home / "veil/workspace-0123456789abcdef/.lake/packages/veil").rmdir()
     expect(lab.call("veil", "install", "--check"), 1, "not installed", "packages are incomplete")
+
+
+def lean_build_policy(area):
+    lab = Lab(area)
+    lakefile = lab.home / "veil/workspace-0123456789abcdef/lakefile.lean"
+    stamp = lab.home / ".raven-ready"
+    cache = lakefile.parent / ".lake/quint_checkers/0011001100110011"
+    cache.mkdir(parents=True)
+    (cache / "checker").touch()
+    lakefile.write_text(LAKE_DEFAULT)
+    stamp.write_text("0.35.0")
+    before = snapshot(lab.home)
+    expect(lab.call("veil", "install", "--check"), 1, "not installed", "build settings are outdated")
+    expect(lab.call("quint", "verify", "model.qnt", "--invariant", "safe"), 3, err="raven veil install")
+    assert snapshot(lab.home) == before
+    expect(lab.call("veil", "install"), 0, "ready ")
+    assert lakefile.read_text() == LAKE_ARGS and not cache.exists()
+    assert stamp.read_text() == "0.35.0\n" + LAKE_ARGS
+    expect(lab.call("veil", "install", "--check"), 0, "ready ")
+    lakefile.write_text(LAKE_DEFAULT)
+    expect(lab.call("veil", "install", "--check"), 1, "not installed", "build settings are outdated")
+
+    expect(lab.call("veil", "install"), 0, "ready ")
+    lab.configure(veil="failure", veil_message="Veil could not build a model checker for the spec:\n"
+                  "Lean: error: maximum recursion depth has been reached")
+    expect(lab.call("quint", "verify", "model.qnt", "--invariant", "safe"), 3,
+           err="Lean's recursion limit while elaborating the Veil module; break up deeply nested expressions")
 
 
 def install_failure(area):
@@ -962,7 +989,7 @@ def main():
           tempfile.TemporaryDirectory(prefix="raven-veil-link-", dir="/tmp") as alias):
         root = Path(alias) / "fixtures"
         root.symlink_to(scratch, target_is_directory=True)
-        for case in (missing_and_settings, unreadable_config, stale_setup, invalid_verify_settings, damaged_installation,
+        for case in (missing_and_settings, unreadable_config, stale_setup, invalid_verify_settings, damaged_installation, lean_build_policy,
                      install_failure, simulator_output, opaque_guard, install_and_clean, clean_during_first_install,
                      interrupted_clean, quint_diagnostics, source_diagnostics, refute_settings, refute, verify, setup_failure,
                      verify_results, snapshot_boundary, inactive_mise, install_repair_hint, install_preflight, inventory,
