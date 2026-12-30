@@ -115,7 +115,7 @@ The key is SHA-256 over the format number, the kind and all facts, sorted and ea
 ### 4.1 Every part
 
 - the absolute path of the project root (traces and messages contain it);
-- SHA-256 of the running `raven` binary, which also covers `Audit.lean`, the embedded support files and the wrapper of Veil;
+- the [embedded Raven source identity](raven-reuse-inputs.md#14-part-c-raven-source-identity), which covers `Audit.lean`, the embedded support files and the wrapper of Veil;
 - every step of the part: `argv`, `env`, `write_text`, the paths, `count`. Take them from `part_steps` itself, called with
   `raven` = `@raven`, the directory of the part = `@self` and the directory of its k-th need = `@need<k>`. So all options of
   raven.json, seed, samples, steps and flags are covered without a second list. `RAVEN_ODIN_FLAGS` is covered this way for a
@@ -164,6 +164,9 @@ The traces of a simulated model need no fact of their own. They follow from the 
 independent of the number of threads).
 
 ### 4.3 Closures
+
+[More reusable replays and Lean parts](raven-reuse-inputs.md) extends these rules for ordinary
+replays with dormant Odin files and for Lean files that are only compiled.
 
 **Quint.** `formal.quint_source_imports`, transitively, resolved as `veil_snapshot` does. A missing import: no key.
 

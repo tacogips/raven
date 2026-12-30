@@ -13,7 +13,7 @@ mise run test
 
 Raven uses Quint's Rust simulator and the pinned Veil model checker. Use
 `mise run verify` for the starter counter model, replay and native proof integration.
-`mise run test` also checks failure handling. The native Odin CLI and its three aliases live in ignored `bin/` on the mise PATH. Prefix commands with `mise exec --` outside an activated shell.
+`mise run test` also checks failure handling. Use `mise run --jobs N test` to set how many test tasks run concurrently. The native Odin CLI and its three aliases live in ignored `bin/` on the mise PATH. Prefix commands with `mise exec --` outside an activated shell.
 
 ### Build Raven for a project
 
@@ -132,7 +132,8 @@ updated patch before accepting these options.
 
 Raven checks source and import bytes, build tags, loaded files and directories,
 collections, foreign and linker inputs, compiler identity, flags and the
-compiler environment. It compiles each time when it cannot determine the inputs
+compiler environment. It also uses the embedded Raven source identity described under
+[verification reuse](#verify-a-project). It compiles each time when it cannot determine the inputs
 or the inputs change during compilation. Raven trusts the compiler's bundled
 LLVM and system libraries and frameworks identified by the platform release
 and SDK. A failed compile publishes nothing. Use `--fresh` to compile again.
@@ -200,6 +201,24 @@ many parts ran and how many were reused. Use `--list` to see which parts would
 run and why. Use `--fresh` or `RAVEN_VERIFY_FRESH=1` to run every part. Release
 checks and hosted CI use fresh runs. You can safely delete `verify-store/v1`
 from the checkout’s Raven output directory.
+
+Both stores key on the sources and behavior settings embedded when Raven was
+built. Rebuilding or moving Raven, or selecting a different optimization level
+for Raven itself, preserves reuse when those inputs stay the same. The first
+run after upgrading from executable-based keys repopulates both stores as needed.
+
+An ordinary replay includes `*_test.odin` files and all their imports and
+loads in its key. Test-only code can use additional compiler packages unless
+it can run at startup, exports a symbol, or declares a name used by a live
+file. Foreign declarations, vendor and shared imports, and syntax Raven cannot
+classify also prevent automatic reuse. Mark test helpers `@(private="file")`
+when they belong to one file. Programs built with `odin test` retain their
+runtime input checks.
+
+Lean proofs and definitions can contain interpolated terms and refer to
+`IO` when their import closure cannot run code during compilation.
+Raven checks the terms inside each interpolated string for external access.
+Bindings and vectors still require Lean sources without `IO` references.
 
 Setup, Java model checks and parts with uncertain inputs run every time. For a
 replay that reads files, set `replays.PATH.inputs` to the files or directories
@@ -740,7 +759,11 @@ desired input domain. See `fault_mid_borrow_safe_iff` in
 
 `mise run test:adversarial` also compares native calls directly with Quint
 and Lean, checks rejection diagnostics and runs the self-verification suite
-against deliberately weakened proofs and changed implementations.
+against deliberately weakened proofs and changed implementations. The
+individual tasks are `test:adversarial-cli`, `test:adversarial-itf`,
+`test:adversarial-bridge`, `test:adversarial-frontend`, `test:adversarial-quint`,
+`test:adversarial-lean`, `test:adversarial-advanced`, `test:adversarial-backends`,
+`test:adversarial-scratch` and `test:adversarial-self`.
 
 To generate a driver for a supported advanced module, pass both
 `--native PREFIX` and `--native-import COLLECTION:PACKAGE` to

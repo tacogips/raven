@@ -157,7 +157,7 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 	allocator := context.allocator
 	state := Verify_Reuse{allocator = allocator, system = verify_system()}
 	state.root, _ = os.get_working_directory(allocator)
-	state.raven, _ = os.get_executable_path(allocator)
+	state.raven_source = raven_source_identity()
 	odin := reuse_tool_info(&state, .Odin)
 	clang := reuse_tool_info(&state, .Clang)
 	env := odin_build_environment(clang.path, allocator)

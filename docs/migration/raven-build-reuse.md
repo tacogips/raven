@@ -99,8 +99,8 @@ Facts of `reuse.Capture`, with one cache per capture. Before and after the compi
 
 ### 4.1 Fixed facts
 
-`kind` = `odin-build` or `odin-test`; `project` = the working directory; `system` = `verify_system()`; the running `raven` binary as a
-file; `operand` = the absolute clean path of PACKAGE; one `flag.INDEX` per compiler argument in order, without `-out:`, `--fresh`, `--slots`,
+`kind` = `odin-build` or `odin-test`; `project` = the working directory; `system` = `verify_system()`; the
+[embedded Raven source identity](raven-reuse-inputs.md#14-part-c-raven-source-identity); `operand` = the absolute clean path of PACKAGE; one `flag.INDEX` per compiler argument in order, without `-out:`, `--fresh`, `--slots`,
 `--verbose`; for `test` the digest of the patched runner (4.6), or `runner` = `original`.
 The operand is passed to the compiler in the same absolute form, so `x`, `./x` and `x/` share a program.
 

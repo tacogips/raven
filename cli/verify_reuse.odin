@@ -30,7 +30,8 @@ Verify_Reuse :: struct {
 	allocator: mem.Allocator, // owns everything the state keeps for the whole command
 	store: reuse.Store,
 	fresh, write_failed, wrote: bool,
-	root, raven, system, embedded, lean_path: string,
+	root, system, embedded, lean_path: string,
+	raven_source: support.Hash,
 	environment, odin_env: []string,
 	trusted_runtime: []rule.Digest,
 	tools: [Reuse_Tool]Reuse_Tool_Info,
@@ -263,7 +264,7 @@ part_odin_inputs :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, part: formal.P
 		if os.is_directory("ir/cmd") {reuse.add_tree(c, "ir")}
 	}
 	reuse.trust_runtime_sources(c, state.trusted_runtime)
-	used := reuse.add_odin(c, operand, collections[:])
+	used := reuse.add_odin(c, operand, collections[:], part.kind == .Build)
 	reuse_add_tool(state, c, .Odin)
 	if !c.failed {
 		root := state.tools[.Odin].root
@@ -273,9 +274,9 @@ part_odin_inputs :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, part: formal.P
 	return used.runtime
 }
 
-lean_part_inputs :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, root, file: string) {
+lean_part_inputs :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, root, file: string, compiled_only := false) {
 	if state.lean_path != "" {reuse.give_up(c, "LEAN_PATH is set"); return}
-	reuse.add_lean(c, root, file)
+	reuse.add_lean(c, root, file, compiled_only = compiled_only)
 	reuse_add_tool(state, c, .Lean)
 }
 
@@ -304,7 +305,7 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 	reuse.add_value(&c, "system", state.system)
 	if state.system == "" {reuse.give_up(&c, "cannot identify the operating system")}
 	if state.root == "" {reuse.give_up(&c, "cannot identify the project root")}
-	reuse.add_required_file(&c, state.raven, tool = true)
+	reuse.add_value(&c, "raven-source-v1", string(state.raven_source[:]))
 	for item in state.environment {reuse.add_value(&c, "environment", item)}
 	dirs := make([]string, len(state.plan.parts))
 	dirs[index] = "@self"
@@ -352,7 +353,7 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 				reuse_add_tool(state, &c, .Evaluator)
 			}
 		case .Proof, .Definitions:
-			lean_part_inputs(state, &c, part.root, part.path)
+			lean_part_inputs(state, &c, part.root, part.path, compiled_only = true)
 		case .Bindings:
 			reuse.add_required_file(&c, part.path)
 			lean_part_inputs(state, &c, part.root, part.source)
@@ -409,7 +410,7 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 	}
 	state.root, _ = os.get_working_directory(context.allocator)
 	state.cache.project_root = state.root
-	state.raven, _ = os.get_executable_path(context.allocator)
+	state.raven_source = raven_source_identity()
 	state.system = verify_system()
 	items, env_err := os.environ(context.allocator)
 	env := make([dynamic]string)

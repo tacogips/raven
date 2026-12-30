@@ -1,5 +1,6 @@
 package formal
 
+import "core:mem"
 import "core:testing"
 
 @(test)
@@ -70,7 +71,7 @@ virtual.arena_init_growing(&a)`, ""},
 	word, err = lean_reads_outside("public import Std\n#eval IO.println \"hello\"", context.allocator)
 	testing.expect(t, err == nil && word == "IO")
 	word, err = lean_reads_outside(`def x := s!"{IO.FS.readFile path}"`, context.allocator)
-	testing.expect(t, err == nil && word == "string interpolation")
+	testing.expect(t, err == nil && word == "IO")
 	word, err = lean_reads_outside("def x := «IO».println", context.allocator)
 	testing.expect(t, err == nil && word == "quoted identifier")
 }
@@ -93,4 +94,31 @@ closure_program_words :: proc(t: ^testing.T) {
 	names, has_timestamp, timestamp_err := program_words("value :: ODIN_COMPILE_TIMESTAMP", context.allocator)
 	defer delete(names, context.allocator)
 	testing.expect(t, timestamp_err == nil && has_timestamp && len(names) == 0)
+}
+
+@(test)
+closure_lean_use :: proc(t: ^testing.T) {
+	for sample in ([]struct {text: string, use: Lean_Use}{
+		{`def x := s!"{f "q"} \{ {n}"`, {}},
+		{`def x := f!"{m!"{←IO.getStdin}"}"`, {effect = "IO"}},
+		{`def x := s!"{include_str "file"}"`, {outside = "include_str"}},
+		{`def x := s!"{initialize}"`, {outside = "initialize"}},
+		{`def x := s!"{extern}"`, {outside = "extern"}},
+		{`def x := r"\" ++ IO.foo`, {outside = "raw string"}},
+		{`def x := println! "{x}"`, {outside = "string interpolation"}},
+		{`def x := throwError "{x}"`, {outside = "string interpolation"}},
+		{`def x := trace[foo] "{x}"`, {outside = "string interpolation"}},
+		{`def x := s!"{x`, {outside = "string interpolation"}},
+		{`import all Lean.Elab`, {runs = "Lean"}},
+		{`import Lake`, {runs = "Lake"}},
+		{`@[scoped init setup] def x := unsafeIO y`, {runs = "init"}},
+		{`example : True := by decide +native`, {runs = "native"}},
+		{"#print axioms x\n#check x\n#eval x\nrun_cmd pure ()", {runs = "#eval"}},
+		{"#check x\n#eval! x\nunsafe def x := 0", {runs = "#eval"}},
+		{`def init := 1`, {}},
+	}) {
+		use, err := lean_use(sample.text, context.allocator)
+		testing.expect_value(t, err, mem.Allocator_Error.None)
+		testing.expect_value(t, use, sample.use)
+	}
 }

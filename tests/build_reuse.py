@@ -708,7 +708,7 @@ NATIVE_MUTATIONS = {
     "n3": ("reuse/program.odin", "return program_open(s, fresh, now, name, allocator)", "return {}, false"),
     "n4": ("reuse/program.odin", "lock_fd(file, false, false, false, false, allocator)",
            "lock_fd(file, true, false, false, false, allocator)"),
-    "n5": ("reuse/capture.odin", "for name in add_directory(c, path, false) {",
+    "n5": ("reuse/odin_walk.odin", "for name in add_directory(c, path, false) {",
            "for name in ([]string{}) {"),
     "n6": ("cli/odin_runner.odin", "if !found { missing = true", "if !found { _ = &missing"),
     "n7": ("cli/builds_odin_inputs.odin", 'reuse.add_value(c, fmt.aprintf("flag.%d", i), arg)',

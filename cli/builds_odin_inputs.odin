@@ -212,7 +212,7 @@ odin_build_capture :: proc(state: ^Verify_Reuse, opts: Odin_Build, odin: Reuse_T
 			reuse.add_value(&c, "runner", "original")
 		}
 	}
-	reuse.add_required_file(&c, state.raven, tool = true)
+	reuse.add_value(&c, "raven-source-v1", string(state.raven_source[:]))
 	reuse_add_tool(state, &c, .Odin)
 	reuse_add_tool(state, &c, .Clang)
 	for entry in env {

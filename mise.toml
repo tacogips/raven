@@ -43,35 +43,44 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "verify:tidy", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse", "test:build-reuse", "test:lean-audit"]
-run = [
-  "python -B tests/java_free.py bin/raven verify",
-  "python tests/build_paths.py",
-  "python -B tests/java_free.py python -B tests/test_harness_timeout.py",
-  "python tests/negative.py",
-  "python tests/stage2_itf.py",
-  "python -B tests/java_free.py python -B tests/stage3_quint_connect.py",
-  "python tests/stage4_lean_abi.py",
-  "python -B tests/java_free.py python -B tests/stage5_contract.py",
-  "python tests/ir_arguments.py",
-  "python -B tests/ir_extraction_io.py",
-  "python tests/stage6_ir.py",
-  "python -B tests/test_phase_selection.py",
-  "python -B tests/java_free.py python -B tests/stage7_extract_quint.py",
-  "python tests/stage8_extract_lean.py",
-  "python -B tests/java_free.py python -B tests/stage9_examples.py",
-  "mise run test:cli",
-  "mise run test:native",
-  "mise run test:backends",
-  "mise run test:advanced",
-  "mise run test:advanced-quint",
-  "mise run test:advanced-lean",
-  "mise run test:parity",
-  "mise run test:helpers",
-  "mise run verify:self",
-  "mise run test:self",
-  "mise run test:adversarial",
+description = "Every check. Use mise run --jobs N test to set the number of concurrent tasks"
+# test:self already checks extraction freshness and the kernel proof (steps 2a and 5f).
+depends = [
+  "verify:packages", "verify:tidy", "build:cli", "verify:init",
+  "test:adversarial", "test:examples", "test:native-helpers", "test:project-verify", "test:lean", "test:lean-audit", "test:parity",
+  "test:veil", "test:build-reuse", "test:verify-reuse", "test:reuse-inputs", "test:direct-output", "test:cli",
+  "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
+  "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
+  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths",
 ]
+
+# The worker binary and its stamp must be ready before readers such as
+# ir_arguments.py. A single Quint invocation also prepares the Rust evaluator.
+[tasks."test:prepare"]
+depends = ["build:cli"]
+run = [
+  "bin/raven ir build-worker",
+  "quint run specs/counter.qnt --backend rust --invariant safe --max-samples 1 --max-steps 1 --seed 1 --verbosity 1",
+]
+
+[tasks."test:starter"]
+depends = ["test:prepare"]
+run = "python -B tests/java_free.py bin/raven verify"
+
+[tasks."test:build-paths"]
+depends = ["build:cli"]
+run = "python tests/build_paths.py"
+
+[tasks."test:harness"]
+depends = ["build:cli"]
+run = [
+  "python -B tests/java_free.py python -B tests/test_harness_timeout.py",
+  "python -B tests/test_phase_selection.py",
+]
+
+[tasks."test:negative"]
+depends = ["build:cli"]
+run = "python tests/negative.py"
 
 [tasks."verify:layout-induction"]
 depends = ["build:cli"]
@@ -82,22 +91,22 @@ run = [
 ]
 
 [tasks."test:examples"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 9: tab focus and bounded layout through extraction, Veil, native replay, Lean proofs, mutants and skills"
 run = "python -B tests/java_free.py python -B tests/stage9_examples.py"
 
 [tasks."test:itf"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
 run = "python tests/stage2_itf.py"
 
 [tasks."test:quint"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 3: codegen, typed drivers, mutants and shrinking"
 run = "python -B tests/java_free.py python -B tests/stage3_quint_connect.py"
 
 [tasks."test:lean"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 4: Lean ABI generation, axiom audit, edge values and negative gates"
 run = "python tests/stage4_lean_abi.py"
 
@@ -107,7 +116,7 @@ description = "Lean audit in both forms, shared compiled audit, one audit per fi
 run = "python -B tests/java_free.py python -B tests/lean_audit.py"
 
 [tasks."test:contract"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 5: Quint x Lean x Odin transition contract with three-way mutants"
 run = "python -B tests/java_free.py python -B tests/stage5_contract.py"
 
@@ -117,17 +126,17 @@ description = "Refuse allocations in the ir package: every refusal rejects and l
 run = "odin test tests/ir_allocation -vet -o:none -custom-attribute:raven_checked -out:.raven/ir-allocation -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
 
 [tasks."test:ir"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 6: raven-ir typed verification IR from real Odin, semantics vs native, corpora"
 run = ["python tests/ir_arguments.py", "python -B tests/ir_extraction_io.py", "python tests/stage6_ir.py"]
 
 [tasks."test:extract"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 7: raven-ir -> executable Quint, differential vectors, Veil invariants, native replay, mutants"
 run = "python -B tests/java_free.py python -B tests/stage7_extract_quint.py"
 
 [tasks."test:extract-lean"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Stage 8: raven-ir -> Lean 4, differential vectors, universal proofs, axiom audit, negative gates, mutants"
 run = "python tests/stage8_extract_lean.py"
 
@@ -152,7 +161,7 @@ run = 'bin/raven-lean prove "$usage_file"'
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
 [tasks."build:raven"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
+sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "formal/veil_fixture.json", "formal/veil_testdata/*.json", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -o:none -out:cli/raven-boot",
@@ -186,11 +195,24 @@ description = "Build the IR worker .raven/raven-ir when ir/ changed (content fin
 depends = ["build:cli"]
 run = "bin/raven ir build-worker"
 
+# Shared by the native helper and direct-output suites.
+[tasks."check:cli"]
+depends = ["builds:prepare"]
+run = [
+  "odin check cli -vet",
+  "odin check cli -target:linux_amd64",
+  "odin check cli -target:windows_amd64",
+]
+
+# Shared by the CLI and native helper suites.
+[tasks."test:cli-unit"]
+depends = ["build:cli"]
+run = "odin test cli -o:none -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false"
+
 [tasks."test:cli"]
 description = "Native CLI: unit tests and integration tests (dispatch, errors, inputs, bootstrap, real compilation)"
-depends = ["build:cli"]
+depends = ["test:cli-unit"]
 run = [
-  "odin test cli -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false",
   "odin run tests/cli -out:.raven/cli_tests",
   "python -B tests/builds_run.py",
   "python -B tests/lean_run.py",
@@ -204,12 +226,9 @@ run = [
 ]
 
 [tasks."test:direct-output"]
-depends = ["build:cli"]
+depends = ["build:cli", "check:cli"]
 description = "Direct output, linked layouts, child environment, and mutation controls"
 run = [
-  "odin check cli -vet",
-  "odin check cli -target:linux_amd64",
-  "odin check cli -target:windows_amd64",
   'out="$(bin/raven home --create)" && odin test cli -o:none -keep-executable -out:"$out/direct-output-unit" -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -- -tests:main.test_output_layouts,main.test_output_directory_replaced,main.test_unlink_second_failure,main.test_states_link,main.test_windows_paths,main.test_windows_realpath,main.test_same_file_without_identity,main.test_realpath',
   "python -I -B tests/direct_output.py",
   "python -I -B tests/direct_output.py --mutants",
@@ -217,51 +236,78 @@ run = [
 
 [tasks."test:native"]
 description = "Compile all native parity packages and compare with the independent Python model"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = "python tests/parity_native/run.py"
 
 [tasks."test:native-helpers"]
-depends = ["build:cli"]
+depends = ["check:cli", "test:cli-unit"]
 description = "Compare the Odin helpers with the recorded Python results, inject faults and reject source mutants"
 run = [
-  "odin check cli -vet",
-  "odin check cli -target:linux_amd64",
-  "odin check cli -target:windows_amd64",
-  "odin test cli -o:none -out:.raven/native-helpers-unit -define:ODIN_TEST_TRACK_MEMORY=false",
   "python -I -B tests/native_helpers/run.py",
   "python -I -B tests/native_helpers/run.py --mutants",
 ]
 
 [tasks."test:helpers"]
 description = "Check the helper programs against the regression corpus with real Lean and Quint"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = "python tests/port_regression.py --lean --quint"
 
 [tasks."test:advanced-quint"]
 description = "Check bounded execution, native write-back and mutation detection"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = "python tests/advanced_quint/run.py"
 
 [tasks."test:adversarial"]
-description = "Run the adversarial suites sequentially using the native CLI"
-depends = ["build:cli"]
+description = "Run the adversarial suites using the native CLI"
+depends = ["test:adversarial-cli", "test:adversarial-itf", "test:adversarial-bridge", "test:adversarial-frontend", "test:adversarial-quint", "test:adversarial-lean", "test:adversarial-advanced", "test:adversarial-backends", "test:adversarial-scratch", "test:adversarial-self"]
+
+[tasks."test:adversarial-cli"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/cli/run.py"
+
+[tasks."test:adversarial-itf"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/itf/run.py"
+
+[tasks."test:adversarial-bridge"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/bridge/run.py"
+
+[tasks."test:adversarial-frontend"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/frontend/run.py"
+
+[tasks."test:adversarial-quint"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/quint/run.py"
+
+[tasks."test:adversarial-lean"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/lean/run.py"
+
+[tasks."test:adversarial-advanced"]
+depends = ["test:prepare"]
+run = "python tests/adversarial/advanced/run.py"
+
+[tasks."test:adversarial-backends"]
+depends = ["test:prepare"]
+run = "python -I -u tests/adversarial/backends/run.py"
+
+[tasks."test:adversarial-scratch"]
+depends = ["test:prepare"]
+run = "python -I -B tests/scratch_lifecycle.py"
+
+# Placement and self verification both write .raven/self/adversarial/shadow.
+[tasks."test:adversarial-self"]
+depends = ["test:prepare"]
 run = [
-  "python -I -B tests/scratch_lifecycle.py",
-  "python tests/adversarial/cli/run.py",
-  "python tests/adversarial/itf/run.py",
-  "python tests/adversarial/bridge/run.py",
-  "python tests/adversarial/frontend/run.py",
-  "python tests/adversarial/quint/run.py",
-  "python tests/adversarial/lean/run.py",
-  "python tests/adversarial/advanced/run.py",
-  "python -I -u tests/adversarial/backends/run.py",
   "python -I -B tests/adversarial/self/test_placement.py",
   "python -I -u tests/adversarial/self/run.py --jobs 2",
 ]
 
 [tasks."verify:self"]
 description = "Check extraction freshness and prove Raven's production kernel contracts"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = [
   "bin/raven-ir check-lean ir/kernel --module IrKernel proofs/self/IrKernelExtracted.lean",
   "bin/raven-lean prove proofs/self/IrKernelProofs.lean",
@@ -269,12 +315,12 @@ run = [
 
 [tasks."test:self"]
 description = "Audit the kernel proofs, compare evaluation and reject re-extracted mutants"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = "python -u tests/self/run.py"
 
 [tasks."test:advanced"]
 description = "Check arrays, loops, recursion, generics, borrows and native replay"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = [
   "python tests/adv_stage10.py",
   "python tests/adv_stage11.py",
@@ -285,7 +331,7 @@ run = [
 
 [tasks."test:backends"]
 description = "Check the core output corpus and advanced Quint and Lean extraction"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = [
   "odin test tests/advanced_quint/native -out:.raven/review-debug -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:none",
   'extra=$(python3 -B scripts/check_modes.py extra) || exit 2; for mode in $extra; do odin test tests/advanced_quint/native -out:.raven/review-$mode -collection:raven=tests/parity_native -custom-attribute:raven_checked,raven_wrap -define:RAVEN_RUNTIME_CHECKS=true -o:$mode || exit 1; done',
@@ -294,7 +340,7 @@ run = [
 
 [tasks."test:advanced-lean"]
 description = "Compile extracted Lean and compare native outcomes, faults and mutants"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = "python -I -u tests/advanced_lean/run.py"
 
 [tasks."test:template"]
@@ -303,11 +349,11 @@ run = "python tests/template_checkout.py"
 
 [tasks."test:parity"]
 description = "Compare generated drivers and evaluator outcomes with Odin, Quint and Lean"
-depends = ["build:cli"]
+depends = ["test:prepare"]
 run = ["python tests/parity_corpus/cli.py", "python -I -u tests/parity_corpus/run_parity.py"]
 
 [tasks."verify:init"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "raven init: embedded support, publication model, native replay, old layouts and mutants"
 run = [
   "odin test support -vet -o:none -out:.raven/init-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
@@ -317,7 +363,7 @@ run = [
 ]
 
 [tasks."test:project-verify"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "raven verify for projects: discovery, schedule model, native replay, stale files, selection and mutants"
 run = [
   "odin test formal -vet -o:none -out:.raven/formal-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
@@ -369,11 +415,17 @@ run = "mise run test"
 
 
 [tasks."test:verify-reuse"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Verify pass reuse with Lean, Quint, native replay, input changes and mutants"
 run = "python -B tests/java_free.py python -B tests/verify_reuse.py"
 
 [tasks."test:build-reuse"]
-depends = ["build:cli"]
+depends = ["test:prepare"]
 description = "Shared compiled programs: decision proof, competing builders with native replay, input changes, slots and mutants"
 run = "python -B tests/java_free.py python -B tests/build_reuse.py"
+
+
+[tasks."test:reuse-inputs"]
+depends = ["test:prepare"]
+description = "Reuse without a declaration: dormant Odin files, compiled-only Lean, embedded Raven identity and mutants"
+run = "python -B tests/java_free.py python -B tests/reuse_inputs.py"

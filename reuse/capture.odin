@@ -20,6 +20,9 @@ Entry :: struct {
 	text: string,
 	names: []string,
 	has_text: bool,
+	refs: formal.Odin_References,
+	program: formal.Program_File,
+	has_refs, has_program: bool,
 }
 
 Cache :: struct {
@@ -48,6 +51,8 @@ Capture :: struct {
 	trusted_runtime: []rule.Digest,
 	covered: map[string]bool, // lifetime: cache of resolved file facts, owned by the capture.
 	link: bool,
+	lean_effect, lean_effect_file: string,
+	lean_runs, lean_runs_file: string,
 }
 
 cache_make :: proc(allocator: mem.Allocator) -> (out: Cache, err: mem.Allocator_Error) {
@@ -317,14 +322,22 @@ add_quint :: proc(c: ^Capture, spec: string, depth := 0) {
 	}
 }
 
-add_lean :: proc(c: ^Capture, root, file: string, depth := 0) {
+add_lean :: proc(c: ^Capture, root, file: string, depth := 0, compiled_only := false) {
+	defer if depth == 0 && !c.failed && c.lean_effect != "" && c.lean_runs != "" {
+		problem_at(c, c.lean_effect_file, cat(c, "Lean uses ", c.lean_effect, " and ", c.lean_runs_file, " runs ", c.lean_runs))
+	}
 	if depth > 128 {problem_at(c, file, "Lean import nesting or symlink cycle"); return}
 	if !visit(c, file) {return}
 	text := add_source(c, file)
 	if c.failed {return}
-	word, err := formal.lean_reads_outside(text, c.allocator)
+	use, err := formal.lean_use(text, c.allocator)
 	if err != nil {give_up(c, "out of memory"); return}
-	if word != "" {problem_at(c, file, cat(c, "Lean uses ", word)); return}
+	if use.outside != "" {problem_at(c, file, cat(c, "Lean uses ", use.outside)); return}
+	if use.effect != "" {
+		if !compiled_only {problem_at(c, file, cat(c, "Lean uses ", use.effect)); return}
+		if c.lean_effect == "" {c.lean_effect, c.lean_effect_file = use.effect, file}
+	}
+	if use.runs != "" && c.lean_runs == "" {c.lean_runs, c.lean_runs_file = use.runs, file}
 	imports, certain, import_err := formal.lean_source_imports(text, c.allocator)
 	if import_err != nil {give_up(c, "out of memory"); return}
 	if !certain {problem_at(c, file, "cannot resolve Lean imports"); return}
@@ -337,7 +350,7 @@ add_lean :: proc(c: ^Capture, root, file: string, depth := 0) {
 		path := clean_join(c, root, cat(c, name, ".lean"))
 		item := entry_of(c, path, true)
 		if item.kind == .Regular {
-			add_lean(c, root, path, depth+1)
+			add_lean(c, root, path, depth+1, compiled_only)
 			continue
 		}
 		file_fact(c, path, item)
@@ -347,117 +360,6 @@ add_lean :: proc(c: ^Capture, root, file: string, depth := 0) {
 			problem_at(c, path, "cannot resolve Lean import")
 		}
 	}
-}
-
-Odin_Use :: struct {
-	vendor, shared: bool,
-	runtime: string,
-	system: [dynamic]string, // lifetime: slice owned by caller, names by capture cache
-}
-
-// lifetime: digests stay with the caller until add_odin has returned.
-trust_runtime_sources :: proc(c: ^Capture, digests: []rule.Digest) {
-	c.trusted_runtime = digests
-}
-
-// lifetime: c owns the joined path and the caller of add_odin owns use.
-@(private)
-odin_operand :: proc(c: ^Capture, source, dir: string, ref: formal.Reference, collections: []formal.Path_Pair, use: ^Odin_Use) -> (path: string, local: bool) {
-	if colon := strings.index_byte(ref.path, ':'); colon >= 0 {
-		collection, relative := ref.path[:colon], ref.path[colon+1:]
-		switch collection {
-		case "core", "base":
-			return "", false
-		case "vendor":
-			use.vendor = true
-			return "", false
-		case "shared":
-			use.shared = true
-			return "", false
-		case "system":
-			if ref.kind == .Foreign {return "", false}
-		}
-		for pair in collections {
-			if pair.path == collection {return clean_join(c, pair.value, relative), true}
-		}
-		problem_at(c, source, cat(c, "unknown Odin collection ", collection))
-		return "", false
-	}
-	if strings.has_prefix(ref.path, "/") {return ref.path, true}
-	if ref.kind == .Import {return clean_join(c, dir, ref.path), true}
-	return join(c, dir, ref.path), true
-}
-
-@(private)
-odin_source :: proc(c: ^Capture, operand: string, item: Entry, collections: []formal.Path_Pair, use: ^Odin_Use, depth: int) {
-	if c.failed {return}
-	if depth > 128 {problem_at(c, operand, "Odin import nesting or symlink cycle"); return}
-	if !visit(c, operand) {return}
-	file_fact(c, operand, item)
-	switch item.kind {
-	case .Missing, .Unreadable:
-	case .Directory:
-		for name in item.names {
-			if !strings.has_suffix(name, ".odin") {continue}
-			path := join(c, operand, name)
-			next := entry_of(c, path, true)
-			if next.kind != .Regular {problem_at(c, path, "expected an Odin source file"); return}
-			odin_source(c, path, next, collections, use, depth+1)
-		}
-	case .Regular:
-		if c.link {
-			program_source_words(c, operand, item.text, &use.system, true)
-			if c.failed {return}
-		}
-		refs, err := formal.odin_references(item.text, c.allocator)
-		if err != nil {give_up(c, "out of memory"); return}
-		defer delete(refs.list, c.allocator)
-		if refs.problem != "" {
-			problem_at(c, operand, cat(c, "cannot resolve Odin ", refs.problem))
-			return
-		}
-		if refs.runtime != "" && use.runtime == "" {
-			trusted := false
-			for digest in c.trusted_runtime {
-				if rule.same_digest(digest, item.digest) {trusted = true; break}
-			}
-			if !trusted {use.runtime = cat(c, operand, " uses ", refs.runtime)}
-		}
-		dir := formal.path_dir(operand)
-		for ref in refs.list {
-			path, local := odin_operand(c, operand, dir, ref, collections, use)
-			if c.failed {return}
-			if !local {continue}
-			switch ref.kind {
-			case .Import:
-				dependency := entry_of(c, path)
-				if dependency.kind == .Regular {problem_at(c, path, "expected an Odin package"); return}
-				odin_source(c, path, dependency, collections, use, depth+1)
-			case .Foreign:
-				foreign_input(c, path)
-			case .Load:
-				file_fact(c, path, entry_of(c, path))
-			case .Load_Directory:
-				for name in add_directory(c, path, false) {
-					child := join(c, path, name)
-					file_fact(c, child, entry_of(c, child))
-				}
-			}
-		}
-	}
-}
-
-add_odin :: proc(c: ^Capture, operand: string, collections: []formal.Path_Pair) -> Odin_Use {
-	use: Odin_Use
-	if c.link {
-		names, err := make([dynamic]string, c.allocator)
-		if err != nil {give_up(c, "out of memory"); return {}}
-		use.system = names
-	}
-	item := entry_of(c, operand, true)
-	if item.kind == .Missing {problem_at(c, operand, "Odin source does not exist")}
-	odin_source(c, operand, item, collections, &use, 0)
-	return use
 }
 
 // Calls report with borrowed paths for the regular files in this capture.

@@ -138,28 +138,6 @@ odin_references :: proc(text: string, allocator: mem.Allocator) -> (out: Odin_Re
 	return result, nil
 }
 
-lean_reads_outside :: proc(text: string, allocator: mem.Allocator) -> (word: string, err: mem.Allocator_Error) {
-	list := tokens(text, .Lean, allocator) or_return
-	defer delete(list)
-	for t in list {
-		if t.quote {
-			// The lexer gives us one token even when braces contain Lean terms.
-			if t.start > 0 && text[t.start-1] == '!' && strings.contains(t.text, "{") {
-				return "string interpolation", nil
-			}
-			continue
-		}
-		if strings.contains(t.text, "«") || strings.contains(t.text, "»") {
-			return "quoted identifier", nil
-		}
-		if has({"include_str", "IO", "EIO", "BaseIO", "System", "FS", "initialize",
-		                  "builtin_initialize", "load_dynlib", "extern"}, t.text) {
-			return t.text, nil
-		}
-	}
-	return "", nil
-}
-
 // Imports borrow text. Unrecognized syntax is reported to the caller as uncertain.
 lean_source_imports :: proc(text: string, allocator: mem.Allocator) -> ([]string, bool, mem.Allocator_Error) {
 	list, err := tokens(text, .Lean, allocator)
