@@ -247,7 +247,19 @@ replay_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 	for &r in w.replays {
 		if len(r.models) == 0 && len(r.traces) == 0 {continue}
 		build := Part{kind = .Build, path = r.dir, flags = r.flags}
-		r.build = add_part(w, build, {r.dir}, {}) or_return
+		needs := make([dynamic]int, w.allocator) or_return
+		for p, i in w.parts {
+			if (p.kind == .Codegen || p.kind == .Bindings) && path_dir(p.path) == r.dir {
+				append(&needs, i) or_return
+			}
+		}
+		findings := make([dynamic]int, w.allocator) or_return
+		for f, i in w.unresolved {
+			if (f.of == .Codegen || f.of == .Bindings) && path_dir(f.path) == r.dir {
+				append(&findings, i) or_return
+			}
+		}
+		r.build = add_part(w, build, {r.dir}, needs[:], findings[:]) or_return
 		for model in r.models {
 			m := model_index(w, model)
 			if m < 0 || w.models[m].parts[0] < 0 {continue}

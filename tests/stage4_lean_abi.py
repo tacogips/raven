@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 from _port_base_common import ROOT, Harness, TestFailure, main, raven, read_text
@@ -29,6 +31,167 @@ UNSUPPORTED = [
 ]
 
 
+def malformed_invocations(directory: Path) -> None:
+    directory.mkdir()
+    (directory / "Entry.lean").write_text("theorem valid : True := trivial\n")
+    bindings = directory / "checked.odin"
+    bindings.write_text("// preserved\n")
+    marker = directory / "launched"
+    recorder = directory / "record_tool"
+    recorder.write_text(f"#!{sys.executable}\nfrom pathlib import Path\nPath({str(marker)!r}).touch()\n")
+    recorder.chmod(0o755)
+    (directory / "appsrc").mkdir()
+    env = {
+        **os.environ,
+        "RAVEN_TOOL_LEAN": str(recorder),
+        "RAVEN_TOOL_MISE": str(recorder),
+        "RAVEN_BUILD_ROOT": str(directory / "storage"),
+        "RAVEN_LEAN_BINDINGS": str(bindings),
+        "RAVEN_LEAN_OUT": str(directory / "out"),
+    }
+    before = {p: p.read_bytes() if p.is_file() else None for p in directory.rglob("*")}
+    for args in (
+        ("bindings", "Entry.lean", "--check"),
+        ("bindings", "Entry.lean", "extra"),
+        ("bindings", "Entry.lean", "appsrc"),
+        ("bindings", "--check", "Entry.lean", "extra"),
+        ("bindings", "--all", "--check"),
+        ("build", "Entry.lean", "app", "extra"),
+        ("run", "Entry.lean", "--check"),
+        ("audit-file", "exports", "Entry.lean", "exports.json", "extra"),
+        ("bindings-file", "file.c", "exports.json", "pkg", "lib", "extra"),
+    ):
+        result = subprocess.run([LEAN, *args], cwd=directory, env=env, capture_output=True, text=True)
+        if result.returncode != 2 or marker.exists() or set(directory.rglob("*")) != set(before):
+            raise TestFailure(f"expected exit 2 before tools or writes for {args}: "
+                              f"exit {result.returncode}, tool launched={marker.exists()}\n{result.stderr}")
+        if any(content is not None and p.read_bytes() != content for p, content in before.items()):
+            raise TestFailure(f"malformed invocation changed a file: {args}")
+        if args == ("bindings", "Entry.lean", "appsrc") and not all(
+            instruction in result.stderr for instruction in
+            ("raven lean bindings FILE", "Odin package directory", "raven lean build", "raven lean run")
+        ):
+            raise TestFailure(f"missing migration diagnostic for {args}: {result.stderr}")
+
+
+def frozen_source(directory: Path, lean: Path) -> None:
+    directory.mkdir()
+    (directory / "source").mkdir()
+    (directory / "appsrc").mkdir()
+    (directory / "pkg").mkdir()
+    relative_source = "source/Entry.lean"
+    source = directory / relative_source
+    original = (
+        "@[export raven_snapshot] def frozen (x : UInt32) : UInt32 := x + 7\n"
+        "theorem frozen_correct : frozen 4 = 11 := rfl\n"
+    )
+    edited = original.replace("x + 7", "x + 99").replace("= 11", "= 103")
+    source.write_text(original)
+    shim = directory / "lean"
+    launches = directory / "launches.jsonl"
+    shim.write_text(f"""#!{sys.executable}
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+args = sys.argv[1:]
+with Path({str(launches)!r}).open("a") as log:
+    print(json.dumps(args), file=log)
+result = subprocess.run([{str(lean)!r}, *args])
+if result.returncode == 0 and args[:1] == ["--run"] and Path(args[1]).name == "Audit.lean":
+    Path({str(source)!r}).write_text({edited!r})
+if result.returncode == 0 and "-c" in args and os.environ.get("RAVEN_TEST_TAMPER_C") == "1":
+    c = Path(args[args.index("-c") + 1])
+    text = c.read_text()
+    c.write_text(text.replace("LEAN_EXPORT uint32_t raven_snapshot(uint32_t);",
+                              "LEAN_EXPORT uint64_t raven_snapshot(uint32_t);"))
+sys.exit(result.returncode)
+""")
+    shim.chmod(0o755)
+    (directory / "appsrc" / "main.odin").write_text("""package main
+import "core:fmt"
+import "../pkg"
+main :: proc() {
+    assert(pkg.raven_initialize() == 1)
+    fmt.println(pkg.raven_snapshot(4))
+}
+""")
+    bindings = directory / "pkg" / "bindings.odin"
+    env = {
+        **os.environ,
+        "RAVEN_BUILD_ROOT": str(directory / "storage"),
+        "RAVEN_LEAN_OUT": str(directory / "out"),
+        "RAVEN_LEAN_OLEAN": str(directory / "imports"),
+        "RAVEN_LEAN_BINDINGS": str(bindings),
+        "RAVEN_LEAN_PACKAGE": "pkg",
+        "RAVEN_LEAN_LIB": "raven",
+        "RAVEN_TOOL_LEAN": str(shim),
+    }
+    commands = [
+        ("bindings",),
+        ("build",),
+        ("run",),
+        ("bindings", "--check"),
+    ]
+    for command in commands:
+        source.write_text(original)
+        launches.unlink(missing_ok=True)
+        package = ["appsrc"] if command[0] in ("build", "run") else []
+        result = subprocess.run([LEAN, *command, relative_source, *package],
+                                cwd=directory, env=env, capture_output=True, text=True)
+        if result.returncode != 0 or source.read_text() != edited:
+            raise TestFailure(f"expected source interposition and success for {command}: "
+                              f"exit {result.returncode}\n{result.stdout}{result.stderr}")
+        if command == ("run",) and result.stdout.splitlines()[-1:] != ["11"]:
+            raise TestFailure(f"runtime did not match the audited source:\n{result.stdout}")
+        recorded = [json.loads(line) for line in launches.read_text().splitlines()]
+        audits = [args for args in recorded if args[:1] == ["--run"] and Path(args[1]).name == "Audit.lean"]
+        olean_inputs = [args[-1] for args in recorded if "-o" in args]
+        c_inputs = [args[-1] for args in recorded if "-c" in args]
+        if len(audits) != 1 or len(olean_inputs) != 1 or olean_inputs != c_inputs:
+            raise TestFailure(f"expected one audit and the same staged input for {command}: {recorded}")
+        c_text = (directory / "out" / "raven.c").read_text()
+        if "initialize_source_Entry(" not in c_text:
+            raise TestFailure(f"module initializer name changed for {command}")
+
+    # Check the original module identity and keep imports in its package visible.
+    helper = source.with_name("Helper.lean")
+    helper.write_text("def moduleIdentityWitness : Nat := 42\n")
+    helper_olean = directory / "imports" / "source" / "Helper.olean"
+    helper_olean.parent.mkdir(parents=True)
+    subprocess.run([str(lean), f"--root={directory}", "-o", str(helper_olean), str(helper)], check=True)
+    source.write_text("""import Lean
+import source.Helper
+open Lean Elab Command in
+run_cmd unless (← getEnv).mainModule == `source.Entry do
+  throwError "the module identity changed"
+theorem seesHelper : moduleIdentityWitness = 42 := rfl
+""" + original)
+    result = subprocess.run([LEAN, "bindings", "--check", relative_source], cwd=directory,
+                            env={**env, "RAVEN_TOOL_LEAN": str(lean)}, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise TestFailure(f"module-sensitive bindings did not check:\n{result.stdout}{result.stderr}")
+    source.write_text(original)
+    stale = bindings.read_text() + "// stale\n"
+    bindings.write_text(stale)
+    result = subprocess.run([LEAN, "bindings", "--check", relative_source], cwd=directory, env=env,
+                            capture_output=True, text=True)
+    if result.returncode != 1 or "stale:" not in result.stderr or bindings.read_text() != stale:
+        raise TestFailure(f"expected stale detection without renewal:\n{result.stdout}{result.stderr}")
+
+    source.write_text(original)
+    published = [bindings, *(directory / "out").glob("raven.*")]
+    previous = {p: p.read_bytes() for p in published}
+    result = subprocess.run([LEAN, "bindings", relative_source], cwd=directory,
+                            env={**env, "RAVEN_TEST_TAMPER_C": "1"}, capture_output=True, text=True)
+    if result.returncode != 1 or "C prototype says uint64_t" not in result.stderr:
+        raise TestFailure(f"expected ABI disagreement from the combined audit path:\n{result.stdout}{result.stderr}")
+    if any(p.read_bytes() != content for p, content in previous.items()):
+        raise TestFailure("ABI disagreement changed published files")
+
+
 def run() -> None:
     with Harness("stage4", dotless=True) as h:
         d = h.dir
@@ -36,6 +199,9 @@ def run() -> None:
         build = h.path("build")
         build_env = {"RAVEN_LEAN_OUT": build}
         neg_env = {"RAVEN_LEAN_OUT": d}  # failing fixtures must not clobber the good build products
+
+        print("== malformed Lean invocations stop before tools or writes ==", flush=True)
+        malformed_invocations(Path(h.path("malformed")).resolve())
 
         print("== olean resolves the input before checking the source root ==", flush=True)
         source = Path(h.path("src root"))
@@ -68,6 +234,10 @@ def run() -> None:
         h.run([LEAN, "build", "proofs/Verified.lean", "src"], env=build_env)
         h.run([f"{build}/app"])
 
+        print("== bindings, build and run share one audited source snapshot ==", flush=True)
+        lean_bin = Path(subprocess.check_output(["mise", "where", "github:leanprover/lean4"], text=True).strip()) / "bin/lean"
+        frozen_source(Path(h.path("snapshot")).resolve(), lean_bin)
+
         print("== unsupported signatures fail closed ==", flush=True)
         for pattern, fixture in UNSUPPORTED:
             h.expect_failure(pattern, [LEAN, "bindings", f"tests/lean_negative/{fixture}"], env=neg_env)
@@ -78,6 +248,8 @@ def run() -> None:
             "declaration uses .sorry.", [LEAN, "bindings", "tests/lean_negative/Unfinished.lean"], env=neg_env
         )
         h.expect_failure("evil is unsafe", [LEAN, "bindings", "tests/lean_negative/UnsafeExport.lean"], env=neg_env)
+        h.expect_failure("trustMe is a custom axiom", [LEAN, "bindings", "tests/lean_negative/CustomAxiom.lean"], env=neg_env)
+        h.expect_failure("declares no theorems", [LEAN, "bindings", "tests/lean_negative/NoProof.lean"], env=neg_env)
         print("== kernel replay covers direct and transitive project imports ==", flush=True)
         project = Path(h.path("project"))
         project.mkdir()
@@ -87,7 +259,6 @@ def run() -> None:
         helper.write_text("theorem helper : True := True.intro\n")
         middle.write_text("import Helper\ntheorem middle : True := helper\n")
         entry.write_text("import Middle\n@[export raven_test] def test (x : UInt32) : UInt32 := x\ntheorem valid : True := middle\n")
-        lean_bin = Path(subprocess.check_output(["mise", "where", "github:leanprover/lean4"], text=True).strip()) / "bin/lean"
         project_out = Path(h.path("project_out"))
         project_env = {**neg_env, "RAVEN_LEAN_OUT": str(project_out), "LEAN_PATH": str(project.resolve()), "RAVEN_LEAN_BINDINGS": h.path("project_bindings.odin")}
         def compile_module(name):
@@ -185,8 +356,7 @@ public theorem helper : True := True.intro
                 )):
                     raise TestFailure(f"expected duplicate body rejection (exit {code}):\n{diagnostic}")
         imported = "tests/lean_negative/imported"
-        lean = Path(subprocess.check_output(["mise", "where", "github:leanprover/lean4"], text=True).strip()) / "bin/lean"
-        h.run([str(lean), f"--root={imported}", "-o", h.path("Helper.olean"), f"{imported}/Helper.lean"])
+        h.run([str(lean_bin), f"--root={imported}", "-o", h.path("Helper.olean"), f"{imported}/Helper.lean"])
         h.expect_failure(r"spec_fn is marked @\[implemented_by evil\]",
                          [LEAN, "bindings", f"{imported}/Main.lean"],
                          env={**neg_env, "LEAN_PATH": str(Path(d).resolve())})

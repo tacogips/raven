@@ -156,7 +156,8 @@ Optional, at the project root. It holds only what the sources do not say.
 
 - `main`, `init`, `step` and `invariant` select the simulation module, actions and property. `runs` replaces the inferred
   run names with a regular expression. `samples`, `traces`, `steps` and `seed` are positive integers and default to 1000,
-  100, 60 and 12345 respectively. When the file has several model entries, replays use the first for trace generation.
+  100, 60 and 12345 respectively for simulation. An explicit `seed` also applies to named runs and `refute`. When omitted,
+  named runs use 12345 and refutation uses 42. When the file has several model entries, replays use the first for trace generation.
 - `verify` names the invariants that must hold together. `refute` names invariants that each need a counterexample. When either
   list is present, Quint resolves the names, including imports. Without an explicit simulation invariant, Raven uses a local
   `safe` unless it is listed in `refute`, then the first invariant in `verify` if available.
@@ -177,6 +178,15 @@ Optional, at the project root. It holds only what the sources do not say.
 Operands are files or directories below the root. A part is selected when its own path or one of its inputs (model, proof, source, trace, replay
 directory) lies below an operand; the parts it needs come with it. `skipped`, `unresolved` and `not searched` lines are limited to the
 selection as well. `raven.json` is always checked as a whole. Absolute paths and `..` are usage errors.
+
+A replay build requires the discovered decoder manifest and Lean bindings in its Odin package directory, including when only
+a checked-in trace is selected. Quint model execution, checks, refutation and decoder generation require freshness checks for
+the model itself and any generated Quint files it directly imports. Raven joins and normalizes import paths as Quint does before
+matching files by filesystem identity. Raven also normalizes a decoder manifest's spec path before matching, and codegen uses
+the operand from the manifest. Directory symlinks and alternate casing on a case-insensitive filesystem can therefore identify the
+same discovered file. Lean proofs and definitions require freshness checks for extracted modules they import directly.
+An unresolved freshness prerequisite is included in the consumer's inventory and makes verification exit 1. These prerequisites
+leave unrelated generated files and vector tests outside the selection unless they match an operand themselves.
 
 ## 4. Invariants
 
@@ -216,7 +226,7 @@ Project mode needs POSIX, as `raven builds run` does; on Windows it fails with t
 The current configuration and tool rules are in [the Veil migration](raven-veil.md#8-raven-verify-raven-init-and-ravenjson).
 
 `tool quint` runs a five-line model to warm the Rust evaluator. Veil checks depend on `tool veil`, which checks the pinned
-installation. Checks that explicitly select TLC or Apalache depend on `tool checker`, which warms the Java checker.
+installation. Explicit TLC and Apalache checks depend on `tool tlc` and `tool apalache`, respectively. Each tool warms its own backend.
 `tool worker` builds the IR worker before extraction.
 
 ### 5.3 Steps of each part
@@ -228,17 +238,17 @@ installation. Checks that explicitly select TLC or Apalache depend on `tool chec
 | setup | | `R init --check` |
 | tool worker | | `R ir build-worker` |
 | tool quint | | write `D/warm.qnt`; `quint run D/warm.qnt --backend rust --invariant safe --max-samples 1 --max-steps 1 --seed 1 --verbosity 1` |
-| tool checker | tool quint | write `D/warm.qnt`; `R quint verify D/warm.qnt --backend tlc --invariant safe --max-steps 1` |
+| tool tlc, tool apalache | | write `D/warm.qnt`; `R quint verify D/warm.qnt --backend tlc\|apalache --invariant safe --max-steps 1` |
 | tool veil | tool quint | `R veil install --check` |
 | extraction | tool worker | `R ir check-quint\|check-lean FLAGS --module NAME SOURCE FILE` |
 | bindings | | for each local import: `R lean olean ROOT/I.lean`; then `R lean bindings --check PROOF`. Environment: `RAVEN_LEAN_SRC=ROOT`, `_OLEAN=D/olean`, `_OUT=D/out`, `_LIB`, `_PACKAGE`, `_BINDINGS=FILE` |
-| codegen | | `R quint check-codegen MANIFEST` |
-| proof | | `R lean prove FILE` with `RAVEN_LEAN_SRC=ROOT`, `RAVEN_LEAN_OLEAN=D/olean` |
-| definitions | | `R lean olean FILE` with the same two |
-| model | tool quint | `R quint check M`; simulated: `quint run M --main X --init I --step S --invariant V --max-samples N --max-steps K --seed Z --backend rust --verbosity 1`, and when a replay in the plan uses it `--n-traces T --out-itf D/random/{seq}.itf.json`, then exactly `T` files; with runs: `quint test M --main X --match '^(a\|b)$' --backend rust --seed Z --out-itf D/runs/{test}.itf.json`, then exactly one file per run (with a `runs` expression: at least one) |
-| check | tool veil or tool checker | `R quint verify M --main X --init I --step S --invariants A B ...` with optional engine override |
-| refute | tool quint | `R quint refute M NAME --main X --init I --step S` |
-| build | | `odin build PACKAGE -out:D/runner -o:none IR_ATTRIBUTE ODIN_FLAGS FLAGS` |
+| codegen | Quint freshness checks | `R quint check-codegen MANIFEST` |
+| proof | Direct Lean extraction freshness checks | `R lean prove FILE` with `RAVEN_LEAN_SRC=ROOT`, `RAVEN_LEAN_OLEAN=D/olean` |
+| definitions | Direct Lean extraction freshness checks | `R lean olean FILE` with the same two |
+| model | tool quint, Quint freshness checks | `R quint check M`; simulated: `quint run M --main X --init I --step S --invariant V --max-samples N --max-steps K --seed Z --backend rust --verbosity 1`, and when a replay in the plan uses it `--n-traces T --out-itf D/random/{seq}.itf.json`, then exactly `T` files; with runs: `quint test M --main X --match '^(a\|b)$' --backend rust --seed Z --out-itf D/runs/{test}.itf.json`, then exactly one file per run (with a `runs` expression: at least one) |
+| check | its backend tool, Quint freshness checks | `R quint verify M --main X --init I --step S --invariants A B ...` with optional engine override |
+| refute | tool quint, Quint freshness checks | `R quint refute M NAME --main X --init I --step S [--seed Z]` |
+| build | local decoder and bindings freshness checks | `odin build PACKAGE -out:D/runner -o:none IR_ATTRIBUTE ODIN_FLAGS FLAGS` |
 | vectors, Quint | extraction | copy FILE to `D/NAME.qnt`; `R ir quint-vectors FLAGS --module NAME SOURCE -o D/NAME_vectors.qnt`; `quint test D/NAME_vectors.qnt --main NAME_vectors --match 'vec_.*' --backend rust` |
 | vectors, Lean | extraction | `R lean olean FILE` (root: its directory, `RAVEN_LEAN_OLEAN=D/olean`); `R ir lean-vectors FLAGS --module NAME --import STEM SOURCE -o D/Vectors.lean`; `lean -DwarningAsError=true D/Vectors.lean` with `LEAN_PATH` the absolute `D/olean` |
 | replay of a model | build, model | `RUNNER TRACE...`: the sorted traces of `D/random` and those of `D/runs` that hold state, `D` being the directory of the model part |
@@ -264,8 +274,8 @@ Checked by hand at the base commit: the three Odin-first replays built with the 
 of `layoutExhaustiveTest`; both vector rows on `examples/tab_focus` (exit 0), `check-lean` with `--module IrKernel`, `quint test` with an anchored `--match` and one
 ITF file per run (8 of 8), and that `quint test` without a match exits 1. The simulation row took 9.4 s and the runs 3.9 s for one real model of a surveyed project.
 
-Start order is plan order: setup, tools, bindings, codegen, extraction, proof, definitions, build, model, check, vectors, replay; inside a kind by path. Freshness is
-known first.
+Ready parts start in plan order. Setup and tools come first, followed by bindings, extraction, codegen, proof, definitions, build,
+model, check, refute, vectors and replay. Parts of the same kind are ordered by path, with tools ordered by prerequisite.
 
 ### 5.4 Renewal
 
@@ -321,6 +331,7 @@ Source :: struct {
 	kind: Source_Kind,
 	text: string,              // Quint, Lean, Odin
 	imports: []string,         // Lean: module names, from parse_import in cli/lean.odin
+	quint_inputs: []string,    // filesystem matches for a manifest spec and direct Quint imports
 	model, prefix: string,     // Manifest: spec and prefix; Trace: #meta.source
 }
 
@@ -337,8 +348,8 @@ Config :: struct {
 	extractions: []Flag_Config,
 }
 
-Part_Kind :: enum {Setup, Tool, Bindings, Codegen, Extraction, Proof, Definitions, Build, Model, Check, Vectors, Replay}
-Tool :: enum {None, Worker, Quint, Checker}
+Part_Kind :: enum {Setup, Tool, Bindings, Extraction, Codegen, Proof, Definitions, Build, Model, Check, Refute, Vectors, Replay}
+Tool :: enum {None, Worker, Quint, Veil, Tlc, Apalache}
 Part :: struct {
 	kind: Part_Kind,
 	path: string,              // what the inventory names
@@ -461,13 +472,16 @@ Expected values are literals written from the rules above or computed by Python,
 
 - P1 a real project: copies of `examples/kv_lease`, `examples/gate_controller`, `examples/tab_focus`, `counter`, `replay`, their specs, extractions and proofs, `proofs/Verified.lean`, `lean-odin/lean.odin`; `raven init`;
   `raven.json` that names the model of `replay` and gives `specs/counter.qnt` a Veil check. The test compares `--list` with a literal inventory, requires exit 0, then checks the run directory was removed and the git status is unchanged.
-- P2 the case of 2026-12-27: change one generated line of `lean-odin/lean.odin`, one extraction and one generated decoder. Exit 1, exactly these three parts (and the vectors of the extraction as
-  blocked) are not passed, each with its renewal command. Run the printed commands literally; the files equal the originals byte for byte and the same selection passes.
+- P2 changes one generated line each in `lean-odin/lean.odin`, an extraction and a decoder. Each stale file fails and reports its renewal command.
+  Selecting a consuming model and a saved replay trace pulls in their freshness checks. The stale inputs block their dependents while an independent model passes.
+  Running the printed commands restores the original bytes and both selections pass. Consumer-only selections fail with an unresolved finding when
+  an extraction source, a replay binding's Lean export or a replay decoder's manifest is missing. An independent replay still passes.
 - P3 empty: an empty directory, a directory without formal files, and a selection without them exit 1; a missing path exits 2.
 - P4 every unresolved case and an unlisted new bindings file make the run fail although all parts pass.
 - P5 `raven.json`: one case for each error of 3.3, all errors of one file reported together, nothing started, exit 2. `init --verify`: created once, kept twice, and its result is refused until the reasons are filled in.
 - P6 bound: with fake tools that record start and end, 12 proofs and `--jobs` 1, 3 and 5 overlap at most and at least once exactly that often. The fakes wait for each other through files, not for a time.
 - P7 goes on: fakes fail one proof, one model and one build; all independent parts still run, the replay is blocked and never started, three logs exist and hold the text of the fake.
+  TLC and Apalache each run their own warm-up. A failure in either warm-up blocks only that backend's check.
 - P8 one build: a replay package with two models and checked-in traces starts `odin build` once, with `-o:none`, `IR_ATTRIBUTE` and without `-o:speed` or `-o:minimal`.
 - P9 private output: no two parts share an output path; `RAVEN_LEAN_OUT` and the others in the caller's environment do not reach the children; a child killed by a signal gives 128 + signal.
 - P10 selection: a model path selects its replay and build; a replay directory selects its model; an unrelated failing proof is not run.
@@ -481,10 +495,20 @@ Expected values are literals written from the rules above or computed by Python,
 - P16 and P17 exercise explicit replay registration, real ITF decoding,
   source boundaries and selection. [Custom replays](custom-replay.md)
 - P18 checks a second invariant violation, refutation failures and missing
-  Veil readiness with a recording Quint.
+  Veil readiness with a recording Quint. A recording refute child verifies that the project forwards seed 777 and omits the flag when no seed is configured.
 - P19 configures an imported harness for a custom Odin replay. The Rust
   simulator produces the trace and finds the refutation witness. The
   automatic Veil check distinguishes a hold, a violation and undefinedness.
+- P20 selects only a model whose direct import reaches an extraction through
+  a directory alias, alternate casing where the filesystem permits it, a
+  leading slash or parent traversal normalized by Quint.
+  Stale and unresolved extractions fail verification. After renewal, the Rust
+  simulator rejects the changed Odin behavior.
+- P21 selects an aliased decoder manifest and a checked-in trace that depends
+  on it. Both selections report stale and unresolved extractions.
+- P22 selects a Lean proof and a definition that directly import an extraction.
+  A stale extraction blocks both while an unrelated proof passes. A missing
+  extraction source is reported, and the original theorem fails after renewal.
 
 Mutation controls. Each copies the needed packages to a scratch tree, changes one place with the exactly-once rule of `tests/replace_once.py`, and must fail in the named way; the unchanged copy passes first.
 
@@ -573,7 +597,7 @@ In all four, `verify`, `prove`, `replay`, `model` and `verify:lean` can go; `bui
    `arg`, `pass` and `fail` call `schedule_finish`. Compare all six states, `running` and the number of failed parts after each step.
 4. Write `formal/scan.odin`. One scanner per language yields words and single bytes and skips comments and strings; Lean comments nest; an unterminated comment ends at the end of the text. In Quint take declarations only at depth one of a
    module and ignore a word after a dot. Keep word bytes above 127 inside Lean names. Then F1 to F3.
-5. Write `formal/discover.odin` in this order: apply `skip`; models; Lean files; bindings; manifests; extractions; replays; traces; tools; order and indexes; selection; config problems. Build with local indexes and convert `after` once, when the order is final. Then F4, F5 and F8.
+5. Discover extractions before their consumers, and bindings and manifests before replay builds. Build with local indexes and convert `after` once, when the order is final. Then F4, F5 and F8.
 6. Write `cli/verify_sources.odin`. Read `.odin` files once; keep those with a generated header or a `quint-odin"` import and all non-test files of the directories of the latter. `parse_import` and `read_manifest` are reused, not copied. An ITF file that is not JSON has no
    source. Then `cli/verify_config.odin`; collect all problems before returning 2.
 7. Write `cli/verify_steps.odin` from the table in 5.3 (use the constant `IR_ATTRIBUTE`, do not repeat its text), and `cli/verify_run_posix.odin`. Use `env_with` after removing the listed variables. Open logs for appending. Reuse the status decoding of `wait_exit_code`: move it to a small procedure that both call.

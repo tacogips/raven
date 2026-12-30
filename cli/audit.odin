@@ -27,17 +27,15 @@ decode_output :: proc(data: []byte) -> (string, Text_Error) {
 	return universal_newlines(text), {}
 }
 
-// Compiles file alone in directory and audits the olean. code is non-zero after a
-// reported failure.
-audit_in :: proc(directory, file, mode: string) -> (result: Json_Data, code: int) {
-	MODULE :: "RavenAudited"
-	source := join_path(directory, MODULE + ".lean")
-	olean := join_path(directory, MODULE + ".olean")
+// Import the artifact under a private name so the audit search path does not
+// shadow imports that share the entry module's root package.
+AUDIT_MODULE :: "RavenAudited"
+
+audit_compile :: proc(directory, source_root, source, file, mode: string) -> (result: Json_Data, code: int) {
+	olean := join_path(directory, AUDIT_MODULE + ".olean")
 	program := join_path(directory, "Audit.lean")
 	result_path := join_path(directory, "result.json")
-	content, read_err := read_file(file)
-	if read_err.kind != "" {return nil, report_uncaught(read_err)}
-	if err := publish_files({{source, string(content)}, {program, AUDIT_PROGRAM}}); err.kind != "" {
+	if err := publish_files({{program, AUDIT_PROGRAM}}); err.kind != "" {
 		return nil, report_uncaught(err)
 	}
 	lean := os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator)
@@ -61,8 +59,8 @@ audit_in :: proc(directory, file, mode: string) -> (result: Json_Data, code: int
 		what:    string,
 		product: string,
 	} {
-		{{lean, "-DwarningAsError=true", strings.concatenate({"--root=", directory}), "-o", olean, source}, "compiling", olean},
-		{{lean, "--run", program, mode, olean, MODULE, result_path}, "auditing", result_path},
+		{{lean, "-DwarningAsError=true", strings.concatenate({"--root=", source_root}), "-o", olean, source}, "compiling", olean},
+		{{lean, "--run", program, mode, olean, AUDIT_MODULE, result_path}, "auditing", result_path},
 	}
 	for step in steps {
 		child, spawn_err := run_captured(step.argv, env)
@@ -82,20 +80,29 @@ audit_in :: proc(directory, file, mode: string) -> (result: Json_Data, code: int
 	return value, 0
 }
 
-run_audit :: proc(file, mode: string) -> (result: Json_Data, code: int) {
+audit_directory :: proc() -> (directory: string, code: int) {
 	out := remembered_output
 	if !output_created {
 		followed, err := follow_output()
-		if err.kind != "" {return nil, report_uncaught(err)}
+		if err.kind != "" {return "", report_uncaught(err)}
 		out = followed
 	}
 	parent := join_path(out.dir, "audit")
-	if err := make_directories(parent); err.kind != "" {return nil, report_uncaught(err)}
-	directory, err := make_scratch(parent, "run.")
-	if err.kind != "" {return nil, report_uncaught(err)}
-	result, code = audit_in(absolute(directory), file, mode)
-	os.remove_all(directory)
-	return
+	if err := make_directories(parent); err.kind != "" {return "", report_uncaught(err)}
+	scratch, err := make_scratch(parent, "run.")
+	if err.kind != "" {return "", report_uncaught(err)}
+	return absolute(scratch), 0
+}
+
+run_audit :: proc(file, mode: string) -> (result: Json_Data, code: int) {
+	directory, dir_code := audit_directory()
+	if dir_code != 0 {return nil, dir_code}
+	defer os.remove_all(directory)
+	content, read_err := read_file(file)
+	if read_err.kind != "" {return nil, report_uncaught(read_err)}
+	source := join_path(directory, AUDIT_MODULE + ".lean")
+	if err := publish_files({{source, string(content)}}); err.kind != "" {return nil, report_uncaught(err)}
+	return audit_compile(directory, directory, source, file, mode)
 }
 
 // "\n  ".join(problems); ok is false unless every entry is a string.
@@ -107,43 +114,55 @@ join_problems :: proc(value: Json_Data) -> (text: string, ok: bool) {
 }
 
 // The former audit_axioms.py. mode, file and out are empty when the argument is absent.
-audit_file :: proc(mode, file, out: string) -> int {
+audit_file :: proc(mode, file, out: string, select_tool := false) -> int {
 	if file == "" {
 		return audit_fail("usage: audit_axioms.py axioms FILE | defs FILE | exports FILE OUT.json")
 	}
-	failure, success: string
 	switch mode {
-	case "axioms":
-		failure = "axiom audit failed:\n  "
-	case "defs":
-		failure = "definition audit failed:\n  "
+	case "axioms", "defs":
 	case "exports":
 		if out == "" {return audit_fail("exports needs OUT.json")}
 		if code := link_for_operands(out); code != 0 {return code}
-		failure = "export audit failed:\n  "
 	case:
 		return audit_fail("unknown mode ", mode)
 	}
+	if select_tool {
+		if code := use_mise_lean(); code != 0 {return code}
+	}
 	value, code := run_audit(file, mode)
 	if code != 0 {return code}
+	exports, result_code := validate_audit(value, mode, file)
+	if result_code != 0 || mode != "exports" {return result_code}
+	text := audit_exports_text(exports)
+	if err := encode_error(text); err.kind != "" {return report_uncaught(err)}
+	if err := publish_files({{out, text}}); err.kind != "" {return report_uncaught(err)}
+	return 0
+}
+
+audit_exports_text :: proc(exports: Json_Data) -> string {
+	return strings.concatenate({json_dumps(exports, 2), "\n"})
+}
+
+validate_audit :: proc(value: Json_Data, mode, file: string) -> (exports: Json_Data, code: int) {
 	malformed :: proc() -> int {return audit_fail("the audit result is malformed")}
 	result, is_dict := value.(Json_Dict)
-	if !is_dict {return malformed()}
+	if !is_dict {return nil, malformed()}
 	problems, has_problems := json_get(result, "problems")
 	problems_list, problems_is_list := problems.(Json_List)
-	if !has_problems || !problems_is_list {return malformed()}
+	if !has_problems || !problems_is_list {return nil, malformed()}
 	if len(problems_list) > 0 {
 		joined, ok := join_problems(problems)
-		if !ok {return malformed()}
-		return audit_fail(failure, joined)
+		if !ok {return nil, malformed()}
+		label := "axiom"
+		if mode == "defs" {label = "definition"}
+		if mode == "exports" {label = "export"}
+		return nil, audit_fail(label, " audit failed:\n  ", joined)
 	}
-	if mode == "exports" {
-		exports, has_exports := json_get(result, "exports")
-		if _, exports_is_list := exports.(Json_List); !has_exports || !exports_is_list {return malformed()}
-		text := strings.concatenate({json_dumps(exports, 2), "\n"})
-		if err := encode_error(text); err.kind != "" {return report_uncaught(err)}
-		if err := publish_files({{out, text}}); err.kind != "" {return report_uncaught(err)}
-		return 0
+	if mode == "exports" || mode == "bindings" {
+		table, has_exports := json_get(result, "exports")
+		if _, exports_is_list := table.(Json_List); !has_exports || !exports_is_list {return nil, malformed()}
+		exports = table
+		if mode == "exports" {return exports, 0}
 	}
 	count :: proc(result: Json_Dict, key: string) -> (string, bool) {
 		value, found := json_get(result, key)
@@ -154,23 +173,25 @@ audit_file :: proc(mode, file, out: string) -> int {
 	}
 	theorems_text: string
 	declarations, has_declarations := count(result, "declarations")
-	if mode == "axioms" {
+	require_theorems := mode != "defs"
+	if require_theorems {
 		raw, found := json_get(result, "theorems")
-		if !found {return malformed()}
+		if !found {return nil, malformed()}
 		if f, is_float := raw.(f64); is_float && f == 0 {
-			return audit_fail(file, " declares no theorems; nothing is proved")
+			return nil, audit_fail(file, " declares no theorems; nothing is proved")
 		}
 		text, ok := count(result, "theorems")
-		if !ok {return malformed()}
-		if text == "0" {return audit_fail(file, " declares no theorems; nothing is proved")}
+		if !ok {return nil, malformed()}
+		if text == "0" {return nil, audit_fail(file, " declares no theorems; nothing is proved")}
 		theorems_text = text
 	}
-	if !has_declarations {return malformed()}
-	if mode == "axioms" {
+	if !has_declarations {return nil, malformed()}
+	success: string
+	if require_theorems {
 		success = strings.concatenate({"axiom audit ok: ", file, " (", declarations, " declarations, ", theorems_text, " theorems, only propext/Classical.choice/Quot.sound)\n"})
 	} else {
 		success = strings.concatenate({"definition audit ok: ", file, " (", declarations, " declarations, only propext/Classical.choice/Quot.sound)\n"})
 	}
-	if err := encode_error(success); err.kind != "" {return report_uncaught(err)}
-	return write_stdout(success)
+	if err := encode_error(success); err.kind != "" {return nil, report_uncaught(err)}
+	return exports, write_stdout(success)
 }

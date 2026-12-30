@@ -137,3 +137,24 @@ complete combined log path under `.raven` for each check. An incomplete
 log cannot establish a pass. The coordinator runs remaining drivers and
 the full `mise run test` after both reviewed changes merge. All execution
 checks above are pending.
+
+## Lean bindings and native builds
+
+`raven lean bindings`, `build` and `run` capture the entry source in private
+scratch with its original Lean module path. One isolated kernel audit checks
+theorems and records elaborated export types. Lean generates C from the same
+captured source. Raven compares the C prototypes with the elaborated exports
+before publishing ABI artifacts and uses the private C file for native builds.
+
+Native `build` and `run` reserve the library in `RAVEN_LEAN_OUT` and the
+executable at `RAVEN_LEAN_BIN` before publishing artifacts. A concurrent
+command targeting either of those files exits 1 while the reservation is
+held, including while the first command runs the executable. Set separate
+output paths for concurrent builds or runs.
+
+Use `raven lean bindings --check [FILE]` to check the checked-in bindings in
+place, or `raven lean bindings --all [PATH...]` to renew bindings discovered in
+the project. Misplaced switches and surplus operands exit 2 before launching
+tools or writing files. Replace `raven lean bindings FILE ODIN_PACKAGE` in
+existing drivers with `raven lean bindings FILE`. Pass `ODIN_PACKAGE` to
+`raven lean build FILE ODIN_PACKAGE` or `raven lean run FILE ODIN_PACKAGE`.

@@ -200,8 +200,138 @@ Scratch_Probe :: struct { backing: mem.Allocator, free_all_count: int }
 @(private = "file")
 scratch_probe_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
     probe := cast(^Scratch_Probe)data
-    if mode == .Free_All { probe.free_all_count += 1 }
+    if mode == .Free_All {
+        // Record the misuse without invalidating live test inputs.
+        probe.free_all_count += 1
+        return nil, .Mode_Not_Implemented
+    }
     return probe.backing.procedure(probe.backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+@(private = "file")
+replay_with_caller_scratch :: proc(t: ^testing.T, src: string, contract: bool) -> (ok: bool, f: Failure) {
+    scratch: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&scratch)
+    probe := Scratch_Probe{backing = mem.dynamic_arena_allocator(&scratch)}
+    caller_temp := mem.Allocator{procedure = scratch_probe_proc, data = &probe}
+    context.temp_allocator = caller_temp
+    sentinel := fmt.tprintf("sentinel %d", 42)
+    path := fmt.tprintf("caller-%d.json", 7)
+    tr: Trace
+    err := parse_trace(&tr, transmute([]byte)src, caller_temp)
+    testing.expectf(t, err == nil, "trace should parse: %s", error_string(err))
+    if err != nil { return }
+    defer destroy_trace(&tr)
+
+    d := toy_driver()
+    d.decode_action = proc(row: Record, a: mem.Allocator) -> (action: Toy_Action, err: Decode_Error) {
+        // Reject aliasing before the test can read freed memory in apply_step.
+        if a == context.temp_allocator {
+            return {}, Decode_Fault{.Bad_Trace, "decoder allocator aliases callback scratch", 0}
+        }
+        action = toy_decode_action(row, a) or_return
+        op, alloc_err := strings.clone(action.op, a)
+        if alloc_err != nil { return {}, Decode_Fault{.Out_Of_Memory, "action op", 0} }
+        action.op = op
+        return action, nil
+    }
+    d.action_name = proc(a: Toy_Action) -> string { return fmt.tprintf("%s", a.op) }
+    d.apply_step = proc(s: ^Toy_State, a: Toy_Action) -> bool {
+        free_all(context.temp_allocator)
+        _ = fmt.tprintf("scratch reused during action %d", a.n)
+        return toy_step(s, a)
+    }
+    d.compare = proc(s: ^Toy_State, e: Toy_Expected, diffs: ^[dynamic]Field_Diff) -> bool {
+        free_all(context.temp_allocator)
+        return toy_compare(s, e, diffs)
+    }
+    d.cleanup = proc(s: ^Toy_State) {
+        free_all(context.temp_allocator)
+        toy_cleanup(s)
+    }
+    if contract {
+        c := Contract(Toy_State, Toy_Expected, Toy_Action){
+            decode_action = d.decode_action,
+            decode_expected = d.decode_expected,
+            odin_init = d.apply_init,
+            odin_step = d.apply_step,
+            lean_init = d.apply_init,
+            lean_step = d.apply_step,
+            compare_expected = d.compare,
+            compare_impls = proc(odin, lean: ^Toy_State, diffs: ^[dynamic]Field_Diff) -> bool {
+                free_all(context.temp_allocator)
+                return check_field(diffs, "v", lean.v, odin.v)
+            },
+            action_name = d.action_name,
+            cleanup = d.cleanup,
+        }
+        ok = contract_replay_trace(c, &tr, path, &f)
+    } else {
+        ok = replay_trace(d, &tr, path, &f)
+    }
+    testing.expect(t, context.temp_allocator == caller_temp)
+    testing.expect_value(t, probe.free_all_count, 0)
+    testing.expect_value(t, sentinel, "sentinel 42")
+    testing.expect_value(t, path, "caller-7.json")
+    for value, i in tr.states {
+        row, is_row := value.(Record)
+        testing.expect(t, is_row)
+        op, found := record_get(row, "op")
+        testing.expect(t, found)
+        testing.expect_value(t, op.(string) or_else "", "init" if i == 0 else "add")
+    }
+    return
+}
+
+@(test)
+test_direct_replay_preserves_caller_scratch :: proc(t: ^testing.T) {
+    for contract in ([]bool{false, true}) {
+        for ending in ([]struct {n, v: int, kind: Failure_Kind}{
+            {2, 3, .None},
+            {-1, 0, .Action_Rejected},
+            {2, 2, .State_Mismatch},
+        }) {
+            src := fmt.aprintf(`{{"#meta":{{"source":"toy.qnt","seed":"7"}},"states":[
+              {{"op":"init","n":0,"v":0,"tags":{{"#set":["x","y"]}}}},
+              {{"op":"add","n":1,"v":1,"tags":{{"#set":["x","y"]}}}},
+              {{"#meta":{{"index":2}},"op":"add","n":%d,"v":%d,"tags":{{"#set":["x","y"]}}}}]}}`, ending.n, ending.v)
+            defer delete(src)
+            ok, f := replay_with_caller_scratch(t, src, contract)
+            defer destroy_failure(&f)
+            testing.expect_value(t, ok, ending.kind == .None)
+            kind := ending.kind
+            if contract && kind == .State_Mismatch { kind = .Contract_Divergence }
+            testing.expect_value(t, f.kind, kind)
+            if ok { continue }
+
+            // The trace and the caller's scratch have both been destroyed.
+            testing.expect_value(t, f.path, "caller-7.json")
+            testing.expect_value(t, f.step, 2)
+            testing.expect_value(t, f.action_name, "add")
+            testing.expect(t, strings.contains(f.action_text, `"add"`))
+            testing.expect_value(t, f.source, "source=toy.qnt seed=7 state_index=2")
+            #partial switch kind {
+            case .Action_Rejected:
+                detail := "an implementation rejected an action the model allows: ODIN REJECTED, LEAN REJECTED" if contract else "implementation rejected an action the model allows"
+                testing.expect_value(t, f.detail, detail)
+                testing.expect_value(t, len(f.diffs), 0)
+            case .State_Mismatch:
+                testing.expect_value(t, f.detail, "implementation state differs from the model")
+                testing.expect_value(t, len(f.diffs), 1)
+                if len(f.diffs) == 1 {
+                    testing.expect_value(t, f.diffs[0], Field_Diff{"v", "2", "3"})
+                }
+            case .Contract_Divergence:
+                testing.expect_value(t, f.detail, "oracles diverged: ODIN != QUINT, LEAN != QUINT")
+                testing.expect_value(t, len(f.diffs), 2)
+                if len(f.diffs) == 2 {
+                    testing.expect_value(t, f.diffs[0], Field_Diff{"v [ODIN != QUINT]", "2", "3"})
+                    testing.expect_value(t, f.diffs[1], Field_Diff{"v [LEAN != QUINT]", "2", "3"})
+                }
+            }
+        }
+    }
 }
 
 // Exercise the public file entry points before any model callbacks are reached.

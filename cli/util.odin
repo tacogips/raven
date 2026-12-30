@@ -283,7 +283,7 @@ read_text :: proc(path: string) -> (string, bool) {
 }
 
 // Relative paths (slash separated) of every regular file below `root` with the suffix.
-walk_files :: proc(root, suffix: string, out: ^[dynamic]string, prefix := "", include_file_links := false) -> bool {
+walk_files :: proc(root, suffix: string, out: ^[dynamic]string, prefix := "", include_file_links := false, skip_dir := "") -> bool {
 	infos, err := os.read_directory_by_path(root, -1, context.allocator)
 	if err != nil {
 		return false
@@ -292,13 +292,13 @@ walk_files :: proc(root, suffix: string, out: ^[dynamic]string, prefix := "", in
 		rel := join_path(prefix, info.name) if prefix != "" else info.name
 		full := join_path(root, info.name)
 		if info.type == .Directory {
-			if !walk_files(full, suffix, out, rel, include_file_links) {
+			if rel != skip_dir && !walk_files(full, suffix, out, rel, include_file_links, skip_dir) {
 				return false
 			}
 		} else if info.type == .Regular && strings.has_suffix(info.name, suffix) {
 			append(out, rel)
 		} else {
-			when ODIN_OS == .Darwin {
+			when ODIN_OS == .Darwin || ODIN_OS == .Linux {
 				if include_file_links && info.type == .Symlink && strings.has_suffix(info.name, suffix) {
 					if !ir_link_is_regular(full) { return false }
 					append(out, rel)

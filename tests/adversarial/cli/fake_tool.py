@@ -8,6 +8,7 @@ names. Each invocation appends one JSON line to $FAKE_LOG and then behaves as $F
   traces  number of ITF files `quint run` writes (default: --n-traces)
   lean_c  text `lean -c FILE` writes (default: one module initializer); one scalar
           prototype, or "prototype", follows it
+  c_exit  exit status for Lean C generation
   exports the export table of the audit program; problems: its findings
   audit_exit  {"<mode>": code} the audit program fails for that mode
   odin_version / lean_prefix / mise_dir / mise_fail
@@ -74,6 +75,8 @@ def main() -> int:
 
     line = " ".join([name, *args])
     code = rule(cfg.get("exit", {}), line) or 0
+    if name == "lean" and "-c" in args and "c_exit" in cfg:
+        code = cfg["c_exit"]
     sig = rule(cfg.get("signal", {}), line)
     if sig:
         os.kill(os.getpid(), int(sig))

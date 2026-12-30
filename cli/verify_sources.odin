@@ -201,6 +201,58 @@ read_source :: proc(path: string) -> (source: formal.Source, ok: bool, code: int
 	return source, true, 0
 }
 
+// Match a Quint file to the inventory without folding names on case-sensitive volumes.
+Quint_Identities :: map[[2]u64][dynamic]int
+
+quint_matches :: proc(names: Quint_Identities, path: string) -> []int {
+	if path == "" || strings.contains(path, "\x00") {return nil}
+	info, err := stat_entry(path, true)
+	if err != 0 || info.inode == 0 {return nil}
+	return names[[2]u64{info.dev, info.inode}][:]
+}
+
+quint_inputs :: proc(sources: []formal.Source, names: Quint_Identities, spec: string, imports: []string, paths: ^[dynamic]string) {
+	for name in imports {
+		// Quint joins the string to the importing file's directory, even when
+		// it begins with a slash. It normalizes before opening the file.
+		path := normalize_path(join_path(dirname(spec), strings.concatenate({name, ".qnt"})))
+		for at in quint_matches(names, path) {append(paths, sources[at].path)}
+	}
+}
+
+resolve_quint_inputs :: proc(sources: []formal.Source) -> int {
+	names := make(Quint_Identities)
+	imports := make([][]string, len(sources))
+	for source, i in sources {
+		if source.kind != .Quint {continue}
+		info, err := stat_entry(source.path, true)
+		if err != 0 || info.inode == 0 {continue}
+		key := [2]u64{info.dev, info.inode}
+		indexes := names[key]
+		append(&indexes, i)
+		names[key] = indexes
+	}
+	for &source, i in sources {
+		if source.kind != .Quint {continue}
+		scanned, err := formal.quint_source_imports(source.text, context.allocator)
+		if err != nil {return fail(EXIT_FAILURE, "cannot scan imports of %s: %v", source.path, err)}
+		imports[i] = scanned
+		paths: [dynamic]string
+		quint_inputs(sources, names, source.path, scanned, &paths)
+		source.quint_inputs = paths[:]
+	}
+	for &source in sources {
+		if source.kind != .Manifest {continue}
+		matches := quint_matches(names, source.model)
+		if len(matches) == 0 {continue}
+		paths: [dynamic]string
+		for at in matches {append(&paths, sources[at].path)}
+		quint_inputs(sources, names, source.model, imports[matches[0]], &paths)
+		source.quint_inputs = paths[:]
+	}
+	return 0
+}
+
 // The sources of the project in the working directory and what is not searched.
 project_sources :: proc() -> (sources: []formal.Source, outside: []formal.Finding, code: int) {
 	files := make([dynamic]string)
@@ -218,6 +270,7 @@ project_sources :: proc() -> (sources: []formal.Source, outside: []formal.Findin
 		if read_code != 0 {return nil, nil, read_code}
 		if ok {append(&out, source)}
 	}
+	if code = resolve_quint_inputs(out[:]); code != 0 {return}
 	if os.is_file(SUPPORT_MARK) {append(&out, formal.Source{path = SUPPORT_MARK, kind = .Support})}
 	tops := make([dynamic]string)
 	for top in found.dot_top {append(&tops, top)}

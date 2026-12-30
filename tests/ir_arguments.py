@@ -81,11 +81,30 @@ with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
     for procedure in (b'grid_get', b'grid_add_cell', b'grid_zero'):
         assert vectors.count(b'    ' + procedure + b'(') + vectors.count(
             b'    and ' + procedure + b'(') == 3
-    # This seed-specific first evaluation is independently checked against the
-    # fixed array fixture: cell [1][2] is 256.
+    # The first edge case reads cell [1][2] of the fixed array.
     assert expected.splitlines()[0] == b'0 R:256'
     assert b'grid_get({ cells: [[0, 3, 32767], [3, 32767, 256]], totals: [2147483647, 256] }, 1, 2)' in vectors
 print('IR native vector agreement passed')
+
+# An i32 has 15 distinct edge values. Sample 31 exercises the RNG after two
+# passes through the edge pool.
+with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
+    identity = Path(directory) / 'identity.odin'
+    identity.write_text('package probe\nidentity :: proc(x: i32) -> i32 { return x }\n')
+    vectors = []
+    for seed in ('3', '3', '4'):
+        output = Path(directory) / 'vectors.qnt'
+        result = subprocess.run([str(cli), 'ir', 'quint-vectors', str(identity),
+                                 '--seed', seed, '--count', '31', '-o', str(output)],
+                                cwd=root, env=env, capture_output=True)
+        assert result.returncode == 0, (result.returncode, result.stderr)
+        samples = [line for line in output.read_bytes().splitlines() if b'identity(' in line]
+        assert len(samples) == 31, samples
+        vectors.append(samples)
+    assert vectors[0] == vectors[1]
+    assert vectors[0][:30] == vectors[2][:30]
+    assert vectors[0][30] != vectors[2][30], (vectors[0][30], vectors[2][30])
+print('IR vector RNG samples repeat and vary with the seed')
 
 # The real compiler must receive only the source operand and the last fragment's
 # collection flags, even with option values and the comparison file interleaved.
@@ -143,14 +162,20 @@ with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
     before = (worker.read_bytes(), (root / '.raven/raven-ir.stamp').read_bytes(),
               os.readlink(root / '.raven') if (root / '.raven').is_symlink() else None)
     source = 'tests/parity_native/packages/01_fixed_arrays'
-    read = subprocess.run([str(cli), 'ir', 'check', '--fragment=advanced', source],
-                          cwd=root, env=conflict_env, capture_output=True)
-    assert read.returncode == 0, (read.returncode, read.stderr)
-    output = Path(directory) / 'blocked.qnt'
-    write = subprocess.run([str(cli), 'ir', 'extract-quint', '--fragment=advanced',
-                            source, '-o', str(output)], cwd=root, env=conflict_env,
-                           capture_output=True)
-    assert write.returncode == 1 and not output.exists(), (write.returncode, write.stderr)
+    for command in ('check', 'dump', 'extract-quint', 'extract-lean'):
+        read = subprocess.run([str(cli), 'ir', command, '--fragment=advanced', source],
+                              cwd=root, env=conflict_env, capture_output=True)
+        assert read.returncode == 0, (read.returncode, read.stderr)
+    output = Path(directory) / 'blocked'
+    native = ['--native', '.raven/blocked-native', '--native-import', 'raven:packages/01_fixed_arrays']
+    for command in ('extract-quint', 'extract-lean', 'quint-vectors', 'lean-vectors'):
+        options = native if command.endswith('-vectors') else []
+        write = subprocess.run([str(cli), 'ir', command, '--fragment=advanced',
+                                source, '-o', str(output), *options], cwd=root, env=conflict_env,
+                               capture_output=True)
+        assert write.returncode == 1 and b'output setup failed' in write.stderr, (command, write.returncode, write.stderr)
+        assert not output.exists()
+        assert not list((root / '.raven').glob('blocked-native.*'))
     bad = subprocess.run([str(cli), 'ir', 'check', '--quint-bound', '--fragment=2', source],
                          cwd=root, env=conflict_env, capture_output=True)
     assert bad.returncode == 2 and b'--quint-bound needs PROC=K' in bad.stderr

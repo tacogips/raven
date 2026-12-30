@@ -56,7 +56,7 @@ ir_is_command :: proc(cmd: string) -> bool {
 }
 
 ir_read_source :: proc(path: string) -> (string, bool) {
-	when ODIN_OS == .Darwin {
+	when ODIN_OS == .Darwin || ODIN_OS == .Linux {
 		f, err := os.open(path, {.Read, .Non_Blocking})
 		if err != nil { return "", false }
 		defer os.close(f)
@@ -73,14 +73,15 @@ ir_read_source :: proc(path: string) -> (string, bool) {
 }
 
 // Fingerprint of the sources the worker depends on: the build flags and the path and
-// content of every .odin file below ir/. Content (not mtimes) decides, so copies, checkouts
+// content of every .odin file below ir/ except the independent adv_tests package.
+// Content (not mtimes) decides, so copies, checkouts
 // and `touch` neither cause nor hide rebuilds.
 ir_source_fingerprint :: proc(root: string) -> (fp: string, ok: bool) {
 	h := fnv_new()
 	fnv_string(&h, IR_BUILD_FLAGS)
 	fnv_string(&h, IR_ATTRIBUTE)
 	files := make([dynamic]string)
-	if !walk_files(root, ".odin", &files, include_file_links = ODIN_OS == .Darwin) {
+	if !walk_files(root, ".odin", &files, include_file_links = true, skip_dir = "adv_tests") {
 		return "", false
 	}
 	for rel in sorted(files[:]) {
@@ -239,6 +240,16 @@ ir_collection_flags :: proc(spec_root: string) -> []string {
  return flags[:]
 }
 
+ir_prepare_destination :: proc(path: string) -> int {
+	when ODIN_OS == .Darwin || ODIN_OS == .Linux {
+		return ir_prepare_linked_output(path)
+	} else {
+		destination := dirname(path) if path_lexists(path) && !os.is_directory(path) else path
+		_, code := prepare_managed_directory(destination)
+		return code
+	}
+}
+
 cmd_ir :: proc(args: []string) -> int {
 	cmd := args[0] if len(args) > 0 else "help"
 	switch {
@@ -267,6 +278,11 @@ cmd_ir :: proc(args: []string) -> int {
 
 	parsed, diagnostic := irargs.parse(cmd, args[1:])
 	if diagnostic != "" {fmt.eprintln(diagnostic); return EXIT_USAGE}
+	writes := parsed.output != "" && (cmd == "extract-quint" || cmd == "extract-lean" || cmd == "quint-vectors" || cmd == "lean-vectors")
+	if writes {
+		x: Attempt
+		if _, ok := check_output(&x, "."); !ok {return output_setup_failed(x.err)}
+	}
 	// Locate the project before preparing its output.
 	root, root_code := ir_root()
 	if root_code != 0 {return root_code}
@@ -276,7 +292,14 @@ cmd_ir :: proc(args: []string) -> int {
 		if spec_code != 0 {return spec_code}
 		spec_root = resolved
 	}
-	if code := link_for_operands(parsed.output, parsed.native_prefix); code != 0 {return code}
+	if writes {
+		if code := ir_prepare_destination(parsed.output); code != 0 {return code}
+		if parsed.native_prefix != "" {
+			for suffix in ([]string{".odin", ".expected"}) {
+				if code := ir_prepare_destination(strings.concatenate({parsed.native_prefix, suffix})); code != 0 {return code}
+			}
+		}
+	}
 	worker, worker_code := ensure_ir_worker(false, root)
 	if worker_code != 0 {return worker_code}
 

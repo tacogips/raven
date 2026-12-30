@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import concurrent.futures
+import contextlib
 import fcntl
 import json
 import os
@@ -459,6 +460,41 @@ def install_and_clean(area):
     expect(lab.call("veil", "clean", "--all"), 1, err="unrecognized")
 
 
+def ready_install_with_reader(area):
+    lab = Lab(area)
+    lock = lab.home.with_suffix(lab.home.suffix + ".lock")
+    with concurrent.futures.ThreadPoolExecutor(1) as pool, lock.open("rb") as lease:
+        fcntl.flock(lease, fcntl.LOCK_SH)
+        result = pool.submit(lab.call, "veil", "install").result(timeout=10)
+        expect(result, 0, "ready ")
+        assert not result.stderr, result.stderr
+        assert [e["argv"] for e in lab.events()] == [["--version"], ["veil", "status"]]
+
+
+def repair_rechecks_exclusively(area):
+    lab = Lab(area)
+    marker = lab.home / ".raven-ready"
+    stamp = marker.read_text()
+    marker.write_text("stale\n")
+    lock = lab.home.with_suffix(lab.home.suffix + ".lock")
+    with contextlib.ExitStack() as processes, lock.open("rb") as lease:
+        fcntl.flock(lease, fcntl.LOCK_SH)
+        repairs = [processes.enter_context(subprocess.Popen(
+            [lab.binary, "veil", "install"], cwd=lab.project, env=lab.env,
+            text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)) for _ in range(2)]
+        for repair in repairs:
+            assert select.select([repair.stderr], [], [], 10)[0], lab.events()
+            assert "waiting for another raven veil command" in repair.stderr.readline()
+        assert marker.read_text() == "stale\n"
+        assert [e["argv"] for e in lab.events()].count(["veil", "status"]) == 2
+        fcntl.flock(lease, fcntl.LOCK_UN)
+        for repair in repairs:
+            out, err = repair.communicate(timeout=40)
+            expect(subprocess.CompletedProcess(repair.args, repair.returncode, out, err), 0, "ready ")
+    assert marker.read_text() == stamp
+    assert [e["argv"] for e in lab.events()].count(["veil", "install"]) == 1
+
+
 def clean_during_first_install(area):
     lab = Lab(area, ready=False)
     # Stage the fake's configuration until it is needed by the isolated children.
@@ -604,6 +640,47 @@ def refute_settings(area):
     assert not failures, failures
 
 
+def refute_options(area):
+    lab = Lab(area)
+    args = ("quint", "refute", "model.qnt", "safe")
+    invalid = [("--max-steps", "8"), ("--seed", "1", "--seed=2")]
+    for flag in ("--seed", "--sim-samples", "--sim-steps"):
+        invalid.extend(((flag,), (flag, "-1"), (f"{flag}=-1",), (f"{flag}=",),
+                        (flag, "1.5"), (flag, "1e3"), (flag, "0x10"), (flag, "1_000")))
+    invalid.append(("--seed", "18446744073709551616"))
+    for flag in ("--sim-samples", "--sim-steps"):
+        invalid.extend(((flag, "0"), (flag, "9007199254740992"), (flag, "1", f"{flag}=2")))
+    for opts in invalid:
+        result = lab.call(*args, *opts)
+        expect(result, 2, err=opts[0].split("=")[0])
+        assert not result.stdout and not lab.events() and lab.unprepared(), opts
+
+    controls = {"--seed": "777", "--max-samples": "13", "--max-steps": "7"}
+    opts = ("--seed", "777", "--sim-samples=13", "--sim-steps", "7")
+    for outcome, code, line in (("violation", 0, "violated safe: simulator, 1 state, seed 777"),
+                                ("ok", 1, "holds safe: veil"), ("missing", 3, "")):
+        lab.configure(simulate=outcome)
+        result = lab.call(*args, *opts)
+        expect(result, code, line, "seed 777, 13 samples, 7 steps")
+        events = [e["argv"] for e in lab.events()]
+        run, = (argv for argv in events if argv[0] == "run")
+        assert all(run[run.index(flag) + 1] == value for flag, value in controls.items()), run
+        verifies = [argv for argv in events if argv[0] == "verify"]
+        if outcome == "ok":
+            verify, = verifies
+            assert "no violation in 13 samples" in result.stderr
+            assert not set(controls).intersection(verify), verify
+        else:
+            assert not verifies
+        if outcome == "missing":
+            assert not result.stdout and "no verdict" in result.stderr
+    for seed in ("0", "18446744073709551615"):
+        lab.configure(simulate="violation")
+        expect(lab.call(*args, f"--seed={seed}"), 0, f"seed {seed}", "20000 samples, 60 steps")
+        run, = (e["argv"] for e in lab.events() if e["argv"][0] == "run")
+        assert run[run.index("--seed") + 1] == seed
+
+
 def refute(area):
     lab = Lab(area, ready=False)
     opts = ["--main", "counter", "--init=init", "--step", "step"]
@@ -614,6 +691,8 @@ def refute(area):
     assert version["argv"] == ["--version"] and run["argv"][-6:] == [
         "--main", "counter", "--init", "init", "--step", "step"]
     assert compile["argv"][:2] == ["compile", run["argv"][1]]
+    for flag, value in (("--seed", "42"), ("--max-samples", "20000"), ("--max-steps", "60")):
+        assert run["argv"][run["argv"].index(flag) + 1] == value
     fake_home(lab.root, {"control": str(lab.control), "log": str(lab.log)})
     for outcome, code, line in [("violation", 0, "violated safe: veil"), ("ok", 1, "holds safe: veil"),
                                 ("failure", 3, ""), ("missing", 3, "")]:
@@ -846,7 +925,8 @@ def inventory(area):
     expect(result, 0, "simulate 1000x60")
     assert "safe: apalache, 8 steps, needs Java: bounded experiment" in result.stdout
     assert "never: simulator, then veil" in result.stdout and "; 1 needs Java" in result.stdout
-    assert not lab.events() and before == snapshot(lab.project)
+    # Identifying a tool for the reuse of passed results is all that --list may ask of it.
+    assert all(e["argv"] == ["--version"] for e in lab.events()) and before == snapshot(lab.project), lab.events()
     lab.configure(simulate="violation")
     expect(lab.call("verify", "model.qnt"), 0)
     checks = [e["argv"] for e in lab.events() if e["argv"][:2] == ["verify", "model.qnt"]]
@@ -922,6 +1002,29 @@ def clean_proof_cache(area):
         (workspace / path).symlink_to(foreign / target, target_is_directory=True)
     expect(lab.call("veil", "clean"), 0)
     assert all(sentinel.exists() for sentinel in sentinels)
+
+
+def unreadable_cache(area):
+    if os.geteuid() == 0:
+        return
+    lab = Lab(area)
+    workspace = lab.home / "veil/workspace-0123456789abcdef"
+    cache = workspace / ".lake/quint_checkers/0123456789abcdef/nested"
+    leftovers = workspace / ".lake/model_checkers"
+    for directory in (leftovers, cache):
+        directory.mkdir(parents=True)
+        (directory / "keep").touch()
+        directory.chmod(0)
+        try:
+            result = lab.call("veil", "clean")
+            expect(result, 1, err=f"cannot inspect Veil directory {directory}")
+            assert not result.stdout and "permission denied" in result.stderr.lower(), result
+            result = lab.call("quint", "verify", "model.qnt", "--invariant", "safe")
+            expect(result, 0, "holds safe: veil", "warning: cannot inspect Veil directory")
+            assert str(directory) in result.stderr and "permission denied" in result.stderr.lower(), result
+        finally:
+            directory.chmod(0o755)
+    expect(lab.call("veil", "clean"), 0)
 
 
 def lock_entry_types(area):
@@ -1030,22 +1133,38 @@ def interrupted_runs(area):
     assert not active.exists() and foreign.exists() and (lab.project / "model.qnt").is_file()
 
 
+def test_selection(area):
+    for selectors in (("unknown_case",), ("refute_settings", "unknown_case", "other_unknown")):
+        result = subprocess.run([sys.executable, "-B", __file__, *selectors],
+                                text=True, capture_output=True, timeout=40)
+        expect(result, 2, err="unknown Veil CLI test")
+        assert not result.stdout, result
+        assert all(name in result.stderr for name in selectors if "unknown" in name), result
+
+
 def main():
-    with (tempfile.TemporaryDirectory(prefix="veil cli ", dir=ROOT / ".raven") as scratch,
+    cases = (missing_and_settings, unreadable_config, stale_setup, invalid_verify_settings, damaged_installation, lean_build_policy,
+             install_failure, simulator_output, opaque_guard, install_and_clean, ready_install_with_reader, repair_rechecks_exclusively, clean_during_first_install,
+             interrupted_clean, quint_diagnostics, source_diagnostics, refute_settings, refute_options, refute, verify, setup_failure,
+             verify_results, snapshot_boundary, inactive_mise, install_outside_project, install_script_npm, install_repair_hint, install_preflight, inventory,
+             cache, clean_proof_cache, unreadable_cache, lock_entry_types, clean_without_parking_space, ancient_cache_date,
+             limit_respects_shared_runs, interrupted_runs, test_selection)
+    names = set(sys.argv[1:])
+    unknown = names.difference(case.__name__ for case in cases)
+    if unknown:
+        print(f"unknown Veil CLI test selector(s): {', '.join(sorted(unknown))}", file=sys.stderr)
+        return 2
+    selected = [case for case in cases if not names or case.__name__ in names]
+    assert selected
+    with (tempfile.TemporaryDirectory(prefix="veil cli ", dir=os.environ.get("RAVEN_RUN_DIR", ROOT / ".raven")) as scratch,
           tempfile.TemporaryDirectory(prefix="raven-veil-link-", dir="/tmp") as alias):
         root = Path(alias) / "fixtures"
         root.symlink_to(scratch, target_is_directory=True)
-        for case in (missing_and_settings, unreadable_config, stale_setup, invalid_verify_settings, damaged_installation, lean_build_policy,
-                     install_failure, simulator_output, opaque_guard, install_and_clean, clean_during_first_install,
-                     interrupted_clean, quint_diagnostics, source_diagnostics, refute_settings, refute, verify, setup_failure,
-                     verify_results, snapshot_boundary, inactive_mise, install_outside_project, install_script_npm, install_repair_hint, install_preflight, inventory,
-                     cache, clean_proof_cache, lock_entry_types, clean_without_parking_space, ancient_cache_date,
-                     limit_respects_shared_runs, interrupted_runs):
-            if sys.argv[1:] and case.__name__ not in sys.argv[1:]:
-                continue
+        for case in selected:
             case(root / case.__name__)
             print(f"{case.__name__}: passed", flush=True)
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

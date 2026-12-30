@@ -15,9 +15,9 @@ package quint_odin
 // Replay is deterministic and sequential: states are processed in order and
 // the first failing step stops the trace.
 //
-// Memory: values decoded for a step live in a per-step arena that is released
-// when the step ends (including on every failure path). Failure owns its
-// strings (context.allocator); release them with destroy_failure.
+// Decoded values and saved diagnostics live in a per-step arena separate from
+// callback scratch. Failure owns its strings (context.allocator); release them
+// with destroy_failure.
 
 import "core:fmt"
 import "core:mem"
@@ -198,10 +198,10 @@ meta_source :: proc(tr: ^Trace, i: int) -> string {
 
 @(private = "file")
 run_step :: proc(d: Driver($S, $E, $A), state: ^S, tr: ^Trace, i: int, f: ^Failure) -> bool {
+    defer free_all(context.temp_allocator)
     arena: mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena, context.allocator, context.allocator)
     defer mem.dynamic_arena_destroy(&arena)
-    defer free_all(context.temp_allocator)
     a := mem.dynamic_arena_allocator(&arena)
     row, is_row := tr.states[i].(Record)
     if !is_row {
@@ -217,8 +217,8 @@ run_step :: proc(d: Driver($S, $E, $A), state: ^S, tr: ^Trace, i: int, f: ^Failu
         return false
     }
     name := "?"
-    if d.action_name != nil { name = d.action_name(action) }
-    text := fmt.tprintf("%v", action)
+    if d.action_name != nil { name = fmt.aprintf("%s", d.action_name(action), allocator=a) }
+    text := fmt.aprintf("%v", action, allocator=a)
     expected, eerr := d.decode_expected(row, a)
     if eerr != nil {
         set_failure(f, .Decode, i, name, text, fmt.tprintf("state: %s", error_string(eerr)))
@@ -231,7 +231,7 @@ run_step :: proc(d: Driver($S, $E, $A), state: ^S, tr: ^Trace, i: int, f: ^Failu
         f.source = fmt.aprintf("%s", meta_source(tr, i))
         return false
     }
-    diffs := make([dynamic]Field_Diff, context.temp_allocator)
+    diffs := make([dynamic]Field_Diff, a)
     if !d.compare(state, expected, &diffs) || len(diffs) > 0 {
         set_failure(f, .State_Mismatch, i, name, text, "implementation state differs from the model", diffs[:])
         f.source = fmt.aprintf("%s", meta_source(tr, i))
@@ -240,9 +240,14 @@ run_step :: proc(d: Driver($S, $E, $A), state: ^S, tr: ^Trace, i: int, f: ^Failu
     return true
 }
 
-// Replays a decoded trace. On failure *f is filled in; release it with destroy_failure.
+// Borrows the decoded trace and path. On failure *f owns its copies.
+// Release it with destroy_failure using the same context.allocator.
 replay_trace :: proc(d: Driver($S, $E, $A), tr: ^Trace, path: string, f: ^Failure) -> bool {
     f^ = {}
+    scratch: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&scratch)
+    context.temp_allocator = mem.dynamic_arena_allocator(&scratch)
     if len(tr.states) == 0 {
         set_failure(f, .Bad_Trace, 0, "-", "", "missing states")
         f.path = fmt.aprintf("%s", path)
