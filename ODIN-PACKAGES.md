@@ -24,7 +24,8 @@ The `reuse` package owns dependency captures, pass records, stored programs and
 the locks protecting publication and use. It imports `formal` for source scanning
 and `reuse/rule` for the decision types. The CLI supplies the verification plan,
 selects the compiler, patches the test runner and manages compilation slots.
-Native replay drives the same store API.
+The CLI holds a verification slot for the lifetime of a part and lends it to
+the child. Native replay drives the same store and slot APIs.
 
 The compiler source list for ir includes examples/gate_controller through
 ir/ir_test.odin. Reproduce the project attributes explicitly. This is a

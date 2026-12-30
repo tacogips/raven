@@ -19,7 +19,9 @@ Exit 0 all passed; 1 a part failed or was blocked, something is unresolved or no
 2 usage or an invalid raven.json.
 raven.json accepts verify and refute lists of invariant names. Checks use Veil by default.
 Use raven veil install to prepare Veil. "raven init --verify" writes a starter raven.json.
-RAVEN_KEEP_TEST_SCRATCH=1 keeps the run directory in the output directory.`
+RAVEN_KEEP_TEST_SCRATCH=1 keeps the run directory in the output directory.
+RAVEN_VERIFY_SLOTS limits active verification parts across runs (1 to 1024).
+RAVEN_VERIFY_SLOT_DIR overrides the shared slot directory.`
 
 NOTE_STARTER :: "raven: no raven.json: only the starter steps run; raven verify . checks the project"
 
@@ -28,6 +30,7 @@ VERIFY_REMOVED_ENV := [?]string{
 	"RAVEN_LEAN_SRC", "RAVEN_LEAN_OLEAN", "RAVEN_LEAN_BINDINGS", "RAVEN_LEAN_PACKAGE",
 	"RAVEN_LEAN_LIB", "RAVEN_LEAN_OUT", "RAVEN_LEAN_BIN", "RAVEN_RUNNER", "RAVEN_RUNNER_BIN",
 	"RAVEN_RUN_DIR", "RAVEN_TRACE_DIR", "RAVEN_IR_NO_ODIN_CHECK",
+	"RAVEN_VERIFY_SLOT", "RAVEN_AUDIT_RESULTS",
 }
 
 Part_Result :: struct {
@@ -254,7 +257,7 @@ clean_run :: proc(plan: formal.Plan, dir: string, results: []Part_Result) -> boo
 	return ok
 }
 
-run_project :: proc(project: Project, selection: []string, jobs: int, fresh: bool) -> int {
+run_project :: proc(project: Project, selection: []string, jobs: int, fresh: bool, slot_count: int) -> int {
 	plan := project.plan
 	if listed_count(plan) == 0 {
 		fmt.println("raven verify: 0 ran, 0 reused")
@@ -262,6 +265,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	}
 	out, setup_code := use_output()
 	if setup_code != 0 {return setup_code}
+	inherited_slot := os.get_env_alloc("RAVEN_VERIFY_SLOT", context.allocator)
 	if code := verify_environment(plan); code != 0 {return code}
 	state := make_verify_reuse(plan, out, fresh)
 	dir := ""
@@ -271,7 +275,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 		dir, var_err = os.make_directory_temp(out.dir, "verify.", context.allocator)
 		if var_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), var_err)}
 		completed: bool
-		results, completed = run_plan(plan, dir, jobs, &state)
+		results, completed = run_plan(plan, dir, jobs, &state, slot_count, inherited_slot)
 		if !completed {reuse_finish(&state); return EXIT_FAILURE}
 	} else {
 		results = make([]Part_Result, len(plan.parts))
@@ -358,6 +362,14 @@ cmd_verify :: proc(args: []string) -> int {
 			append(&operands, arg)
 		}
 	}
+	slot_count := 0
+	if value, set := os.lookup_env_alloc("RAVEN_VERIFY_SLOTS", context.allocator); set {
+		parsed, ok := strconv.parse_int(value, 10)
+		if !is_positive_int(value) || !ok || parsed < 1 || parsed > 1024 {
+			return fail(EXIT_USAGE, "RAVEN_VERIFY_SLOTS must be an integer from 1 to 1024")
+		}
+		slot_count = parsed
+	}
 	if starter {
 		if len(args) != 1 {
 			fmt.eprintln(VERIFY_USAGE)
@@ -401,5 +413,5 @@ cmd_verify :: proc(args: []string) -> int {
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}
 		return EXIT_FAILURE if len(project.plan.unresolved) > 0 else 0
 	}
-	return run_project(project, selection[:], default_jobs() if jobs == 0 else jobs, fresh)
+	return run_project(project, selection[:], default_jobs() if jobs == 0 else jobs, fresh, slot_count)
 }

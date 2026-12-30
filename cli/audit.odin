@@ -5,13 +5,16 @@ package main
 // Isolation. The audited file is never modified and nothing is appended to it. Its text
 // is compiled on its own to an .olean. A separate audit program (Audit.lean, embedded
 // here, never influenced by the file) then reads the module data without running
-// initializers, replays every declaration through the kernel, checks every declaration
+// initializers, replays declarations through the kernel, checks for prohibited dependencies
 // and reports through a result file that it writes after the user's code has finished.
 // Standard output is never parsed. implemented_by, extern and csimp are rejected;
 // partial def is accepted.
 
+import "core:fmt"
 import "core:os"
 import "core:strings"
+import "../reuse"
+import rule "../reuse/rule"
 
 AUDIT_PROGRAM :: #load("../lean-odin/Audit.lean", string)
 
@@ -31,53 +34,96 @@ decode_output :: proc(data: []byte) -> (string, Text_Error) {
 // shadow imports that share the entry module's root package.
 AUDIT_MODULE :: "RavenAudited"
 
-audit_compile :: proc(directory, source_root, source, file, mode: string) -> (result: Json_Data, code: int) {
+audit_compile :: proc(directory, source_root, source, file, mode: string, modules := "") -> (result: Json_Data, code: int) {
 	olean := join_path(directory, AUDIT_MODULE + ".olean")
-	program := join_path(directory, "Audit.lean")
+	source_program := join_path(directory, "Audit.lean")
 	result_path := join_path(directory, "result.json")
-	if err := publish_files({{program, AUDIT_PROGRAM}}); err.kind != "" {
-		return nil, report_uncaught(err)
-	}
 	lean := os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator)
 	if lean == "" {lean = "lean"}
 	lean_path := os.get_env_alloc("LEAN_PATH", context.allocator)
-	if lean_path != "" {lean_path = strings.concatenate({directory, ":", lean_path})} else {lean_path = directory}
-	extra := make([dynamic]string)
-	append(&extra, strings.concatenate({"LEAN_PATH=", lean_path}))
+	lean_path = fmt.aprintf("%s%c%s", directory, PATH_SEP, lean_path) if lean_path != "" else directory
+	path_env: string
 	// Lean.findSysroot can invoke lean --print-prefix inside the audit.
-	if strings.contains_rune(lean, '/') {
-		head := lean[:strings.last_index_byte(lean, '/') + 1]
-		if len(strings.trim_right(head, "/")) > 0 {head = strings.trim_right(head, "/")}
-		path, set := os.lookup_env_alloc("PATH", context.allocator)
-		if !set {path = "/bin:/usr/bin"}
-		append(&extra, strings.concatenate({"PATH=", head, ":", path}))
+	if has_path_separator(lean) {
+		path_env = audit_path_env(dirname(absolute(lean)))
 	}
-	env := env_with(extra[:])
+	compile_extra := [2]string{strings.concatenate({"LEAN_PATH=", lean_path}), path_env}
+	arg_count := 2 if path_env != "" else 1
+	if step_code := audit_step({lean, "-DwarningAsError=true", strings.concatenate({"--root=", source_root}), "-o", olean, source},
+		env_with(compile_extra[:arg_count]), olean, "compiling", file); step_code != 0 {
+		return nil, step_code
+	}
 
-	steps := [2]struct {
-		argv:    []string,
-		what:    string,
-		product: string,
-	} {
-		{{lean, "-DwarningAsError=true", strings.concatenate({"--root=", source_root}), "-o", olean, source}, "compiling", olean},
-		{{lean, "--run", program, mode, olean, AUDIT_MODULE, result_path}, "auditing", result_path},
-	}
-	for step in steps {
-		child, spawn_err := run_captured(step.argv, env)
-		if spawn_err.kind != "" {return nil, report_uncaught(spawn_err)}
-		stdout, stdout_err := decode_output(child.stdout)
-		if stdout_err.kind != "" {return nil, report_uncaught(stdout_err)}
-		stderr, stderr_err := decode_output(child.stderr)
-		if stderr_err.kind != "" {return nil, report_uncaught(stderr_err)}
-		if child.status != 0 || !os.exists(step.product) {
-			return nil, audit_fail("Lean failed while ", step.what, " ", file, ":\n", stdout, stderr)
+	at := Audit_Inputs{directory, modules}
+	own, eligible := audit_result_key(at, olean)
+	lock: reuse.File_Lock
+	if eligible {lock, eligible = audit_result_lock(audit_results_dir, own)}
+	defer reuse.file_unlock(&lock)
+	if eligible {
+		if cached, found := audit_result_lookup(audit_results_dir, own, at); found {
+			if value, err := json_loads(cached); err.kind == "" {return value, 0}
 		}
+	}
+
+	audit_extra := [2]string{strings.concatenate({"RAVEN_AUDIT_LEAN_PATH=", lean_path}), path_env}
+	env := env_with(audit_extra[:arg_count], {"LEAN_PATH", "LEAN_SYSROOT"})
+	native := Audit_Program{}
+	if audit_results_dir == "" || !os.is_file(join_path(audit_results_dir, "no-program")) {
+		native = audit_program_open(lean, audit_results_dir)
+	}
+	defer audit_program_close(&native)
+	if native.program.path != "" {
+		child, spawn_err := run_captured({native.program.path, mode, olean, AUDIT_MODULE, result_path}, env)
+		if spawn_err.kind == "" && child.status == 0 {
+			text, read_err := read_text_file(result_path)
+			if read_err.kind == "" {
+				value, parse_err := json_loads(text)
+				if parse_err.kind == "" {
+					if eligible {audit_save_result(own, at, result_path, text)}
+					return value, 0
+				}
+			}
+		}
+		os.remove(result_path)
+		os.remove(strings.concatenate({result_path, ".inputs"}))
+	}
+	if err := publish_files({{source_program, AUDIT_PROGRAM}}); err.kind != "" {
+		return nil, report_uncaught(err)
+	}
+	if step_code := audit_step({lean, "--run", source_program, mode, olean, AUDIT_MODULE, result_path},
+		env, result_path, "auditing", file); step_code != 0 {
+		return nil, step_code
 	}
 	text, text_err := read_text_file(result_path)
 	if text_err.kind != "" {return nil, report_uncaught(text_err)}
 	value, json_err := json_loads(text)
 	if json_err.kind != "" {return nil, report_uncaught(json_err)}
+	if eligible {audit_save_result(own, at, result_path, text)}
 	return value, 0
+}
+
+audit_save_result :: proc(own: rule.Digest, at: Audit_Inputs, result, text: string) {
+	inputs, err := read_text_file(strings.concatenate({result, ".inputs"}))
+	if err.kind == "" {audit_result_store(audit_results_dir, own, at, inputs, text)}
+}
+
+audit_path_env :: proc(dir: string) -> string {
+	path, set := os.lookup_env_alloc("PATH", context.allocator)
+	if !set {path = "/bin:/usr/bin"}
+	return fmt.aprintf("PATH=%s%c%s", dir, PATH_SEP, path)
+}
+
+audit_step :: proc(argv, env: []string, product, what, file: string) -> int {
+	child, spawn_err := run_captured(argv, env)
+	if spawn_err.kind != "" {return report_uncaught(spawn_err)}
+	stdout, stdout_err := decode_output(child.stdout)
+	if stdout_err.kind != "" {return report_uncaught(stdout_err)}
+	stderr, stderr_err := decode_output(child.stderr)
+	if stderr_err.kind != "" {return report_uncaught(stderr_err)}
+	if child.status != 0 || !os.exists(product) {
+		return audit_fail("Lean failed while ", what, " ", file, ":\n", stdout, stderr)
+	}
+	return 0
 }
 
 audit_directory :: proc() -> (directory: string, code: int) {
@@ -94,7 +140,7 @@ audit_directory :: proc() -> (directory: string, code: int) {
 	return absolute(scratch), 0
 }
 
-run_audit :: proc(file, mode: string) -> (result: Json_Data, code: int) {
+run_audit :: proc(file, mode, modules: string) -> (result: Json_Data, code: int) {
 	directory, dir_code := audit_directory()
 	if dir_code != 0 {return nil, dir_code}
 	defer os.remove_all(directory)
@@ -102,7 +148,7 @@ run_audit :: proc(file, mode: string) -> (result: Json_Data, code: int) {
 	if read_err.kind != "" {return nil, report_uncaught(read_err)}
 	source := join_path(directory, AUDIT_MODULE + ".lean")
 	if err := publish_files({{source, string(content)}}); err.kind != "" {return nil, report_uncaught(err)}
-	return audit_compile(directory, directory, source, file, mode)
+	return audit_compile(directory, directory, source, file, mode, modules)
 }
 
 // "\n  ".join(problems); ok is false unless every entry is a string.
@@ -114,7 +160,7 @@ join_problems :: proc(value: Json_Data) -> (text: string, ok: bool) {
 }
 
 // The former audit_axioms.py. mode, file and out are empty when the argument is absent.
-audit_file :: proc(mode, file, out: string, select_tool := false) -> int {
+audit_file :: proc(mode, file, out: string, select_tool := false, modules := "") -> int {
 	if file == "" {
 		return audit_fail("usage: audit_axioms.py axioms FILE | defs FILE | exports FILE OUT.json")
 	}
@@ -129,7 +175,7 @@ audit_file :: proc(mode, file, out: string, select_tool := false) -> int {
 	if select_tool {
 		if code := use_mise_lean(); code != 0 {return code}
 	}
-	value, code := run_audit(file, mode)
+	value, code := run_audit(file, mode, modules)
 	if code != 0 {return code}
 	exports, result_code := validate_audit(value, mode, file)
 	if result_code != 0 || mode != "exports" {return result_code}

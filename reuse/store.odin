@@ -25,7 +25,6 @@ Pending :: struct {
 
 Store_Error :: enum {None, Io, Out_Of_Memory}
 
-@(private)
 hex_digest :: proc(key: rule.Digest) -> [64]byte {
 	bytes := digest_bytes(key)
 	result: [64]byte
@@ -37,7 +36,6 @@ hex_digest :: proc(key: rule.Digest) -> [64]byte {
 	return result
 }
 
-@(private)
 parse_digest :: proc(value: string) -> (rule.Digest, bool) {
 	if len(value) != 64 {return {}, false}
 	bytes: [32]byte

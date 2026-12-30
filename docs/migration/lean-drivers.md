@@ -158,3 +158,6 @@ the project. Misplaced switches and surplus operands exit 2 before launching
 tools or writing files. Replace `raven lean bindings FILE ODIN_PACKAGE` in
 existing drivers with `raven lean bindings FILE`. Pass `ODIN_PACKAGE` to
 `raven lean build FILE ODIN_PACKAGE` or `raven lean run FILE ODIN_PACKAGE`.
+
+[Lean audit and shared slots](raven-lean-audit.md) documents the compiled audit,
+the interpreted fallback, and `@[csimp]` rejection.

@@ -1,0 +1,11 @@
+{"#meta": {"format": "ITF", "source": "specs/verify_slots.qnt"},
+ "vars": ["arg", "jumped", "op", "q1", "q2", "q3", "s1", "s2"],
+ "states": [
+    {"#meta": {"index": 0}, "arg": {"#bigint": "0"}, "jumped": {"#bigint": "0"}, "op": "init", "q1": {"#bigint": "0"}, "q2": {"#bigint": "0"}, "q3": {"#bigint": "0"}, "s1": {"#bigint": "0"}, "s2": {"#bigint": "0"}},
+    {"#meta": {"index": 1}, "arg": {"#bigint": "1"}, "jumped": {"#bigint": "0"}, "op": "got", "q1": {"#bigint": "0"}, "q2": {"#bigint": "0"}, "q3": {"#bigint": "0"}, "s1": {"#bigint": "1"}, "s2": {"#bigint": "0"}},
+    {"#meta": {"index": 2}, "arg": {"#bigint": "2"}, "jumped": {"#bigint": "0"}, "op": "got", "q1": {"#bigint": "0"}, "q2": {"#bigint": "0"}, "q3": {"#bigint": "0"}, "s1": {"#bigint": "1"}, "s2": {"#bigint": "2"}},
+    {"#meta": {"index": 3}, "arg": {"#bigint": "3"}, "jumped": {"#bigint": "0"}, "op": "wait", "q1": {"#bigint": "3"}, "q2": {"#bigint": "0"}, "q3": {"#bigint": "0"}, "s1": {"#bigint": "1"}, "s2": {"#bigint": "2"}},
+    {"#meta": {"index": 4}, "arg": {"#bigint": "1"}, "jumped": {"#bigint": "0"}, "op": "finish", "q1": {"#bigint": "3"}, "q2": {"#bigint": "0"}, "q3": {"#bigint": "0"}, "s1": {"#bigint": "0"}, "s2": {"#bigint": "2"}},
+    {"#meta": {"index": 5}, "arg": {"#bigint": "2"}, "jumped": {"#bigint": "0"}, "op": "wait", "q1": {"#bigint": "3"}, "q2": {"#bigint": "2"}, "q3": {"#bigint": "0"}, "s1": {"#bigint": "0"}, "s2": {"#bigint": "2"}}
+ ]
+}

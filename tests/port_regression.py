@@ -47,7 +47,7 @@ RAVEN = ROOT / "bin/raven"
 SHA_JSON_CASES = "41584e9dbf1b6849ca9a03258a8490c4d6282f2baa58b070d01a741b3d1dcba6"  # node diff.mjs gen
 SHA_INT_CASES = "159ab9a1a619db1c9dfac9a081d76ba80b9343a4fade02c097164a06fb158df6"  # node diff.mjs gen
 SHA_Q2L_HEADER = "6214acfa90ed0a590247d75839d3964fb77818edc27dbbca88ec3f773dd9931e"  # heredoc of q2l.pl
-SHA_AUDIT_LEAN = "194e3860c2dccc7de8fca722dccbb2463fec8949189437e062ce4906cbbb1da2"  # reviewed kernel and dependency audit
+SHA_AUDIT_LEAN = "17a09534749e972be2a26dad8e29ed753c873d987a7b3dbbd7455bec4c771f51"  # reviewed kernel and dependency audit
 
 passed = 0
 failed: list[str] = []

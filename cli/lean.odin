@@ -197,7 +197,7 @@ lean_build_module :: proc(ctx: ^Lean_Ctx, rel: string) -> int {
 	if code != 0 {
 		return code
 	}
-	return audit_file("defs", source, "")
+	return audit_file("defs", source, "", modules = ctx.olean_dir)
 }
 
 // `^[A-Za-z][A-Za-z0-9_/]*$`, no "//" and no trailing "/".
@@ -304,6 +304,7 @@ lean_operands_valid :: proc(args: []string, max_operands: int) -> bool {
 }
 
 cmd_lean :: proc(args: []string) -> int {
+	audit_read_environment()
 	command := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
 	switch command {
@@ -467,7 +468,7 @@ cmd_lean_modules :: proc(command: string, source: Lean_Source) -> int {
 			return code
 		}
 	}
-	return audit_file("axioms", file, "")
+	return audit_file("axioms", file, "", modules = ctx.olean_dir)
 }
 
 cmd_lean_native :: proc(command: string, source: Lean_Source, package_dir: string, check_bindings: bool) -> int {

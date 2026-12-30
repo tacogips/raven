@@ -46,9 +46,14 @@ schedule_preset :: proc(s: ^Schedule, part: int) -> bool {
 	return true
 }
 
-// The first waiting part whose needs all passed, now Running; ok is false when none may start.
-schedule_next :: proc(s: ^Schedule) -> (part: int, ok: bool) {
-	s.started = true
+// Only advances the index of the first waiting part.
+schedule_ready :: proc(s: ^Schedule) -> bool {
+	_, ready := schedule_candidate(s)
+	return ready
+}
+
+@(private = "file")
+schedule_candidate :: proc(s: ^Schedule) -> (part: int, ready: bool) {
 	if s.running >= s.jobs {return 0, false}
 	for s.first_waiting < len(s.states) && s.states[s.first_waiting] != .Waiting {
 		s.first_waiting += 1
@@ -58,12 +63,20 @@ schedule_next :: proc(s: ^Schedule) -> (part: int, ok: bool) {
 		for need in s.after[i] {
 			if s.states[need] != .Passed {continue outer}
 		}
-		s.states[i] = .Running
-		s.running += 1
-		if i == s.first_waiting {s.first_waiting += 1}
 		return i, true
 	}
 	return 0, false
+}
+
+// The first waiting part whose needs all passed, now Running.
+schedule_next :: proc(s: ^Schedule) -> (part: int, ok: bool) {
+	s.started = true
+	next, ready := schedule_candidate(s)
+	if !ready {return 0, false}
+	s.states[next] = .Running
+	s.running += 1
+	if next == s.first_waiting {s.first_waiting += 1}
+	return next, true
 }
 
 // ok is false, and nothing changes, unless part is Running. A failure blocks all that waits

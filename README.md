@@ -374,6 +374,14 @@ and once for the sorted checked-in traces. The `traces` entry routes checked-in
 files to a registered replay. A nonzero program status fails the replay and
 Raven reports the child status and log path.
 
+`raven verify` shares a limit on active parts across checkouts. The default
+uses five eighths of the logical cores and budgets 3 GiB per slot, with a
+minimum of two and a maximum of 64. `--jobs` still caps one run.
+Set `RAVEN_VERIFY_SLOTS` to an integer from 1 through 1024 to override the
+shared limit. The slot directory defaults to `~/.cache/raven/verify-slots`.
+Set `RAVEN_VERIFY_SLOT_DIR` to an absolute path to use a different pool.
+Waiting is reported on stderr and excluded from part durations.
+
 ### Update a project with a coding agent
 
 Install Veil once per machine first. To keep one installation in a folder of
@@ -569,6 +577,13 @@ from those same bytes. A native build checks that the checked-in bindings match
 both the audited export types and the C prototypes. For an explicit Odin
 package, pass it to `build FILE ODIN_PACKAGE` or `run FILE ODIN_PACKAGE`.
 See [Lean drivers](docs/migration/lean-drivers.md#lean-bindings-and-native-builds).
+
+The audit checks kernel replay and rejects custom axioms, `sorry`,
+`native_decide`, `@[implemented_by]`, `@[extern]` and `@[csimp]`.
+Raven reuses the compiled audit after checking its bytes. It interprets the
+same Lean program if the native compiler or executable fails.
+`RAVEN_LEAN_AUDIT_DIR` overrides the default `~/.cache/raven/lean-audit`.
+Both shared directories can be deleted while no Raven command is using them.
 
 `proofs/Verified.lean` exports six functions, each with a theorem over the
 full input range: `raven_clamp` (UInt32), `raven_saturating_add_i32` (Int32,

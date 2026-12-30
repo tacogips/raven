@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "verify:tidy", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse", "test:build-reuse"]
+depends = ["verify:packages", "verify:tidy", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse", "test:build-reuse", "test:lean-audit"]
 run = [
   "python -B tests/java_free.py bin/raven verify",
   "python tests/build_paths.py",
@@ -100,6 +100,11 @@ run = "python -B tests/java_free.py python -B tests/stage3_quint_connect.py"
 depends = ["build:cli"]
 description = "Stage 4: Lean ABI generation, axiom audit, edge values and negative gates"
 run = "python tests/stage4_lean_abi.py"
+
+[tasks."test:lean-audit"]
+depends = ["build:cli"]
+description = "Lean audit in both forms, shared compiled audit, one audit per file, machine-wide verification slots and mutants"
+run = "python -B tests/java_free.py python -B tests/lean_audit.py"
 
 [tasks."test:contract"]
 depends = ["build:cli"]

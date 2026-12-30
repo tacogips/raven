@@ -52,7 +52,7 @@ def main() -> int:
     internal = json.loads(internal_path.read_text()) if internal_path and internal_path.is_file() else {}
     cfg = json.loads(os.environ.get("FAKE_CFG") or internal.get("FAKE_CFG", "{}"))
     entry = {"tool": name, "args": args}
-    env = {k: os.environ[k] for k in ("RAVEN_RUNNER_BIN", "LEAN_PATH") if k in os.environ}
+    env = {k: os.environ[k] for k in ("RAVEN_RUNNER_BIN", "LEAN_PATH", "RAVEN_AUDIT_LEAN_PATH") if k in os.environ}
     if env:
         entry["env"] = env
     mise_dir = cfg.get("mise_dir", os.environ.get("FAKE_MISE_DIR", "/fake mise/lean"))

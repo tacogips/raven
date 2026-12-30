@@ -732,3 +732,6 @@ module verify_schedule {
   val neverFull = running < JOBS
 }
 ```
+
+[Lean audit and shared slots](raven-lean-audit.md) adds a machine-wide queue in
+front of the existing per-run schedule and a private per-run Lean audit result store.

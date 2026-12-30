@@ -90,16 +90,20 @@ exit_code_of :: proc(state: os.Process_State) -> int {
 }
 
 // Environment of this process with KEY=VALUE pairs added or replaced.
-env_with :: proc(extra: []string) -> []string {
+env_with :: proc(extra: []string, removed: []string = nil) -> []string {
 	export_output()
 	current, _ := os.environ(context.allocator)
 	out := make([dynamic]string)
 	outer: for entry in current {
+		at := strings.index_byte(entry, '=')
+		if at < 0 {continue}
+		key := entry[:at]
+		for name in removed {
+			if key == name {continue outer}
+		}
 		for e in extra {
-			key := e[:strings.index_byte(e, '=')]
-			if strings.has_prefix(entry, key) && len(entry) > len(key) && entry[len(key)] == '=' {
-				continue outer
-			}
+			name := e[:strings.index_byte(e, '=')]
+			if key == name {continue outer}
 		}
 		append(&out, entry)
 	}

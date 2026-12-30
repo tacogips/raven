@@ -11,6 +11,7 @@ import "core:strings"
 import "core:sys/posix"
 import "core:time"
 import "../formal"
+import "../reuse"
 import q "../quint-odin"
 
 @(private = "file")
@@ -21,6 +22,8 @@ Running :: struct {
 	process: os.Process,
 	start:   time.Tick,
 	log:     string,
+	slot:    reuse.Slot,
+	borrowed_slot: bool,
 }
 
 @(private = "file")
@@ -32,6 +35,8 @@ Run :: struct {
 	running:  [dynamic]Running,
 	raven:    string,
 	odin_env: []string,
+	slots: Verify_Slots,
+	audits: string,
 	// lifetime: run_project owns reuse_state until the runner returns.
 	reuse_state: ^Verify_Reuse,
 }
@@ -158,8 +163,34 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 		copy(command, argv)
 		command[0] = program
 		desc := os.Process_Desc{command = command, stdin = null_in, stdout = log, stderr = log}
-		if len(step.env) > 0 {desc.env = env_with(step.env)}
+		extra, extra_err := make([dynamic]string, 0, len(step.env)+2)
+		if extra_err != nil {
+			os.close(null_in)
+			os.close(log)
+			return true, EXIT_FAILURE
+		}
+		defer delete(extra)
+		append(&extra, ..step.env)
+		slot_path := ""
+		if p.borrowed_slot {
+			slot_path = r.slots.inherited
+		} else if p.slot.lock != 0 {
+			slot_path = fmt.aprintf("%s/slot.%d", r.slots.pool.dir, p.slot.index)
+			if !reuse.slot_lend(p.slot, true) {
+				reuse.slot_release(&p.slot)
+				verify_slots_disable(&r.slots)
+				slot_path = ""
+			}
+		}
+		if slot_path != "" {append(&extra, strings.concatenate({"RAVEN_VERIFY_SLOT=", slot_path}))}
+		if r.audits != "" && program == r.raven && len(argv) > 1 && argv[1] == "lean" {
+			append(&extra, strings.concatenate({"RAVEN_AUDIT_RESULTS=", r.audits}))
+		}
+		if len(extra) > 0 {desc.env = env_with(extra[:])}
 		process, start_err := os.process_start(desc)
+		if p.slot.lock != 0 && !reuse.slot_lend(p.slot, false) {
+			append_log(p.log, "cannot reset the verification slot descriptor\n")
+		}
 		os.close(null_in)
 		os.close(log)
 		if start_err != nil {
@@ -203,7 +234,9 @@ report :: proc(r: ^Run, part: int, passed: bool) {
 }
 
 @(private = "file")
-finish_part :: proc(r: ^Run, p: Running, code: int) {
+finish_part :: proc(r: ^Run, p: ^Running, code: int) {
+	reuse.slot_release(&p.slot)
+	if p.borrowed_slot {r.slots.inherited_used = false}
 	passed := code == 0
 	r.results[p.part] = Part_Result{state = .Passed if passed else .Failed, code = code, seconds = time.duration_seconds(time.tick_since(p.start)), log = p.log}
 	formal.schedule_finish(&r.schedule, p.part, passed)
@@ -214,26 +247,34 @@ finish_part :: proc(r: ^Run, p: Running, code: int) {
 // Starts parts while the schedule allows it.
 @(private = "file")
 fill :: proc(r: ^Run) {
-	for {
-		part, ok := formal.schedule_next(&r.schedule)
-		if !ok {return}
-		p := Running{part = part, start = time.tick_now(), log = join_path(r.dirs[part], "log.txt")}
-		if !mkdir_p(r.dirs[part]) || !append_log(p.log, "") {
-			finish_part(r, p, EXIT_FAILURE)
+	r.slots.waiting = false
+	for formal.schedule_ready(&r.schedule) {
+		slot, borrowed, ready := verify_slot_take(&r.slots)
+		if !ready {
+			verify_slot_wait(&r.slots, true)
+			return
+		}
+		part, _ := formal.schedule_next(&r.schedule)
+		p := Running{part = part, start = time.tick_now(), log = join_path(r.dirs[part], "log.txt"),
+			slot = slot, borrowed_slot = borrowed}
+		if reserve(&r.running, len(r.running)+1) != nil || !mkdir_p(r.dirs[part]) || !append_log(p.log, "") {
+			finish_part(r, &p, EXIT_FAILURE)
 			continue
 		}
 		p.steps = part_steps(r.plan.parts[part], r.plan, r.dirs, part, r.raven, r.odin_env)
 		done, code := advance(r, &p)
 		if done {
-			finish_part(r, p, code)
+			finish_part(r, &p, code)
 		} else {
 			append(&r.running, p)
 		}
 	}
+	reuse.slot_leave(&r.slots.pool)
+	verify_slot_wait(&r.slots, false)
 }
 
 // The results in plan order; blocked parts have no log. ok is false after a lost child.
-run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify_Reuse) -> (results: []Part_Result, ok: bool) {
+run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify_Reuse, slot_count: int, inherited_slot: string) -> (results: []Part_Result, ok: bool) {
 	exe, exe_err := os.get_executable_path(context.allocator)
 	if exe_err != nil {
 		fail(EXIT_FAILURE, "cannot locate the running binary: %v", exe_err)
@@ -259,7 +300,14 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify
 		raven    = exe,
 		odin_env = reuse_state.odin_env,
 		reuse_state = reuse_state,
+		slots = verify_slots(slot_count, inherited_slot),
 	}
+	defer verify_slots_close(&r.slots)
+	audits := join_path(dir, "audits")
+	if os.make_directory(audits, {.Read_User, .Write_User, .Execute_User}) == nil {
+		r.audits = audits
+	}
+	defer if r.audits != "" {os.remove_all(r.audits)}
 	for runs, i in reuse_state.run_parts {
 		if !runs {
 			formal.schedule_preset(&r.schedule, i)
@@ -268,12 +316,22 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify
 	}
 	fill(&r)
 	for !formal.schedule_settled(r.schedule) {
-		if len(r.running) == 0 {
+		if len(r.running) == 0 && !r.slots.waiting {
 			fail(EXIT_FAILURE, "internal error: parts wait but none runs")
 			return r.results, false
 		}
 		status: i32
-		pid := posix.waitpid(-1, &status, {})
+		pid: posix.pid_t
+		if len(r.running) > 0 {
+			flags: posix.Wait_Flags
+			if r.slots.waiting {flags = {.NOHANG}}
+			pid = posix.waitpid(-1, &status, flags)
+		}
+		if pid == 0 && r.slots.waiting {
+			time.sleep(50*time.Millisecond)
+			fill(&r)
+			continue
+		}
 		if pid == -1 && posix.errno() == .EINTR {continue}
 		if pid == -1 {
 			fail(EXIT_FAILURE, "waiting for the children failed")
@@ -298,7 +356,7 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify
 		done, part_code := after_step(&r, &p, code)
 		if done {
 			unordered_remove(&r.running, at)
-			finish_part(&r, p, part_code)
+			finish_part(&r, &p, part_code)
 		} else {
 			r.running[at] = p
 		}

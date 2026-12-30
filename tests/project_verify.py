@@ -151,6 +151,8 @@ class Lab:
         home.mkdir(exist_ok=True)
         base.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), RAVEN_BUILD_ROOT=str(scratch / "builds"), RAVEN_TOOL_LEAN=self.tools["lean"], GIT_CONFIG_GLOBAL=os.devnull)
         base["RAVEN_VERIFY_FRESH"] = "1"
+        base["RAVEN_VERIFY_SLOT_DIR"] = str(scratch / "verify-slots")
+        base["RAVEN_VERIFY_SLOTS"] = "12"
         self.env = base
         fakes = scratch / "fakes"
         fakes.mkdir(exist_ok=True)
