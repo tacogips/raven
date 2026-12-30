@@ -50,4 +50,3 @@ veil_lock :: proc(path: string, exclusive, create, wait: bool) -> (Veil_Lock, bo
 veil_unlock :: proc(lock: Veil_Lock) {
 	posix.close(posix.FD(lock))
 }
-

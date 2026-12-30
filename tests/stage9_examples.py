@@ -69,7 +69,6 @@ class Mutant:
     theorem: str  # this theorem of the unchanged proof file must fail
     replay_pattern: str  # the native mutant must fail replay with this diagnostic
     regression: str
-    verify_steps: int
 
 
 @dataclass
@@ -81,7 +80,6 @@ class Example:
     spec_main: str
     proofs: str
     max_steps: int
-    invariants: list[str]
     witnesses: list[tuple[str, str, str]]  # (invariant, trace prefix, marker the trace must contain)
     random_traces: int
     random_steps: int
@@ -117,10 +115,6 @@ TAB = Example(
     spec_main="tab_focus_spec",
     proofs="proofs/TabFocusProofs.lean",
     max_steps=4,
-    invariants=(
-        "no_overflow focus_valid closed_tab_never_focused focus_total stale_completion_ignored "
-        "epoch_monotone epochs_fresh closed_is_blank state_in_range"
-    ).split(),
     witnesses=[
         ("never_ready", "ready_", '"Tab_Status_Ready"'),
         ("never_stale_dropped", "stale_", '"Complete"'),
@@ -137,7 +131,6 @@ TAB = Example(
             "stale_completion_is_noop",
             r"field st\.tab[0-2]\.status: expected",
             "tests/regression/tab_forget_request_epoch.itf.json",
-            4,
         ),
         Mutant(
             "close_loses_focus",
@@ -147,7 +140,6 @@ TAB = Example(
             "close_updates_focus_safely",
             r"field st\.active: expected",
             "tests/regression/tab_close_loses_focus.itf.json",
-            4,
         ),
     ],
 )
@@ -160,10 +152,6 @@ LAYOUT = Example(
     spec_main="bounded_layout_spec",
     proofs="proofs/BoundedLayoutProofs.lean",
     max_steps=2,
-    invariants=(
-        "no_underflow fits_viewport collapsed_is_zero focused_pane_visible main_always_visible "
-        "main_keeps_minimum bounds_respected viewport_tracks state_in_range"
-    ).split(),
     witnesses=[
         ("never_inspector_visible", "inspector_", '"Toggle"'),
         ("never_hidden_by_resize", "hidden_", '"Resize"'),
@@ -180,7 +168,6 @@ LAYOUT = Example(
             "need_toNat",
             r"field st\.",
             "tests/regression/layout_drop_gaps.itf.json",
-            2,
         ),
     ],
 )

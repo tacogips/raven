@@ -1,12 +1,12 @@
 """Acceptance tests of `raven verify` in a project (docs/migration/raven-verify.md, section 9).
 
-  python -B tests/project_verify.py            cases P1-P13 and P15, then the mutation controls
+  python -B tests/project_verify.py            cases P1-P13 and P15-P19, then the mutation controls
   python -B tests/project_verify.py replay     scheduler model replay, then its coverage (P14)
   python -B tests/project_verify.py coverage   the consumer of `replay`; reads RAVEN_TRACE_DIR
   python -B tests/project_verify.py cases P2 M4  only the named ones
 
 Run from the repository root with bin/raven built. Expected values are literals from the rules of
-the design, never output of `raven verify`. Independent cases run in at most three workers, each
+the design, never output of `raven verify`. Independent cases run in at most two workers, each
 in its own scratch project below .raven with a space in its path.
 """
 
@@ -30,7 +30,7 @@ from _port_base_common import veil_home
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / "bin/raven"
 TIMEOUT = 1800
-WORKERS = 3
+WORKERS = 2
 MODEL = "specs/verify_schedule.qnt"
 ATTRIBUTE = "-custom-attribute:raven_checked,raven_wrap"
 
@@ -60,7 +60,10 @@ cfg = json.loads(os.environ.get("FAKE_CFG") or "{}")
 log = os.environ["FAKE_LOG"]
 env = {k: v for k, v in os.environ.items() if k.startswith("RAVEN_LEAN_") or k == "LEAN_PATH"}
 fd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-os.write(fd, (json.dumps({"tool": name, "args": args, "env": env}) + "\n").encode())
+entry = {"tool": name, "args": args, "env": env}
+if name == "runner":
+    entry["program"] = sys.argv[0]
+os.write(fd, (json.dumps(entry) + "\n").encode())
 os.close(fd)
 line = " ".join([name, *args])
 for key, value in cfg.get("fail", {}).items():
@@ -311,7 +314,7 @@ def p1(lab: Lab) -> None:
     r = lab.run(["verify", "--list"], project)
     require(r.returncode == 0, shown(r))
     require(r.stdout.startswith(REAL_INVENTORY), "inventory differs:\n" + r.stdout)
-    r = lab.run(["verify"], project)
+    r = lab.run(["verify", "--jobs", "1"], project)
     require(r.returncode == 0, shown(r))
     require("raven verify: 33 passed, 0 failed, 0 blocked, 0 unresolved, 0 skipped\n" in r.stdout, shown(r))
     require(not leftovers(lab, project), f"left over: {leftovers(lab, project)}")
@@ -338,7 +341,7 @@ def p2(lab: Lab) -> None:
         change_line(project / name, prefix)
     # The bindings, one extraction and one decoder, and what is built on them.
     selection = ["lean-odin", "specs/extracted/tab_focus.qnt", "examples/gate_controller/replay/raven.model.json"]
-    r = lab.run(["verify", *selection], project)
+    r = lab.run(["verify", "--jobs", "1", *selection], project)
     require(r.returncode == 1, shown(r))
     failed = sorted(re.findall(r"^failed (.+?): exit", r.stdout, re.M))
     require(failed == [
@@ -361,7 +364,7 @@ def p2(lab: Lab) -> None:
         require(done.returncode == 0 and "updated " in done.stdout, command + "\n" + shown(done))
     for name, data in originals.items():
         require((project / name).read_bytes() == data, f"{name} differs from the original after renewal")
-    r = lab.run(["verify", *selection], project)
+    r = lab.run(["verify", "--jobs", "1", *selection], project)
     require(r.returncode == 0, shown(r))
     again = lab.run(["lean", "bindings", "--all"], project)
     require(again.returncode == 0 and again.stdout == "current lean-odin/lean.odin\n", shown(again))
@@ -378,7 +381,8 @@ def p15(lab: Lab) -> None:
             shutil.copyfile(ROOT / item, target)
     r = lab.run(["init"], project)
     require(r.returncode == 0, shown(r))
-    r = lab.run(["verify", "examples/bounded_layout"], project, dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
+    r = lab.run(["verify", "--jobs", "1", "examples/bounded_layout"], project,
+                dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
     require(r.returncode == 0, shown(r))
     run_dir = computed_output(project, lab.env["RAVEN_BUILD_ROOT"]) / leftovers(lab, project)[0]
     replays = [p / "log.txt" for p in run_dir.iterdir() if p.name.endswith("-replay")]
@@ -650,13 +654,13 @@ def p12(lab: Lab) -> None:
     require(r.returncode == 1 and "git ls-files" in r.stderr and "proof " not in r.stdout, shown(r))
 
 
-def p16(lab: Lab) -> None:
+def p18(lab: Lab) -> None:
     from veil_cli import Lab as VeilLab
 
     with tempfile.TemporaryDirectory(prefix="raven-veil-project-", dir="/tmp") as directory:
         link = Path(directory) / "fixture"
         link.symlink_to(lab.scratch, target_is_directory=True)
-        veil = VeilLab(link / "p16", binary=lab.raven)
+        veil = VeilLab(link / "p18", binary=lab.raven)
         write(veil.project / "model.qnt", model("model", "  val other = false\n"))
         write(veil.project / "raven.json", json.dumps({"version": 1, "models": {
             "model.qnt": {"verify": ["safe", "other"]},
@@ -702,6 +706,422 @@ def p13(lab: Lab) -> None:
         (traps / name).chmod(0o755)
     r = lab.fake_run(["verify"], project, extra={"PATH": f"{traps}{os.pathsep}{lab.env['PATH']}"})
     require(r.returncode == 0 and not seen.exists(), shown(r))
+
+
+# ------------------------------------------------------------------ explicitly registered custom replays
+
+RECEIPT_REPLAY = "tests/web_editor/receipt_replay"
+RECEIPT_MODEL = "specs/receipt.qnt"
+RECEIPT_CASES = ["cases/a.itf.json", "cases/b.itf.json"]
+RECEIPT_MARKER = ".receipt-argv"
+RECEIPT_ITF = '{"vars":["x"],"states":[{"x":{"#bigint":"0"}}]}'
+PROJECT_DEFINE = "-define:PROJECT=true"
+RECEIPT_DEFINE = "-define:RECEIPT=true"
+SMALL_SIMULATION = {"samples": 2, "traces": 1, "steps": 2}
+
+RECEIPT_RUNNER = r'''
+package main
+
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+
+#assert(#config(PROJECT, false))
+#assert(#config(RECEIPT, false))
+FAIL_AFTER_DECODE :: #config(FAIL_AFTER_DECODE, false)
+
+record_args :: proc() -> bool {
+    data, encode_err := json.marshal(os.args)
+    if encode_err != nil {return false}
+    defer delete(data)
+    marker, open_err := os.open(".receipt-argv", {.Write, .Create, .Append}, os.Permissions_Default_File)
+    if open_err != nil {return false}
+    _, write_err := os.write_string(marker, fmt.tprintf("%s\n", string(data)))
+    close_err := os.close(marker)
+    return write_err == nil && close_err == nil
+}
+
+check_trace :: proc(path: string) -> string {
+    data, read_err := os.read_entire_file(path, context.allocator)
+    if read_err != nil {return "receipt unreadable trace"}
+    defer delete(data)
+    decoded, decode_err := json.parse(data, spec = .JSON)
+    if decode_err != nil {return "receipt malformed JSON"}
+    defer json.destroy_value(decoded)
+    trace, is_object := decoded.(json.Object)
+    if !is_object {return "receipt invalid trace object"}
+    vars, is_array := trace["vars"].(json.Array)
+    if !is_array || len(vars) != 1 {return "receipt invalid vars"}
+    name, is_name := vars[0].(string)
+    if !is_name || name != "x" {return "receipt invalid vars"}
+    states, has_states := trace["states"].(json.Array)
+    if !has_states || len(states) == 0 {return "receipt missing states"}
+    for state in states {
+        row, is_row := state.(json.Object)
+        if !is_row {return "receipt invalid state"}
+        x, is_bigint := row["x"].(json.Object)
+        if !is_bigint {return "receipt invalid bigint"}
+        value, is_string := x["#bigint"].(string)
+        if !is_string {return "receipt invalid bigint"}
+        if value != "0" {return "receipt wrong x"}
+    }
+    return ""
+}
+
+main :: proc() {
+    if !record_args() {
+        fmt.eprintln("receipt cannot write argv marker")
+        os.exit(6)
+    }
+    if len(os.args) < 2 {
+        fmt.eprintln("receipt missing trace arguments")
+        os.exit(7)
+    }
+    for path in os.args[1:] {
+        if reason := check_trace(path); reason != "" {
+            fmt.eprintfln("%s: %s", reason, path)
+            os.exit(7)
+        }
+    }
+    when FAIL_AFTER_DECODE {
+        fmt.eprintln("receipt deliberate failure after decode")
+        os.exit(13)
+    }
+}
+'''
+
+
+def receipt_config() -> dict:
+    return {
+        "version": 1,
+        "odin_flags": [PROJECT_DEFINE],
+        "models": {RECEIPT_MODEL: dict(SMALL_SIMULATION)},
+        "replays": {RECEIPT_REPLAY: {"models": [RECEIPT_MODEL], "flags": [RECEIPT_DEFINE]}},
+    }
+
+
+def receipt_project(lab: Lab, name: str, source: str = RECEIPT_RUNNER,
+                    main_file: str = "main.odin") -> Path:
+    project = lab.project(name)
+    files(project, {RECEIPT_MODEL: model("receipt"), f"{RECEIPT_REPLAY}/{main_file}": source})
+    return project
+
+
+def receipt_cases(project: Path) -> None:
+    for path in reversed(RECEIPT_CASES):
+        write(project / path, RECEIPT_ITF)
+
+
+def inventory(result) -> list[str]:
+    return [line for line in result.stdout.splitlines() if not line.startswith(("raven verify:", "note:"))]
+
+
+def receipt_run(lab: Lab, project: Path, operand: str, generated: bool,
+                checked: bool, status: int = 0):
+    marker = project / RECEIPT_MARKER
+    marker.unlink(missing_ok=True)
+    before = set(leftovers(lab, project))
+    r = lab.run(["verify", "--jobs", "1", operand], project, dict(lab.env, RAVEN_KEEP_TEST_SCRATCH="1"))
+    require(r.returncode == status and marker.is_file(), shown(r))
+    created = set(leftovers(lab, project)) - before
+    require(len(created) == 1, f"verification directories: {created}\n{shown(r)}")
+    run = computed_output(project, lab.env["RAVEN_BUILD_ROOT"]) / next(iter(created))
+    binaries = list(run.glob("*-build/runner"))
+    model_parts = list(run.glob("*-model"))
+    traces = list(run.glob("*-model/random/*.itf.json"))
+    require(len(binaries) == 1 and len(model_parts) == len(traces) == int(generated),
+            f"{binaries=}, {model_parts=}, {traces=}\n{shown(r)}")
+    runner = str(binaries[0])
+    expected = []
+    if generated:
+        expected.append([runner, str(traces[0])])
+    if checked:
+        expected.append([runner, *RECEIPT_CASES])
+    invoked = [json.loads(line) for line in marker.read_text().splitlines()]
+    require(sorted(invoked) == sorted(expected), f"{invoked=}\n{expected=}\n{shown(r)}")
+    return r, run
+
+
+def p16(lab: Lab) -> None:
+    project = receipt_project(lab, "p16")
+    receipt_cases(project)
+    files(project, {
+        ".gitignore": "cases/ignored.itf.json\n",
+        "cases/ignored.itf.json": "{",
+        "cases/skip.itf.json": "{",
+        "tools/main.odin": "package main\nmain :: proc() {}\n",
+    })
+    config = receipt_config()
+    config["traces"] = {"cases": RECEIPT_REPLAY}
+    config["skip"] = {"cases/skip.itf.json": "deliberately invalid trace"}
+    write(project / "raven.json", json.dumps(config))
+    r = lab.fake_run(["verify", "--list"], project, extra={
+        "PATH": f"{lab.fakes}{os.pathsep}{lab.env['PATH']}",
+        "RAVEN_BUILD_ROOT": str(project.parent / "list-builds"),
+    })
+    require(r.returncode == 0 and inventory(r) == [
+        f"build        {RECEIPT_REPLAY}",
+        f"model        {RECEIPT_MODEL} (simulate 2x2)",
+        f"replay       {RECEIPT_REPLAY} ({RECEIPT_MODEL})",
+        f"replay       {RECEIPT_REPLAY} (2 checked-in traces)",
+        "skipped      cases/skip.itf.json: deliberately invalid trace",
+    ] and "4 parts, 1 skipped, 0 unresolved" in r.stdout, shown(r))
+    require(not calls(project) and not any((project / name).exists() for name in (
+        RECEIPT_MARKER, ".raven", "_apalache-out", "../list-builds"
+    )), "verify --list ran a tool or wrote build storage")
+
+    receipt_run(lab, project, RECEIPT_REPLAY, generated=True, checked=True)
+    wrong = RECEIPT_CASES[1]
+    write(project / wrong, RECEIPT_ITF.replace('"0"', '"9"'))
+    r, _ = receipt_run(lab, project, "cases", generated=False, checked=True, status=1)
+    label = f"replay {RECEIPT_REPLAY}"
+    require(f"failed {label}: exit 7," in r.stdout, shown(r))
+    require(f"receipt wrong x: {wrong}\n" in logs(project, r).get(label, ""), shown(r))
+    write(project / wrong, RECEIPT_ITF)
+    receipt_run(lab, project, "cases", generated=False, checked=True)
+
+    config["replays"][RECEIPT_REPLAY]["flags"].append("-define:FAIL_AFTER_DECODE=true")
+    write(project / "raven.json", json.dumps(config))
+    r, _ = receipt_run(lab, project, RECEIPT_MODEL, generated=True, checked=False, status=1)
+    require(f"failed {label}: exit 13," in r.stdout, shown(r))
+    require("receipt deliberate failure after decode\n" in logs(project, r).get(label, ""), shown(r))
+
+
+def rejected_replay(lab: Lab, project: Path, config: dict, diagnostic: str,
+                    operand: str = ".", extra_diagnostic: str = "", exact: bool = False) -> None:
+    write(project / "raven.json", json.dumps(config))
+    for args in (["verify", "--list"], ["verify", operand]):
+        r = lab.fake_run(args, project)
+        require(r.returncode == 2 and diagnostic in r.stderr and extra_diagnostic in r.stderr, shown(r))
+        if exact:
+            require(r.stderr == f"raven: raven.json: {diagnostic}\n", shown(r))
+        require(not r.stdout and not calls(project) and not (project / ".raven").exists(), shown(r))
+        require(not (project / RECEIPT_MARKER).exists(), "a rejected replay ran")
+
+
+def receipt_registration(lab: Lab) -> None:
+    runner, machine = RECEIPT_REPLAY, RECEIPT_MODEL
+    no_program = f"{runner}: replays names no replay program"
+
+    project = receipt_project(lab, "p17 trace routing only")
+    receipt_cases(project)
+    rejected_replay(lab, project, {"version": 1, "traces": {"cases": runner}},
+                    f"{RECEIPT_CASES[0]}: traces names no replay program: {runner}",
+                    extra_diagnostic=f"{RECEIPT_CASES[1]}: traces names no replay program: {runner}")
+
+    nearby = runner + "/nearby.qnt"
+    source = RECEIPT_RUNNER + "// " + nearby + "\n"
+    project = receipt_project(lab, "p17 no opt-in", source)
+    r = lab.fake_run(["verify", "--list", runner], project)
+    require(r.returncode == 1 and f"nothing to verify under {runner}" in r.stderr and not calls(project), shown(r))
+    (project / machine).unlink()
+    write(project / nearby, model("nearby"))
+    r = lab.fake_run(["verify", "--list"], project)
+    require(r.returncode == 0 and inventory(r) == [f"model        {nearby} (simulate 1000x60)"]
+            and not calls(project), shown(r))
+    write(project / runner / "unmapped.itf.json", RECEIPT_ITF)
+    r = lab.fake_run(["verify", "--list"], project)
+    require(r.returncode == 1 and inventory(r) == [
+        f"model        {nearby} (simulate 1000x60)",
+        f"unresolved   {runner}: traces that no replay program is known for; say it under traces in raven.json",
+    ] and not calls(project), shown(r))
+
+    for entry in ({}, {"flags": [RECEIPT_DEFINE]}, {"models": []}):
+        project = receipt_project(lab, "p17 empty opt-in", source)
+        write(project / nearby, model("nearby"))
+        rejected_replay(lab, project, {"version": 1, "replays": {runner: entry}}, no_program)
+
+    main = f"{runner}/main.odin"
+    lookalike = 'package receipt\n// package main\nlabel :: "package main"\n'
+    for name, path, source, ignored, skipped in (
+        ("library", "main.odin", "package receipt\n", "", ""),
+        ("lookalike", "main.odin", lookalike, "", ""),
+        ("test only", "main_test.odin", RECEIPT_RUNNER, "", ""),
+        ("ignored main", "main.odin", RECEIPT_RUNNER, main, ""),
+        ("skipped main", "main.odin", RECEIPT_RUNNER, "", main),
+        ("skipped directory", "main.odin", RECEIPT_RUNNER, "", runner),
+        ("nested main", "nested/main.odin", RECEIPT_RUNNER, "", ""),
+        ("empty directory", "", "", "", ""),
+    ):
+        project = receipt_project(lab, f"p17 {name}", source, path or "main.odin")
+        if not path:
+            (project / main).unlink()
+        config = receipt_config()
+        if ignored:
+            write(project / ".gitignore", ignored + "\n")
+        if skipped:
+            config["skip"] = {skipped: "registration boundary"}
+        rejected_replay(lab, project, config, no_program)
+
+    project = receipt_project(lab, "p17 invalid paths")
+    for replay, model_path, diagnostic in (
+        ("missing", machine, "no such directory: missing"),
+        (main, machine, f"no such directory: {main}"),
+        (runner, "specs/missing.qnt", "no such file: specs/missing.qnt"),
+        (runner, "specs", "no such file: specs"),
+        (str(project / runner), machine, "not a path below the root"),
+        (runner, "../receipt.qnt", "not a path below the root"),
+        ("tests/../tests/web_editor/receipt_replay", machine, "not a path below the root"),
+        (runner, str(project / machine), "not a path below the root"),
+    ):
+        config = {"version": 1, "replays": {replay: {"models": [model_path]}}}
+        rejected_replay(lab, project, config, diagnostic)
+
+    bad = "specs/bad.qnt"
+    for name, source, ignored, skipped, models in (
+        ("typecheck only", "module bad { val answer = 42 }\n", False, False, [bad]),
+        ("ignored model", model("bad"), True, False, [bad]),
+        ("skipped model", model("bad"), False, True, [bad]),
+        ("partly valid models", "module bad { val answer = 42 }\n", False, False, [machine, bad]),
+    ):
+        project = receipt_project(lab, f"p17 {name}")
+        write(project / bad, source)
+        config = receipt_config()
+        config["replays"][runner]["models"] = models
+        if ignored:
+            write(project / ".gitignore", bad + "\n")
+        if skipped:
+            config["skip"] = {bad: "registration boundary"}
+        receipt_cases(project)
+        config["traces"] = {"cases": runner}
+        rejected_replay(lab, project, config, f"{runner}: replays names no state machine: {bad}",
+                        operand=machine, exact=True)
+
+    project = receipt_project(lab, "p17 invalid fields")
+    (project / "cases").mkdir()
+    for fields, diagnostic in (
+        ({"traces": {"cases": runner}}, "traces names no checked-in trace"),
+        ({"replays": {runner: {"models": [machine], "command": "ignored"}}}, 'unknown key "command"'),
+        ({"replays": {runner: {"models": machine}}}, "expected an array of strings"),
+    ):
+        rejected_replay(lab, project, receipt_config() | fields, diagnostic)
+
+    project = receipt_project(lab, "p17 imports only in tests")
+    write(project / runner / "import_test.odin", RUNNER)
+    skip = f"skipped      {runner}: imports quint-odin but is no program; raven verify runs no odin test"
+    model_row = f"model        {machine} (simulate 2x2)"
+    plan = [f"build        {runner}", model_row, f"replay       {runner} ({machine})"]
+    config = receipt_config()
+    for entry, expected in (({}, [model_row, skip]), (config["replays"], plan)):
+        write(project / "raven.json", json.dumps(config | {"replays": entry}))
+        r = lab.fake_run(["verify", "--list"], project)
+        require(r.returncode == 0 and inventory(r) == expected and not calls(project), shown(r))
+
+    project = receipt_project(lab, "p17 implicit import", RUNNER + f"// {machine}\n")
+    write(project / "lib/decoder.odin", RUNNER.replace("package main", "package decoder"))
+    library_skip = skip.replace(runner, "lib")
+    for entry in ({}, {runner: {"flags": [RECEIPT_DEFINE]}}, config["replays"]):
+        write(project / "raven.json", json.dumps(config | {"replays": entry}))
+        r = lab.fake_run(["verify", "--list"], project)
+        require(r.returncode == 0 and inventory(r) == [*plan, library_skip] and not calls(project), shown(r))
+
+
+def receipt_selection(lab: Lab) -> None:
+    runner, machine = RECEIPT_REPLAY, RECEIPT_MODEL
+    other_model = "specs/return_items.qnt"
+    foreign_runner, foreign_model = "tools/foreign_replay", "specs/foreign.qnt"
+    foreign_trace = "foreign/input.itf.json"
+    project = receipt_project(lab, "p17 selection")
+    files(project, {
+        other_model: model("return_items"),
+        foreign_model: model("foreign"),
+        f"{foreign_runner}/main.odin": RECEIPT_RUNNER,
+        foreign_trace: RECEIPT_ITF,
+    })
+    receipt_cases(project)
+    config = receipt_config()
+    config["models"].update({other_model: SMALL_SIMULATION, foreign_model: SMALL_SIMULATION})
+    config["replays"][runner]["models"].append(other_model)
+    config["replays"][foreign_runner] = {"models": [foreign_model], "flags": ["-define:FOREIGN=true"]}
+    config["traces"] = {"cases": runner, "foreign": foreign_runner}
+    write(project / "raven.json", json.dumps(config))
+    env_define = "-define:ENVIRONMENT=true"
+
+    for operand, package, models, checked in (
+        (runner, runner, [machine, other_model], RECEIPT_CASES),
+        (machine, runner, [machine], []),
+        ("cases", runner, [], RECEIPT_CASES),
+        (RECEIPT_CASES[0], runner, [], RECEIPT_CASES),
+        (foreign_runner, foreign_runner, [foreign_model], [foreign_trace]),
+    ):
+        expected = [f"build        {package}"]
+        expected.extend(f"model        {m} (simulate 2x2)" for m in models)
+        expected.extend(f"replay       {package} ({m})" for m in models)
+        if checked:
+            description = "2 checked-in traces" if len(checked) == 2 else "1 checked-in trace"
+            expected.append(f"replay       {package} ({description})")
+        r = lab.fake_run(["verify", "--list", operand], project)
+        require(r.returncode == 0 and inventory(r) == expected and not calls(project), shown(r))
+
+        r = lab.fake_run(["verify", "--jobs", "1", operand], project, extra={
+            "RAVEN_ODIN_FLAGS": env_define, "RAVEN_KEEP_TEST_SCRATCH": "1",
+        })
+        require(r.returncode == 0, shown(r))
+        builds = [c["args"] for c in calls(project, "odin") if c["args"][:1] == ["build"]]
+        require(len(builds) == 1 and builds[0][2].startswith("-out:"), str(builds))
+        out = builds[0][2][5:]
+        require(builds[0] == ["build", package, f"-out:{out}", "-o:none", ATTRIBUTE,
+                              env_define, PROJECT_DEFINE, *config["replays"][package]["flags"]], str(builds))
+        require((project / out).is_file(), out)
+        generated = [c["args"] for c in calls(project, "quint") if "--out-itf" in c["args"]]
+        require([a[1] for a in generated] == models, str(generated))
+        groups = []
+        for args in generated:
+            path = args[args.index("--out-itf") + 1].replace("{seq}", "0")
+            require((project / path).is_file(), path)
+            groups.append([path])
+        require(len({group[0] for group in groups}) == len(models), str(groups))
+        if checked:
+            groups.append(checked)
+        invocations = [[c["program"], *c["args"]] for c in calls(project, "runner")]
+        require(sorted(invocations) == sorted([[out, *group] for group in groups]),
+                f"{invocations=}\n{out=}\n{groups=}\n{shown(r)}")
+
+
+def p17(lab: Lab) -> None:
+    receipt_registration(lab)
+    receipt_selection(lab)
+
+
+def p19(lab: Lab) -> None:
+    project = receipt_project(lab, "p19 imported replay harness")
+    machine = RECEIPT_MODEL
+    library = project / "specs/receipt_machine.qnt"
+    write(project / machine, 'module receipt_harness { import receipt_machine.* from "./receipt_machine" }\n')
+    config = receipt_config()
+    entry = config["models"][machine]
+    entry.update(main="receipt_harness", init="boot", step="stay", verify=["checked"], refute=["neverZero"])
+
+    for expression, exit_code, verdict in (
+        ("[0][x] == 0", 0, "holds checked: veil, 1 state"),
+        ("x != 0", 1, "violated checked: veil"),
+        ("[0][x + 1] == 0", 3, "undefined value (nth in checked)"),
+    ):
+        write(library, f"""module receipt_machine {{
+  var x: int
+  action boot = x' = 0
+  action stay = x' = x
+  invariant checked = {expression}
+  val simulationSafe = x == 0
+  val neverZero = x != 0
+}}
+""")
+        if exit_code:
+            # Keep sampling valid so the check's verdict is independent of simulation.
+            entry["invariant"] = "simulationSafe"
+        write(project / "raven.json", json.dumps(config))
+        r, run = receipt_run(lab, project, machine, generated=True, checked=False, status=int(exit_code != 0))
+        check_path, = run.glob("*-check/log.txt")
+        refute_path, = run.glob("*-refute/log.txt")
+        model_path, = run.glob("*-model/log.txt")
+        check_log, refute_log, model_log = (path.read_text() for path in (check_path, refute_path, model_path))
+        simulation = "simulationSafe" if exit_code else "checked"
+        require(f"--main receipt_harness --init boot --step stay --invariant {simulation}" in model_log, model_log)
+        require("--backend rust" in model_log, model_log)
+        require("violated neverZero: simulator" in refute_log, refute_log)
+        require(verdict in check_log, check_log)
+        if exit_code:
+            require(f"failed check {machine}: exit {exit_code}, log " in r.stdout, shown(r))
 
 
 # ------------------------------------------------------------------ the model (P14)
@@ -838,7 +1258,9 @@ def unchanged(lab: Lab) -> None:
         case(control)
 
 
-CASES = {f.__name__.upper(): f for f in (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16)}
+CASES = {f.__name__.upper(): f for f in (
+    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16, p17, p18, p19,
+)}
 MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8)}}
 
 

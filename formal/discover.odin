@@ -415,7 +415,13 @@ model_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 				has_init, has_step := has(m.actions, cfg.init), has(m.actions, cfg.step)
 				simulate = has_init && has_step && has(m.values, cfg.invariant)
 				if has_init && has_step && !simulate {
-					unresolved(w, s.path, cat(w.allocator, "has init and step but no invariant ", cfg.invariant) or_return) or_return
+					reason: string
+					if c.invariant == "" {
+						reason = default_invariant_hint(w.allocator, s.path, cfg.invariant, m.values) or_return
+					} else {
+						reason = cat(w.allocator, MISSING_INVARIANT_PREFIX, cfg.invariant) or_return
+					}
+					unresolved(w, s.path, reason) or_return
 					continue
 				}
 			}

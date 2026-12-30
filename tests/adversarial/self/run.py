@@ -25,6 +25,7 @@ Groups
 """
 
 import concurrent.futures
+import importlib.util
 import hashlib
 import json
 import os
@@ -37,6 +38,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+_lean_path_spec = importlib.util.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+_lean_path = importlib.util.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
+
 WORK = ROOT / ".raven" / "self" / "adversarial"
 LOGS = WORK / "logs"
 RESULTS = WORK / "results"
@@ -53,26 +64,36 @@ CHECKS: list[dict] = []
 
 # ----------------------------------------------------------------------------- plumbing
 
-def lean_bin_dir() -> str:
-    """The directory mise exposes on PATH, with only the configured tools."""
+def lean_distribution() -> str:
+    """The mise-installed Lean (a bare `lean` may be an elan shim without a toolchain)."""
     try:
-        proc = subprocess.run(["mise", "which", "lean"], cwd=ROOT,
+        proc = subprocess.run(["mise", "where", "github:leanprover/lean4"], cwd=ROOT,
                               capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    path = Path(proc.stdout.strip())
-    return str(path.parent) if proc.returncode == 0 and path.is_file() else ""
+    distribution = proc.stdout.strip()
+    if proc.returncode == 0 and distribution and (Path(distribution) / "bin" / "lean").exists():
+        return distribution
+    return ""
 
 
-LEAN_BIN = lean_bin_dir()
+def prepare_lean_tool_path() -> str | None:
+    env = dict(os.environ)
+    _lean_path.pin_lean_path(env, lean_distribution(), ROOT)
+    return env.get("PATH")
+
+
+LEAN_TOOL_PATH = prepare_lean_tool_path()
 
 
 def run(name: str, argv: list[str], *, cwd: Path = ROOT, env_extra: dict | None = None,
         timeout: int = 3000) -> tuple[int, str]:
     LOGS.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    if LEAN_BIN:
-        env["PATH"] = LEAN_BIN + os.pathsep + env.get("PATH", "")
+    if LEAN_TOOL_PATH is None:
+        env.pop("PATH", None)
+    else:
+        env["PATH"] = LEAN_TOOL_PATH
     if env_extra:
         env.update(env_extra)
     if cwd.resolve().parent == SHADOWS.resolve():

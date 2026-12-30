@@ -487,8 +487,8 @@ Expected values come from the repository files, Python's `hashlib` and
 - U7 `publish_tree`: publish, reuse, changed file, missing file, extra `.odin`.
 - U8 SHA-256 of `""` and `"abc"` against the published constants.
 
-`tests/init_run.py` (independent cases in at most three workers, each with its
-own temporary project whose path contains a space):
+`tests/init_run.py` runs independent cases in at most two workers. Each case
+has its own temporary project whose path contains a space.
 
 - I1 fresh project without git: exact stdout of section 3; each file equals the
   repository file; hashes in the manifest equal `hashlib`; second run says up to
@@ -539,9 +539,9 @@ must pass first.
 - M2 remove the second read in `apply_step`: the replay reports a mismatch after
   an edit, and U4 fails.
 - M3 `decide` returns Update for unrecorded content: U1 and U4 fail.
-- M4 the model without the intent, and M5 without the second read: TLC reports a
-  violation of `safe`. The controls `neverReady` and `neverRefused` must be
-  violated too.
+- M4 removes the intent and M5 removes the second read. Veil must report a
+  violation of `safe` for both. Refutation must find a counterexample for
+  each of the mutants and the `neverReady` and `neverRefused` controls.
 
 Run the mutants and the model controls in the same bounded pool.
 
@@ -553,9 +553,9 @@ depends = ["build:cli"]
 description = "raven init: embedded support, publication model, native replay, old layouts and mutants"
 run = [
   "odin test support -vet -o:none -out:.raven/init-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-  "bin/raven quint verify specs/init_publish.qnt --backend tlc --invariant safe",
-  "python -B tests/init_run.py replay",
-  "python -B tests/init_run.py",
+  "python -B tests/java_free.py bin/raven quint verify specs/init_publish.qnt --invariant safe",
+  "python -B tests/java_free.py python -B tests/init_run.py replay",
+  "python -B tests/java_free.py python -B tests/init_run.py",
 ]
 ```
 
@@ -597,7 +597,7 @@ byte, and other work may be pushed at the same time.
    `defer`. Then write U1 to U8. Tests create their directories with
    `os.make_directory_temp` below `.raven` and remove them.
 4. Copy appendix A to `specs/init_publish.qnt` and run
-   `bin/raven quint verify specs/init_publish.qnt --backend tlc --invariant safe`.
+   `bin/raven quint verify specs/init_publish.qnt --invariant safe`.
 5. Write `tests/init/replay/main.odin` with `q.Model` (compare `replay/main.odin`,
    import `../../../quint-odin` and `../../../support`). The state owns one
    directory made below `.raven` and an arena. Release `v` ships `a.odin` with

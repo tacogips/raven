@@ -22,6 +22,7 @@ Steps
 """
 
 import concurrent.futures
+import importlib.util
 import json
 import os
 import re
@@ -249,9 +250,27 @@ def run_fixture(name: str, src: str) -> tuple[str, bool, str]:
 
 # ------------------------------------------------------------------------- main
 
+_lean_path = None
+
+
+def load_local_module(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    bytecode = sys.dont_write_bytecode
+    try:
+        sys.dont_write_bytecode = True
+        spec.loader.exec_module(module)
+    finally:
+        sys.dont_write_bytecode = bytecode
+    return module
+
+
 def main() -> int:
-    lean = subprocess.check_output(["mise", "which", "lean"], text=True).strip()
-    os.environ["PATH"] = str(Path(lean).parent) + os.pathsep + os.environ["PATH"]
+    global _lean_path
+    toolchain = subprocess.check_output(["mise", "where", "github:leanprover/lean4"], text=True).strip()
+    if _lean_path is None:
+        _lean_path = load_local_module("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+    _lean_path.pin_lean_path(os.environ, toolchain, ROOT)
     fast = "--fast" in sys.argv
     if fast and "--update-lock" in sys.argv:
         sys.exit("Updating the semantic lock requires the full self-verification suite")
@@ -368,7 +387,7 @@ def main() -> int:
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
             for name, broke, detail in pool.map(run_mutant, MUTANTS):
                 expect(f"8 mutant {name} breaks the proofs ({detail})", broke, detail)
-    import semantics
+    semantics = load_local_module("semantics", Path(__file__).resolve().with_name("semantics.py"))
     semantics.check(sys.modules[__name__], fast, update_lock="--update-lock" in sys.argv)
     return finish()
 

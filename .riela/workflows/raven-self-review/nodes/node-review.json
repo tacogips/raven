@@ -1,0 +1,93 @@
+{
+  "id": "review",
+  "description": "Astra 6.3 reviews one area of Raven and of the projects that use it.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.3-astra",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/review.md",
+  "variables": {},
+  "output": {
+    "description": "Astra 6.3 reviews one area of Raven and of the projects that use it.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "area": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "measurements": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "mid",
+                  "low"
+                ]
+              },
+              "category": {
+                "type": "string",
+                "enum": [
+                  "missing-feature",
+                  "quality",
+                  "hardcode",
+                  "absolute-path",
+                  "performance",
+                  "redundant-work",
+                  "bug",
+                  "docs"
+                ]
+              },
+              "location": {
+                "type": "string"
+              },
+              "problem": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
+              "fix": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "severity",
+              "category",
+              "location",
+              "problem",
+              "evidence",
+              "fix"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "area",
+        "summary",
+        "measurements",
+        "findings"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

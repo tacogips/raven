@@ -103,6 +103,42 @@ replay_index :: proc(w: ^Work, dir: string) -> int {
 }
 
 @(private)
+replay_config_index :: proc(w: ^Work, dir: string) -> int {
+	config := -1
+	for r, i in w.config.replays {
+		if r.path == dir {config = i}
+	}
+	return config
+}
+
+@(private)
+register_replay :: proc(w: ^Work, dir: string, config: int) -> (registered: bool, err: mem.Allocator_Error) {
+	explicit := config >= 0 && len(w.config.replays[config].models) > 0
+	program := false
+	for s, i in w.sources {
+		if s.kind != .Odin || path_dir(s.path) != dir || skipped_source(w, i) {continue}
+		if strings.has_suffix(s.path, "_test.odin") || w.odin[i].package_name != "main" {continue}
+		if explicit || w.odin[i].imports_quint {
+			program = true
+			break
+		}
+	}
+	if !program {return false, nil}
+
+	info := Replay_Info{dir = dir, build = -1}
+	info.traces = make([dynamic]string, w.allocator) or_return
+	flags := make([dynamic]string, w.allocator) or_return
+	append(&flags, ..w.config.odin_flags) or_return
+	if config >= 0 {append(&flags, ..w.config.replays[config].flags) or_return}
+	info.flags = flags[:]
+	// Retain the program for trace lookup even if its model configuration reports a problem.
+	models, _ := replay_models(w, dir, config) or_return
+	info.models = models
+	append(&w.replays, info) or_return
+	return true, nil
+}
+
+@(private)
 replay_directories :: proc(w: ^Work) -> mem.Allocator_Error {
 	seen := make([dynamic]string, w.allocator) or_return
 	for s, i in w.sources {
@@ -110,32 +146,21 @@ replay_directories :: proc(w: ^Work) -> mem.Allocator_Error {
 		dir := path_dir(s.path)
 		if has(seen[:], dir) {continue}
 		append(&seen, dir) or_return
-		program := false
-		for other, j in w.sources {
-			if other.kind != .Odin || path_dir(other.path) != dir || skipped_source(w, j) {continue}
-			if strings.has_suffix(other.path, "_test.odin") || !w.odin[j].imports_quint {continue}
-			if w.odin[j].package_name == "main" {program = true}
-		}
-		if !program {
+		registered := register_replay(w, dir, replay_config_index(w, dir)) or_return
+		if !registered {
 			append(&w.skipped, Finding{path = dir, reason = "imports quint-odin but is no program; raven verify runs no odin test"}) or_return
-			continue
 		}
-		config := -1
-		for r, j in w.config.replays {
-			if r.path == dir {config = j}
-		}
-		info := Replay_Info{dir = dir, build = -1}
-		info.traces = make([dynamic]string, w.allocator) or_return
-		flags := make([dynamic]string, w.allocator) or_return
-		append(&flags, ..w.config.odin_flags) or_return
-		if config >= 0 {append(&flags, ..w.config.replays[config].flags) or_return}
-		info.flags = flags[:]
-		models, _ := replay_models(w, dir, config) or_return
-		info.models = models
-		append(&w.replays, info) or_return
 	}
 	for r in w.config.replays {
-		if replay_index(w, r.path) < 0 {problem(w, r.path, "replays names no replay program") or_return}
+		if replay_index(w, r.path) >= 0 {continue}
+		if !has(seen[:], r.path) {
+			config := replay_config_index(w, r.path)
+			if len(w.config.replays[config].models) > 0 {
+				registered := register_replay(w, r.path, config) or_return
+				if registered {continue}
+			}
+		}
+		problem(w, r.path, "replays names no replay program") or_return
 	}
 	return nil
 }

@@ -1,0 +1,153 @@
+{
+  "workflowId": "raven-self-review",
+  "description": "Astra 6.3 reviews Raven and the projects that use it for missing features, quality, hardcoded values and wasted work; Sol 6.2 fixes; Astra reviews until nothing is left.",
+  "defaults": {
+    "nodeTimeoutMs": 21600000,
+    "maxLoopIterations": 12
+  },
+  "entryStepId": "areas",
+  "nodes": [
+    {
+      "id": "areas",
+      "nodeFile": "nodes/node-areas.json"
+    },
+    {
+      "id": "review",
+      "nodeFile": "nodes/node-review.json"
+    },
+    {
+      "id": "triage",
+      "nodeFile": "nodes/node-triage.json"
+    },
+    {
+      "id": "fix",
+      "nodeFile": "nodes/node-fix.json"
+    },
+    {
+      "id": "fix-review",
+      "nodeFile": "nodes/node-fix-review.json"
+    },
+    {
+      "id": "integrate",
+      "nodeFile": "nodes/node-integrate.json"
+    },
+    {
+      "id": "final-review",
+      "nodeFile": "nodes/node-final-review.json"
+    }
+  ],
+  "steps": [
+    {
+      "id": "areas",
+      "nodeId": "areas",
+      "role": "worker",
+      "description": "List the review areas.",
+      "transitions": [
+        {
+          "toStepId": "review",
+          "fanout": {
+            "groupId": "review-areas",
+            "itemsFrom": "/areas",
+            "itemVariable": "area",
+            "concurrency": 4,
+            "joinStepId": "triage",
+            "failurePolicy": "collect-partial",
+            "resultOrder": "input",
+            "writeOwnership": {
+              "mode": "shared-workspace"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "nodeId": "review",
+      "role": "worker",
+      "description": "Astra 6.3 reviews one area of Raven and of the projects that use it.",
+      "transitions": [
+        {
+          "toStepId": "triage"
+        }
+      ]
+    },
+    {
+      "id": "triage",
+      "nodeId": "triage",
+      "role": "worker",
+      "description": "Astra 6.3 confirms the findings and cuts work packages.",
+      "transitions": [
+        {
+          "toStepId": "fix",
+          "label": "has_work",
+          "fanout": {
+            "groupId": "packages",
+            "itemsFrom": "/packages",
+            "itemVariable": "package",
+            "concurrency": 3,
+            "joinStepId": "integrate",
+            "failurePolicy": "collect-partial",
+            "resultOrder": "input",
+            "writeOwnership": {
+              "mode": "shared-workspace"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "fix",
+      "nodeId": "fix",
+      "role": "worker",
+      "description": "Sol 6.2 fixes one package.",
+      "transitions": [
+        {
+          "toStepId": "fix-review"
+        }
+      ]
+    },
+    {
+      "id": "fix-review",
+      "nodeId": "fix-review",
+      "role": "worker",
+      "description": "Astra 6.3 reviews one package.",
+      "transitions": [
+        {
+          "toStepId": "fix",
+          "label": "needs_revision"
+        },
+        {
+          "toStepId": "integrate",
+          "label": "!(needs_revision)"
+        }
+      ]
+    },
+    {
+      "id": "integrate",
+      "nodeId": "integrate",
+      "role": "worker",
+      "description": "Sol 6.2 joins the packages and runs the affected suites.",
+      "transitions": [
+        {
+          "toStepId": "final-review"
+        }
+      ]
+    },
+    {
+      "id": "final-review",
+      "nodeId": "final-review",
+      "role": "worker",
+      "description": "Astra 6.3 reviews the combined change and decides on another round.",
+      "transitions": [
+        {
+          "toStepId": "integrate",
+          "label": "needs_revision"
+        },
+        {
+          "toStepId": "triage",
+          "label": "needs_iteration"
+        }
+      ]
+    }
+  ]
+}

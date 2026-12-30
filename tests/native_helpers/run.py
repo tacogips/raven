@@ -37,7 +37,7 @@ GOLDEN = HERE / "golden"
 RECORDED = ["quint-odin/codegen.py", "quint-odin/shrink.py", "lean-odin/bindings.py",
             "lean-odin/audit_axioms.py", "cli/build_paths.py", "lean-odin/Audit.lean"]
 TIMEOUT = 1800
-WORKERS = 3
+WORKERS = max(1, min(2, int(os.environ.get("MISE_JOBS", "2"))))
 LARGE = 16 * 1024
 SEED = 20261227
 MISSING = re.compile(r"Lean ABI error: Lean exports raven_\w+ but .* has no LEAN_EXPORT prototype for it\n")
@@ -580,7 +580,7 @@ def main(argv: list) -> int:
     if argv == ["--tables"]:
         sys.stdout.write(tables())
         return 0
-    with tempfile.TemporaryDirectory(prefix="native helpers ") as temporary:
+    with tempfile.TemporaryDirectory(prefix="native helpers ", dir=ROOT / ".raven") as temporary:
         scratch = Path(os.path.realpath(temporary))
         base = extract_base(scratch / "base")
         if argv == ["--record"]:

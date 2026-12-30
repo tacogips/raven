@@ -47,7 +47,7 @@ depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "buil
 run = [
   "python -B tests/java_free.py bin/raven verify",
   "python tests/build_paths.py",
-  "python tests/test_harness_timeout.py",
+  "python -B tests/java_free.py python -B tests/test_harness_timeout.py",
   "python tests/negative.py",
   "python tests/stage2_itf.py",
   "python -B tests/java_free.py python -B tests/stage3_quint_connect.py",
@@ -76,7 +76,7 @@ depends = ["build:cli"]
 description = "Prove safety for arbitrarily many attempts to display the inspector at a fixed viewport"
 run = [
   "bin/raven-ir check-quint examples/bounded_layout specs/extracted/bounded_layout.qnt",
-  "quint verify specs/bounded_layout_induction.qnt --init gapInit --step repeatToggle --inductive-invariant gapStable --backend apalache",
+  "bin/raven quint verify specs/bounded_layout_induction.qnt --init gapInit --step repeatToggle --inductive-invariant gapStable --backend apalache",
 ]
 
 [tasks."test:examples"]

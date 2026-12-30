@@ -1,0 +1,83 @@
+{
+  "id": "fix",
+  "description": "Sol 6.2 fixes one package.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.2-sol",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/fix.md",
+  "variables": {},
+  "output": {
+    "description": "Sol 6.2 fixes one package.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "package_id": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "result": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "exit_code",
+              "result"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "addressed_findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "integration_requests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "package_id",
+        "summary",
+        "changed_files",
+        "checks",
+        "addressed_findings",
+        "integration_requests",
+        "unresolved"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

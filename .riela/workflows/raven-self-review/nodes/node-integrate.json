@@ -1,0 +1,72 @@
+{
+  "id": "integrate",
+  "description": "Sol 6.2 joins the packages and runs the affected suites.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.2-sol",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/integrate.md",
+  "variables": {},
+  "output": {
+    "description": "Sol 6.2 joins the packages and runs the affected suites.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "changed_files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "result": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command",
+              "exit_code",
+              "result"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "addressed_findings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "unresolved": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "summary",
+        "changed_files",
+        "checks",
+        "addressed_findings",
+        "unresolved"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}
