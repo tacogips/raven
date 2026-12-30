@@ -601,6 +601,10 @@ def unit_and_proof(directory, odin):
         command([odin, "check", pkg, "-vet", "-no-entry-point"], ROOT, None, directory)
         command([odin, "test", pkg, "-vet", "-o:none", f"-out:{directory}/{pkg}-unit",
                  "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"], ROOT, None, directory)
+    reuse_rule_proof(directory)
+
+
+def reuse_rule_proof(directory):
     command([ROOT / "bin/raven-ir", "check-lean", "--module", "ReuseRule", "reuse/rule",
              "proofs/extracted/ReuseRule.lean"], ROOT, None, directory)
     result = command([ROOT / "bin/raven-lean", "prove", PROOFS.relative_to(ROOT)], ROOT, None, directory)
@@ -754,10 +758,15 @@ def mutations(directory, odin, replay_info):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--shared-baseline", action="store_true",
+                        help="formal and reuse unit tests and the reuse proof passed as mise dependencies")
     parser.add_argument("cases", nargs="*")
     args = parser.parse_args()
     directory = Path(tempfile.mkdtemp(prefix="verify reuse ", dir=ROOT / ".raven"))
     print(f"Complete command logs under {directory}", flush=True)
+    if args.cases == ["proof"]:
+        reuse_rule_proof(directory)
+        return
     odin = real_tool("odin")
 
     def acceptance(case):
@@ -780,7 +789,7 @@ def main():
         return
 
     with ThreadPoolExecutor(max_workers=3) as pool:
-        baseline = pool.submit(unit_and_proof, directory, odin)
+        baseline = [] if args.shared_baseline else [pool.submit(unit_and_proof, directory, odin)]
         replay = pool.submit(run_model, directory, odin)
         checks = [pool.submit(acceptance, case) for case in CASES]
         real = pool.submit(r1, directory)
@@ -789,7 +798,7 @@ def main():
             r2(directory, odin, closure)
             print("R2 passed", flush=True)
         witness = pool.submit(compiler_witness)
-        for pending in (baseline, *checks, real, witness):
+        for pending in (*baseline, *checks, real, witness):
             pending.result()
         replay_info = replay.result()
     mutations(directory, odin, replay_info)

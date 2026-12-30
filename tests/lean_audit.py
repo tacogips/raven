@@ -1,5 +1,6 @@
 """Acceptance cases and source controls from docs/migration/raven-lean-audit.md."""
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 import fcntl
@@ -832,6 +833,24 @@ def lean_mutation(lab, number):
 
 
 def l7_m4(lab, mutate=True):
+    verify = Lab(lab.dir / "proof-input")
+    verify_env = native_env(verify)
+    put(verify.project / "Entry.lean", GOOD)
+    args = [verify.binary, "verify", "."]
+    result = verify.command(args, env=verify_env)
+    check(result, 0)
+    require("1 ran, 0 reused" in result.stdout and verify.build_count() == 1, result.stdout)
+    result = verify.command(args, env=verify_env)
+    check(result, 0)
+    require("0 ran, 1 reused" in result.stdout and verify.build_count() == 1, result.stdout)
+    leanc = Path(verify_env["RAVEN_TOOL_LEAN"]).with_name("leanc")
+    info = leanc.stat()
+    os.utime(leanc, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+    result = verify.command(args, env=verify_env)
+    check(result, 0)
+    require("1 ran, 0 reused" in result.stdout and verify.build_count() == 2, result.stdout)
+    require(verify.audits() == 0, "proof input check did not use the compiled audit")
+
     env = native_env(lab)
     source = "lean-odin/Audit.lean"
     first = "/-- Whether an axiom"
@@ -897,22 +916,25 @@ def mutant_nested(lab, number, check_slot, old, new):
 
 
 def mutant_unit(lab, baseline, name, old, new):
-    require(baseline is not None, f"{name} needs a clean unit binary")
-    result = lab.command([baseline, f"-tests:{name}"], cwd=ROOT)
-    check(result, 0)
-    require("No test found" not in result.stderr, result.stderr)
+    require(baseline, f"{name} needs passing baseline unit tests")
     mutant = changed(lab, "reuse/slots_posix.odin", old, new)
     unit(lab, "reuse", root=mutant, status=1, names=name)
 
 def main(args):
     global REAL_LEAN
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--shared-units", action="store_true",
+                        help="formal and reuse unit tests have passed as mise dependencies")
+    parser.add_argument("cases", nargs="*")
+    options = parser.parse_args(args)
     pinned = subprocess.run(["mise", "where", "github:leanprover/lean4"], cwd=ROOT,
                             capture_output=True, text=True, timeout=TIMEOUT, check=True)
     REAL_LEAN = Path(pinned.stdout.strip()) / "bin/lean"
     require(REAL_LEAN.is_file(), f"missing pinned Lean: {REAL_LEAN}")
     work = Path(tempfile.mkdtemp(prefix="lean-audit.", dir=ROOT / ".raven")).resolve()
     print(f"Logs and test products in {work}", flush=True)
-    selected = set(args[1:] if args[:1] == ["cases"] else args)
+    cases = options.cases
+    selected = set(cases[1:] if cases[:1] == ["cases"] else cases)
     known = {"model", "mutants"} | {f"L{i}" for i in range(1, 14)} | {f"S{i}" for i in range(1, 12)} | {f"M{i}" for i in range(1, 11)}
     require(selected <= known, f"unknown cases: {sorted(selected - known)}")
     failures = []
@@ -939,7 +961,7 @@ def main(args):
             run(name, proc)
     if not selected or selected & {"S8", "S11", "mutants", "M8", "M10"}:
         for package in UNIT_SETUP:
-            products[package] = run(f"{package}-unit", lambda lab: unit(lab, package))
+            products[package] = options.shared_units or run(f"{package}-unit", lambda lab: unit(lab, package))
     if not selected or selected & {"S9", "S11", "model"}:
         replay = run("replay-build", lambda lab: build(lab, SLOT_REPLAY, lab.dir / "replay"))
         if replay is not None:

@@ -27,9 +27,15 @@ audit_cache_dir :: proc(variable, fallback: string) -> string {
 	return join_path(home, fallback) if known else ""
 }
 
+Audit_Toolchain :: struct {
+	// lifetime: paths belong to the caller's arena.
+	exe, dir, leanc, lib: string,
+	key: rule.Digest,
+}
+
 // The executable spelling chooses its sibling compiler. Only the identity in the
 // cache key follows links. Proxies without a sibling toolchain use the interpreter.
-audit_program_open :: proc(lean, results: string) -> Audit_Program {
+audit_toolchain :: proc(lean: string) -> Audit_Toolchain {
 	when ODIN_OS == .Windows {return {}}
 	exe, found := find_tool(lean, false)
 	if !found {return {}}
@@ -64,7 +70,13 @@ audit_program_open :: proc(lean, results: string) -> Audit_Program {
 		if _, err := append(&key_parts, witness); err != nil {return {}}
 	}
 	if _, err := append(&key_parts, AUDIT_PROGRAM); err != nil {return {}}
-	key := reuse.content_digest(strings.concatenate(key_parts[:]))
+	return {exe, dir, leanc, lib, reuse.content_digest(strings.concatenate(key_parts[:]))}
+}
+
+audit_program_open :: proc(lean, results: string) -> Audit_Program {
+	toolchain := audit_toolchain(lean)
+	if toolchain.exe == "" {return {}}
+	exe, dir, leanc, lib, key := toolchain.exe, toolchain.dir, toolchain.leanc, toolchain.lib, toolchain.key
 	now := rule.Inputs{known = true, key = key, witness = key}
 	root := audit_cache_dir("RAVEN_LEAN_AUDIT_DIR", ".cache/raven/lean-audit")
 	if !is_absolute(root) {return audit_program_failed(results, "cache directory must be absolute")}

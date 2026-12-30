@@ -29,6 +29,8 @@ raven_source_files :: proc() -> []support.File {
 	singles := [?]support.File{
 		{"cli/alloc.odin", #load("alloc.odin")},
 		{"cli/audit.odin", #load("audit.odin")},
+		{"cli/audit_program.odin", #load("audit_program.odin")},
+		{"cli/audit_results.odin", #load("audit_results.odin")},
 		{"cli/bindings.odin", #load("bindings.odin")},
 		{"cli/build_migrate.odin", #load("build_migrate.odin")},
 		{"cli/build_migrate_windows.odin", #load("build_migrate_windows.odin")},
@@ -101,6 +103,7 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/verify_reuse_test.odin", #load("verify_reuse_test.odin")},
 		{"cli/verify_run_posix.odin", #load("verify_run_posix.odin")},
 		{"cli/verify_run_windows.odin", #load("verify_run_windows.odin")},
+		{"cli/verify_slots_posix.odin", #load("verify_slots_posix.odin")},
 		{"cli/verify_sources.odin", #load("verify_sources.odin")},
 		{"cli/verify_steps.odin", #load("verify_steps.odin")},
 	}

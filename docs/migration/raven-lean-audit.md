@@ -303,8 +303,9 @@ are from the prototype.
 | `reuse/store.odin` | expose the existing digest wire encoding to the audit result store |
 | `cli/verify_slots_posix.odin` | new: environment, default, inherited slot, waiting time |
 | `cli/verify_run_posix.odin`, `cli/verify.odin` | 5.2; make and remove `audits`; the check of `RAVEN_VERIFY_SLOTS`; usage text |
-| `cli/verify_reuse.odin` | **shared with raven-reuse-inputs:** only the six names `RAVEN_LEAN_AUDIT_DIR`, `RAVEN_AUDIT_RESULTS`, `RAVEN_VERIFY_SLOTS`, `RAVEN_VERIFY_SLOT_DIR`, `RAVEN_VERIFY_SLOT`, `RAVEN_AUDIT_LEAN_PATH` in the `return false` case of `reuse_env_name` |
-| `mise.toml` | **shared:** the new task and its name at the end of `depends` of `[tasks.test]` |
+| `cli/verify_reuse.odin` | **shared with raven-reuse-inputs:** the six audit and slot variables in the `return false` case of `reuse_env_name`, and the compiled audit key in the Lean part inputs |
+| `formal/closure.odin` | **shared:** exact allowlist entries for `core:c` and `core:simd` |
+| `mise.toml` | **shared:** `test:lean-audit` in the parallel `[tasks.test]` and shared test prerequisites |
 | `specs/verify_slots.qnt`, `tests/lean_audit.py`, `tests/lean_audit/replay/main.odin`, `tests/lean_audit/*.lean` | new |
 | `tests/port_regression.py` | `SHA_AUDIT_LEAN` for the new text |
 | `tests/regression/verify-slots-oldest-ticket.itf.json` | six-state queue trace that distinguishes M6 from the production queue |
@@ -314,7 +315,7 @@ are from the prototype.
 | `tests/adversarial/cli/expected.json` | the 93 `lean --run` steps: `LEAN_PATH` becomes `RAVEN_AUDIT_LEAN_PATH`, same value; no other byte changes |
 | `README.md`, `ODIN-PACKAGES.md` | the three variables, the two caches and that they may be deleted while nothing runs, csimp; the slots in `reuse` |
 
-`formal/closure.odin`, `reuse/capture.odin` and `cli/builds_odin_inputs.odin` are not touched. `reuse/program_posix.odin` keeps the only binding of `flock` in the package; the slots use it.
+`reuse/program_posix.odin` owns the `flock` binding used by the slots.
 
 ## 9. Acceptance tests: `tests/lean_audit.py`
 
@@ -329,7 +330,7 @@ Expected texts are literals from this document or from the messages in `Audit.le
 | L4 | A file that prints a complete forged result and `axiom audit ok`, with a custom axiom | exit 1, `is a custom axiom` |
 | L5 | The project has `Lean.lean` or `LEAN_PATH` has a `Lean.olean` | a good proof passes and a bad one is rejected in both forms |
 | L6 | One changed byte in the stored program, same size and time | it is built again; the verdict is right; the changed program never ran |
-| L7 | A program stored under the key of other `Audit.lean` text (a second binary built from a changed text) | both keep their own program |
+| L7 | A second Raven binary embeds different `Audit.lean` text. A separate proof is checked again before and after changing its sibling compiler's modification time. | Both audit texts keep their own program. The unchanged proof inputs reuse the pass. Changing the compiler triggers a fresh audit and program build. |
 | L8 | Two processes at once, the compiler held by the script | one build, both verdicts right |
 | L9 | `leanc` missing; `leanc` exits 1; `leanc` makes a program that crashes; a program that crashes only during the audit | same verdict as L1 for one good and one bad proof; the line of 4.2 except when it is missing |
 | L10 | Full disk: `RLIMIT_FSIZE` of 150000 bytes, less than the program and `audit.c`; also a read-only and a relative audit directory | same verdict, nothing published, no work directory with content left after the next build |
@@ -369,13 +370,13 @@ M1, M2 and M3 were run for this design with exactly these fixtures: each mutant 
 
 ```toml
 [tasks."test:lean-audit"]
-depends = ["build:cli"]
+depends = ["build:cli", "test:formal-unit", "test:reuse-unit"]
 description = "Lean audit in both forms, shared compiled audit, one audit per file, machine-wide verification slots and mutants"
-run = "python -B tests/java_free.py python -B tests/lean_audit.py"
+run = "python -B tests/java_free.py python -B tests/lean_audit.py --shared-units"
 ```
 
-Append `"test:lean-audit"` to `depends` of `[tasks.test]`. The driver runs independent cases with at most three at a time: `odin test reuse` and `odin test formal` with
-`-vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`; L1 to L13; `raven quint verify specs/verify_slots.qnt --invariant safe`; the three refutations; the replay; S1 to S11; then M1 to M10. S2, S5, S7 and S10 run alone, because they measure time.
+The parallel `[tasks.test]` includes `test:lean-audit`. The shared unit tasks run `odin test reuse` and `odin test formal` with
+`-vet -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true`. The driver runs independent cases with at most three at a time: L1 to L13; `raven quint verify specs/verify_slots.qnt --invariant safe`; the three refutations; the replay; S1 to S11; then M1 to M10. S2, S5, S7 and S10 run alone, because they measure time.
 Arguments select cases, `model` or `mutants`, as in `tests/verify_reuse.py`. M1 to M3 need no Odin build: the changed text is compiled with `lean -c` and `leanc` directly.
 
 ## 11. Implementation instructions
@@ -411,6 +412,22 @@ open in a child while checking that the part can release its slot.
 The audit implementation was exercised on Darwin arm64. Odin cross-checks
 covered the Linux and Windows CLI targets. No equivalent native Lean runtime
 measurement was made on those targets.
+
+### Integration with pass reuse
+
+The embedded Raven source identity covers the audit source, the CLI audit and
+slot implementations, and the formal and reuse packages. Lean part inputs also
+record the compiled audit program key or the interpreted-only toolchain choice.
+The executable is a cache product of that key. It is validated by the program
+store when an audit runs. L7 checks that a proof pass is reused with the same
+key and invalidated after changing the sibling compiler's modification time.
+
+The pinned Odin `core:c` package provides C-compatible types and constants.
+`core:simd` supplies vector operations and loads and stores through
+caller-provided memory. Neither top-level package calls foreign procedures or
+accesses system resources. The replay scanner accepts those two exact imports.
+The unit cases also cover rejection of `core:c/libc`, `core:c/frontend` and the
+architecture-specific SIMD packages.
 
 ## 12. Left open
 

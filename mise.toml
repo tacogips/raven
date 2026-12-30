@@ -111,9 +111,9 @@ description = "Stage 4: Lean ABI generation, axiom audit, edge values and negati
 run = "python tests/stage4_lean_abi.py"
 
 [tasks."test:lean-audit"]
-depends = ["build:cli"]
+depends = ["build:cli", "test:formal-unit", "test:reuse-unit"]
 description = "Lean audit in both forms, shared compiled audit, one audit per file, machine-wide verification slots and mutants"
-run = "python -B tests/java_free.py python -B tests/lean_audit.py"
+run = "python -B tests/java_free.py python -B tests/lean_audit.py --shared-units"
 
 [tasks."test:contract"]
 depends = ["test:prepare"]
@@ -204,10 +204,10 @@ run = [
   "odin check cli -target:windows_amd64",
 ]
 
-# Shared by the CLI and native helper suites.
+# Shared by the CLI, direct-output and native helper suites.
 [tasks."test:cli-unit"]
 depends = ["build:cli"]
-run = "odin test cli -o:none -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false"
+run = "odin test cli -o:none -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
 
 [tasks."test:cli"]
 description = "Native CLI: unit tests and integration tests (dispatch, errors, inputs, bootstrap, real compilation)"
@@ -226,10 +226,9 @@ run = [
 ]
 
 [tasks."test:direct-output"]
-depends = ["build:cli", "check:cli"]
+depends = ["test:cli-unit", "check:cli"]
 description = "Direct output, linked layouts, child environment, and mutation controls"
 run = [
-  'out="$(bin/raven home --create)" && odin test cli -o:none -keep-executable -out:"$out/direct-output-unit" -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -- -tests:main.test_output_layouts,main.test_output_directory_replaced,main.test_unlink_second_failure,main.test_states_link,main.test_windows_paths,main.test_windows_realpath,main.test_same_file_without_identity,main.test_realpath',
   "python -I -B tests/direct_output.py",
   "python -I -B tests/direct_output.py --mutants",
 ]
@@ -362,11 +361,22 @@ run = [
   "python -B tests/java_free.py python -B tests/init_run.py",
 ]
 
-[tasks."test:project-verify"]
+[tasks."test:formal-unit"]
+depends = ["build:cli"]
+run = "odin test formal -vet -o:none -out:.raven/formal-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
+
+[tasks."test:reuse-unit"]
+depends = ["build:cli"]
+run = "odin test reuse -vet -o:none -out:.raven/reuse-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
+
+[tasks."test:reuse-proof"]
 depends = ["test:prepare"]
+run = "python -B tests/java_free.py python -B tests/verify_reuse.py proof"
+
+[tasks."test:project-verify"]
+depends = ["test:prepare", "test:formal-unit"]
 description = "raven verify for projects: discovery, schedule model, native replay, stale files, selection and mutants"
 run = [
-  "odin test formal -vet -o:none -out:.raven/formal-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
   "python -B tests/java_free.py bin/raven quint verify specs/verify_schedule.qnt --invariant safe",
   "python -B tests/java_free.py python -B tests/project_verify.py replay",
   "python -B tests/java_free.py python -B tests/project_verify.py",
@@ -415,14 +425,14 @@ run = "mise run test"
 
 
 [tasks."test:verify-reuse"]
-depends = ["test:prepare"]
+depends = ["test:formal-unit", "test:reuse-unit", "test:reuse-proof"]
 description = "Verify pass reuse with Lean, Quint, native replay, input changes and mutants"
-run = "python -B tests/java_free.py python -B tests/verify_reuse.py"
+run = "python -B tests/java_free.py python -B tests/verify_reuse.py --shared-baseline"
 
 [tasks."test:build-reuse"]
-depends = ["test:prepare"]
+depends = ["test:formal-unit", "test:reuse-unit", "test:reuse-proof"]
 description = "Shared compiled programs: decision proof, competing builders with native replay, input changes, slots and mutants"
-run = "python -B tests/java_free.py python -B tests/build_reuse.py"
+run = "python -B tests/java_free.py python -B tests/build_reuse.py --shared-baseline"
 
 
 [tasks."test:reuse-inputs"]

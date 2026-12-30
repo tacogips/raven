@@ -53,6 +53,13 @@ intrinsics.syscall(0)`, "base:intrinsics syscall"},
 s :: "syscall"`, ""},
 		{`import "core:container/queue"`, ""},
 		{`import "core:crypto/sha2"`, ""},
+		{`import "core:c"`, ""},
+		{`import "core:simd"`, ""},
+		{`import "core:c/libc"`, "core:c/libc"},
+		{`import "core:c/frontend"`, "core:c/frontend"},
+		{`import "core:c/other"`, "core:c/other"},
+		{`import "core:simd/x86"`, "core:simd/x86"},
+		{`import "core:simd/arm"`, "core:simd/arm"},
 		{`import "core:mem/virtual"
 virtual.map_file_from_path("in")`, "core:mem/virtual"},
 		{`import vm "core:mem/virtual"

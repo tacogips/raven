@@ -278,6 +278,13 @@ lean_part_inputs :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, root, file: st
 	if state.lean_path != "" {reuse.give_up(c, "LEAN_PATH is set"); return}
 	reuse.add_lean(c, root, file, compiled_only = compiled_only)
 	reuse_add_tool(state, c, .Lean)
+	if c.failed {return}
+	audit := audit_toolchain(audit_lean_command())
+	if audit.exe != "" {
+		reuse.add_digest(c, "lean-audit-program", audit.key)
+	} else {
+		reuse.add_value(c, "lean-audit-program", "interpreted")
+	}
 }
 
 step_inputs :: proc(c: ^reuse.Capture, steps: []Step) {

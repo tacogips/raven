@@ -34,12 +34,16 @@ decode_output :: proc(data: []byte) -> (string, Text_Error) {
 // shadow imports that share the entry module's root package.
 AUDIT_MODULE :: "RavenAudited"
 
+audit_lean_command :: proc() -> string {
+	lean := os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator)
+	return "lean" if lean == "" else lean
+}
+
 audit_compile :: proc(directory, source_root, source, file, mode: string, modules := "") -> (result: Json_Data, code: int) {
 	olean := join_path(directory, AUDIT_MODULE + ".olean")
 	source_program := join_path(directory, "Audit.lean")
 	result_path := join_path(directory, "result.json")
-	lean := os.get_env_alloc("RAVEN_TOOL_LEAN", context.allocator)
-	if lean == "" {lean = "lean"}
+	lean := audit_lean_command()
 	lean_path := os.get_env_alloc("LEAN_PATH", context.allocator)
 	lean_path = fmt.aprintf("%s%c%s", directory, PATH_SEP, lean_path) if lean_path != "" else directory
 	path_env: string

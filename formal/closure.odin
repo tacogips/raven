@@ -22,10 +22,10 @@ reference_literal :: proc(t: Token) -> bool {
 @(private)
 runtime_import :: proc(path: string) -> bool {
 	switch path {
-	case "core:bufio", "core:bytes", "core:crypto/sha2", "core:encoding/endian",
+	case "core:bufio", "core:bytes", "core:c", "core:crypto/sha2", "core:encoding/endian",
 	     "core:encoding/hex", "core:encoding/json", "core:fmt", "core:hash",
 	     "core:io", "core:math", "core:mem", "core:path/slashpath", "core:reflect",
-	     "core:slice", "core:sort", "core:strconv", "core:strings", "core:sync",
+	     "core:simd", "core:slice", "core:sort", "core:strconv", "core:strings", "core:sync",
 	     "core:thread", "core:time", "core:unicode", "core:unicode/utf8",
 	     "core:os", "core:mem/virtual", "base:builtin", "base:runtime", "base:intrinsics":
 		return false

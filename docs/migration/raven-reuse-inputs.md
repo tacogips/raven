@@ -98,6 +98,9 @@ What the slowest spend their time on (read, with the logs):
 | `raven-ir check-lean` of `ir/kernel`, `raven-lean prove proofs/self/IrKernelProofs.lean` | `verify:self`; steps 2a and 5f of `tests/self/run.py:291` and `:340` | `verify:self` leaves the depends of `test`; `test:self` covers both with the same arguments. The task stays |
 | `odin check cli` for three targets | `test:native-helpers`, `test:direct-output` | one task `check:cli` that both depend on |
 | `odin test cli` with all tests and the same define; `test:native-helpers` adds `-o:none`, `test:cli` uses the default level | `test:native-helpers`, `test:cli` | one task `test:cli-unit` with `-o:none` that both depend on. The same tests run; the second build at the default level goes away |
+| CLI output unit tests | `test:cli-unit`, `test:direct-output` | Both suites use `test:cli-unit`. The build-reuse suite still exercises its selected CLI tests with memory tracking enabled. |
+| Formal and reuse package unit tests | `test:project-verify`, `test:verify-reuse`, `test:build-reuse`, `test:lean-audit` | Shared dependencies `test:formal-unit` and `test:reuse-unit` run once each. |
+| ReuseRule extraction freshness and `ReuseRuleProofs.lean` | `test:verify-reuse`, `test:build-reuse` | Shared dependency `test:reuse-proof` runs once. |
 | `raven-lean prove` of the two unchanged example proofs | phases `prove` and `mutants` of `tests/stage9_examples.py` | `mutants` skips it when `prove` ran in the same process |
 
 **Shared places** (read, with a search for fixed paths and directory listings in all drivers)

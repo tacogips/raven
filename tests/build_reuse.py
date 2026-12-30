@@ -14,7 +14,8 @@ import sys
 import tempfile
 import time
 
-from verify_reuse import ROOT, RAVEN, command, native_build, real_tool, replace, require, shown, write
+from verify_reuse import (ROOT, RAVEN, command, native_build, real_tool, replace,
+                          require, shown, unit_and_proof, write)
 
 
 TIMEOUT = 1800
@@ -662,20 +663,14 @@ def b18(p):
 CASES = (b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18)
 
 
-def units_and_proof(directory):
-    for package in ("reuse", "formal"):
-        command([ODIN, "check", package, "-vet", "-no-entry-point"], ROOT, None, directory)
-        command([ODIN, "test", package, "-vet", "-o:none", MEMORY, f"-out:{directory}/{package}-unit"],
-                ROOT, None, directory)
+def units_and_proof(directory, shared_baseline):
     binary = directory / "cli-unit"
     command([ODIN, "check", "cli", "-vet", MEMORY], ROOT, None, directory)
     command([ODIN, "build", "cli", "-build-mode:test", "-vet", MEMORY, "-o:none", f"-out:{binary}"],
             ROOT, None, directory)
     command([binary, "-tests:test_builds_odin_runner_patch,test_builds_odin_arguments"], ROOT, None, directory)
-    command([ROOT / "bin/raven-ir", "check-lean", "--module", "ReuseRule", "reuse/rule",
-             "proofs/extracted/ReuseRule.lean"], ROOT, None, directory)
-    result = command([ROOT / "bin/raven-lean", "prove", PROOF.relative_to(ROOT)], ROOT, None, directory)
-    require("axiom audit ok:" in result.stdout, shown(result))
+    if not shared_baseline:
+        unit_and_proof(directory, ODIN)
 
 
 def simulate(spec, invariant, directory, *, expected=0, traces=None):
@@ -821,6 +816,8 @@ def mutants(directory, traces):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--shared-baseline", action="store_true",
+                        help="formal and reuse unit tests and the reuse proof passed as mise dependencies")
     parser.add_argument("cases", nargs="*", help="b1 through b18, model, unit, or mutants")
     args = parser.parse_args()
     directory = Path(tempfile.mkdtemp(prefix="build reuse ", dir=ROOT / ".raven"))
@@ -836,7 +833,8 @@ def main():
     everything = not args.cases or "mutants" in args.cases
     with ThreadPoolExecutor(max_workers=3) as pool:
         replay = pool.submit(model, directory) if everything or "model" in args.cases else None
-        baseline = pool.submit(units_and_proof, directory) if everything or "unit" in args.cases else None
+        baseline = (pool.submit(units_and_proof, directory, args.shared_baseline)
+                    if everything or "unit" in args.cases else None)
         checks = [pool.submit(acceptance, case) for case in selected]
         failed = []
         for job in [*checks, *(x for x in (baseline, replay) if x)]:
