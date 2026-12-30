@@ -18,7 +18,7 @@ jobs:
       - run: mise exec -- python tests/stage9_examples.py check skills
       - run: mise run verify:layout-induction
       # Every Stage 1-9 positive, negative, staleness and mutation gate, plus the advanced and self suites.
-      - run: mise run test
+      - run: mise run --jobs 3 test
         env:
           RAVEN_VERIFY_FRESH: "1"
           RAVEN_VEIL_HOME: ${{ runner.temp }}/raven-veil

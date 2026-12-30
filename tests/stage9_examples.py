@@ -513,8 +513,9 @@ def run() -> None:
         if phase("mutants"):
             say("== re-extracted Odin mutants break the unchanged proofs ==")
             for ex in EXAMPLES:
-                with open(os.devnull, "wb") as devnull:
-                    h.run([RAVEN_LEAN, "prove", ex.proofs], env=main_env, stdout=devnull)  # the clean extraction passes
+                if not phase("prove"):
+                    with open(os.devnull, "wb") as devnull:
+                        h.run([RAVEN_LEAN, "prove", ex.proofs], env=main_env, stdout=devnull)
                 total = sum(1 for ln in proofs_text[ex.name].splitlines() if ln.startswith("theorem"))
                 for m in ex.mutants:
                     root = mutant_roots[(ex.name, m.name)]

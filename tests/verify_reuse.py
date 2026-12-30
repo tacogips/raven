@@ -275,6 +275,9 @@ def u5(lab):
     expect(lab.run(), Q, ALL-Q)
     expect(lab.run(), set(), ALL)
     write(proof, proof.read_text() + "\ndef x : IO Unit := pure ()\n")
+    expect(lab.run(), Q, ALL-Q)
+    expect(lab.run(), set(), ALL)
+    write(proof, proof.read_text() + "#eval x\n")
     for _ in range(2):
         result = lab.run()
         expect(result, Q, ALL-Q)
@@ -699,8 +702,8 @@ def input_mutant(directory, odin, env, name):
     tree = mutation_tree(directory, name, ("cli", "ir", "support", "formal", "reuse", "quint-odin",
                                            "lean-odin", "tests/parity_native/spec", "tests/verify_reuse/closure"))
     if name == "M5":
-        replace(tree / "reuse/capture.odin",
-                "odin_source(c, path, dependency, collections, use, depth+1)",
+        replace(tree / "reuse/odin_walk.odin",
+                "odin_source(c, path, dependency, walk, depth+1)",
                 "// Mutant: do not follow imported packages.")
     else:
         replace(tree / "cli/verify_reuse.odin",

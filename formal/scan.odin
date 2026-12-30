@@ -13,6 +13,7 @@ Token :: struct {
 	text:  string, // a word, one byte, or the content of a string
 	quote: bool,   // the content of a string
 	start: int,
+	interpolated: bool,
 }
 
 @(private)
@@ -40,12 +41,41 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 	published := false
 	defer if !published {delete(list)}
 	i := 0
-	for i < len(text) {
+	// Each frame is an interpolated string. Zero braces means literal text.
+	braces: [16]int
+	level := 0
+	scan: for i < len(text) {
+		if level > 0 && braces[level-1] == 0 {
+			start := i
+			for i < len(text) && text[i] != '"' && text[i] != '{' {
+				if text[i] == '\\' && i+1 < len(text) {i += 1}
+				i += 1
+			}
+			append(&list, Token{text[start:i], true, start, true}) or_return
+			if i == len(text) {break}
+			if text[i] == '"' {
+				level -= 1
+			} else {
+				braces[level-1] = 1
+				append(&list, Token{"{", false, i, false}) or_return
+			}
+			i += 1
+			continue
+		}
 		c := text[i]
 		next := text[i + 1] if i + 1 < len(text) else 0
 		line_comment := (language == .Lean && c == '-' && next == '-') || (language != .Lean && c == '/' && next == '/')
 		block_open := (language == .Lean && c == '/' && next == '-') || (language != .Lean && c == '/' && next == '*')
 		switch {
+		case language == .Lean && c == '"' && lean_interpolation_prefix(list[:], i):
+			if level == len(braces) {break scan}
+			braces[level] = 0
+			level += 1
+			i += 1
+		case level > 0 && (c == '{' || c == '}'):
+			braces[level-1] += 1 if c == '{' else -1
+			append(&list, Token{text[i:i+1], false, i, false}) or_return
+			i += 1
 		case line_comment:
 			for i < len(text) && text[i] != '\n' && (language != .Quint || text[i] != '\r') {i += 1}
 		case block_open:
@@ -75,7 +105,7 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 				i += 1
 			}
 			end := min(i, len(text))
-			append(&list, Token{text[start:end], true, start - 1}) or_return
+			append(&list, Token{text[start:end], true, start - 1, false}) or_return
 			i += 1
 		case c == '\'' && (language == .Odin || language == .Lean):
 			// A rune/character literal; in Lean only consume when a closing quote exists on this line.
@@ -87,22 +117,32 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 			if language == .Odin || (j < len(text) && text[j] == '\'') {
 				i = j + 1
 			} else {
-				append(&list, Token{text[i:i + 1], false, i}) or_return
+				append(&list, Token{text[i:i + 1], false, i, false}) or_return
 				i += 1
 			}
 		case word_byte(c, language):
 			start := i
 			for i < len(text) && (word_byte(text[i], language) || (language == .Lean && text[i] == '\'')) {i += 1}
-			append(&list, Token{text[start:i], false, start}) or_return
+			append(&list, Token{text[start:i], false, start, false}) or_return
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
 			i += 1
 		case:
-			append(&list, Token{text[i:i + 1], false, i}) or_return
+			append(&list, Token{text[i:i + 1], false, i, false}) or_return
 			i += 1
 		}
 	}
+	if level > 0 {append(&list, Token{start = i}) or_return}
 	published = true
 	return list, nil
+}
+
+@(private)
+lean_interpolation_prefix :: proc(list: []Token, quote: int) -> bool {
+	if len(list) < 2 {return false}
+	bang, prefix := list[len(list)-1], list[len(list)-2]
+	return is_word(bang, "!") && bang.start == quote-1 &&
+	       !prefix.quote && prefix.start + len(prefix.text) == bang.start &&
+	       has({"s", "m", "f"}, prefix.text)
 }
 
 @(private)
