@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / 'bin' / 'raven'
@@ -160,3 +161,80 @@ with tempfile.TemporaryDirectory(prefix='lean binary ', dir=ROOT / '.raven') as 
     source.write_text('package main\nmain :: proc() { invalid_name() }\n')
     result = subprocess.run(command, cwd=base, env=env, text=True, capture_output=True)
     assert result.returncode == 1 and 'invalid_name' in result.stderr and 'built marker' not in result.stdout, (result.returncode, result.stdout, result.stderr)
+
+
+def concurrent_native_runs(base: Path) -> None:
+    for name, value in (('First', 11), ('Second', 103)):
+        (base / f'{name}.lean').write_text(
+            f'@[export raven_answer] def answer (x : UInt32) : UInt32 := x + {value}\n'
+            f'theorem answer_zero : answer 0 = {value} := rfl\n'
+        )
+    (base / 'appsrc').mkdir()
+    (base / 'appsrc' / 'main.odin').write_text('''package main
+import "core:fmt"
+import lean "../lean-odin"
+main :: proc() {
+    assert(lean.raven_initialize() == 1)
+    fmt.println(lean.raven_answer(0))
+}
+''')
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('RAVEN_LEAN_', 'RAVEN_TOOL_', 'RAVEN_RUN_'))}
+    env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base),
+               RAVEN_BUILD_ROOT=str(base / 'storage'), RAVEN_TOOL_LEAN=lean, RAVEN_LEAN_OUT='native output')
+    subprocess.run([str(RAVEN), 'lean', 'bindings', 'First.lean'], cwd=base, env=env, check=True)
+    actual_odin = shutil.which('odin')
+    assert actual_odin
+    ready, release = base / 'link-ready', base / 'link-release'
+    shim = base / 'wait-to-link'
+    # Let the second invocation reach the exact point where it used to
+    # overwrite the first library, before the first Odin build links it.
+    shim.write_text(f'''#!{sys.executable}
+import os
+from pathlib import Path
+import sys
+import time
+
+Path({str(ready)!r}).touch()
+deadline = time.monotonic() + 90
+while not Path({str(release)!r}).exists():
+    if time.monotonic() >= deadline:
+        sys.exit("timed out waiting to link")
+    time.sleep(0.05)
+os.execv({actual_odin!r}, [{actual_odin!r}, *sys.argv[1:]])
+''')
+    shim.chmod(0o755)
+    first = [str(RAVEN), 'lean', 'run', 'First.lean', 'appsrc']
+    second = [str(RAVEN), 'lean', 'run', 'Second.lean', 'appsrc']
+    first_env = {**env, 'RAVEN_LEAN_BIN': 'native output/first app', 'RAVEN_TOOL_ODIN': str(shim)}
+    second_env = {**env, 'RAVEN_LEAN_BIN': 'native output/second app'}
+    with subprocess.Popen(first, cwd=base, env=first_env, text=True,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as active:
+        try:
+            deadline = time.monotonic() + 60
+            while not ready.exists() and active.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if ready.exists():
+                overlap = subprocess.run(second, cwd=base, env=second_env, text=True,
+                                         capture_output=True, timeout=25)
+                shared_bin = {**env, 'RAVEN_LEAN_OUT': 'other output', 'RAVEN_LEAN_BIN': first_env['RAVEN_LEAN_BIN']}
+                same_executable = subprocess.run([str(RAVEN), 'lean', 'build', 'Second.lean', 'appsrc'],
+                                                 cwd=base, env=shared_bin, text=True, capture_output=True, timeout=25)
+        finally:
+            release.touch()
+            out, err = active.communicate(timeout=60)
+    assert ready.exists(), (active.returncode, out, err)
+    print(f'concurrent run: first exit {active.returncode}, stdout {out.splitlines()[-1:]}', flush=True)
+    print(f'concurrent run: second exit {overlap.returncode}, stdout {overlap.stdout.splitlines()[-1:]}, '
+          f'stderr {overlap.stderr.strip()!r}', flush=True)
+    assert active.returncode == 0 and out.splitlines()[-1:] == ['11'], (active.returncode, out, err)
+    for result, target in ((overlap, 'libraven.'), (same_executable, 'first app')):
+        assert result.returncode == 1 and 'cannot reserve native Lean output' in result.stderr and target in result.stderr, result
+    assert not (base / 'native output' / 'second app').exists()
+    assert not (base / 'other output' / 'raven.c').exists()
+    retry = subprocess.run(second, cwd=base, env=second_env, text=True, capture_output=True, timeout=25)
+    assert retry.returncode == 0 and retry.stdout.splitlines()[-1:] == ['103'], retry
+    print(f'shared executable rejected; second source retry exit {retry.returncode}, stdout {retry.stdout.splitlines()[-1:]}')
+
+
+with tempfile.TemporaryDirectory(prefix='lean concurrent ', dir=ROOT / '.raven') as tmp:
+    concurrent_native_runs(Path(tmp).resolve())

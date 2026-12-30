@@ -147,7 +147,8 @@ load_path :: proc(path: string, opts := Options{}, backing := context.allocator)
                 if refused {
                     break
                 }
-                full, join_err := os.join_path([]string{path, n}, tmp)
+                // Let the filesystem resolve parent traversals after directory symlinks.
+                full, join_err := strings.concatenate({path, os.Path_Separator_String, n}, tmp)
                 if join_err != nil || refused {
                     refused = true
                     break

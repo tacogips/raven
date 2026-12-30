@@ -465,12 +465,12 @@ test_inputs :: proc() {
 	make_fakes(fmt.aprintf("%s/bin x", dir), {"run"})
 	check(os.rename(fmt.aprintf("%s/bin x/fake-run", dir), fmt.aprintf("%s/bin x/run", dir)) == nil, "name the fake runner")
 
-	// codegen starts quint from PATH, as the former codegen.py did.
+	// Exercise the PATH fallback with the Quint override cleared.
 	self, _ := os.get_executable_path(context.allocator)
 	os.make_directory_all(fmt.aprintf("%s/on path", dir))
 	check(os.symlink(self, fmt.aprintf("%s/on path/quint", dir)) == nil, "install the fake quint on PATH")
 	quint_path := fmt.aprintf("PATH=%s/on path:%s", dir, os.get_env_alloc("PATH", context.allocator))
-	with_path := []string{env[0], env[1], env[2], env[3], quint_path}
+	with_path := []string{"RAVEN_TOOL_QUINT=", env[1], env[2], env[3], quint_path}
 
 	r := run({tool("raven-quint"), "verify", "my specs/s p.qnt", "--backend", "tlc", "--invariant", "safe"}, env, dir)
 	check_int(r.code, 0, "quint verify")
@@ -596,7 +596,7 @@ test_inputs :: proc() {
 
 	// A failing codegen step stops the loop.
 	os.remove(log)
-	r = run({tool("raven-quint"), "codegen", "m 1.json", "m2.json"}, {env[3], quint_path, "RAVEN_FAKE_EXIT=4"}, dir)
+	r = run({tool("raven-quint"), "codegen", "m 1.json", "m2.json"}, {env[3], quint_path, "RAVEN_TOOL_QUINT=", "RAVEN_FAKE_EXIT=4"}, dir)
 	check_int(r.code, 1, "codegen stops at the first failing manifest")
 	check_contains(r.err, "failed (status 4)", "codegen reports the Quint status")
 	check_int(len(log_lines(log)), 1, "no manifest runs after a failure")
@@ -754,7 +754,7 @@ test_inputs :: proc() {
 }
 
 test_ir_linked_sources :: proc() {
-	when ODIN_OS == .Darwin {
+	when ODIN_OS == .Darwin || ODIN_OS == .Linux {
 		dir := fresh_dir("ir-linked")
 		prepare_fixture(dir)
 		make_fakes(dir, {"odin"})
@@ -793,9 +793,13 @@ test_ir_linked_sources :: proc() {
 		check_int(count_prefix(log_lines(log), "fake-odin\tbuild"), 3, "directory alias target edit does not rebuild")
 		stamp := read(fmt.aprintf("%s/.raven/raven-ir.stamp", dir))
 		bad := fmt.aprintf("%s/ir/bad.odin", dir)
-		fifo := fmt.aprintf("%s/vendor/raven/pipe", dir)
-		check(make_test_fifo(fifo), "create FIFO")
-		targets := []string{"missing", "../vendor/raven", "../vendor/raven/pipe"}
+		targets := make([dynamic]string)
+		append(&targets, "missing", "../vendor/raven")
+		when ODIN_OS == .Darwin {
+			fifo := fmt.aprintf("%s/vendor/raven/pipe", dir)
+			check(make_test_fifo(fifo), "create FIFO")
+			append(&targets, "../vendor/raven/pipe")
+		}
 		for target in targets {
 			check(os.symlink(target, bad) == nil, "invalid link created")
 			before := len(log_lines(log))
@@ -858,6 +862,15 @@ test_ir_wrapper :: proc() {
 	}
 	run_again(base_env, dir)
 	check_int(builds(log), 1, "unchanged sources: no rebuild")
+	advanced_test := fmt.aprintf("%s/ir/adv_tests/case.odin", dir)
+	for source in ([]string{"package adv_tests\nA :: 1\n", "package adv_tests\nA :: 2\n"}) {
+		write(advanced_test, source)
+		run_again(base_env, dir)
+		check_int(builds(log), 1, "advanced test source does not rebuild the worker")
+	}
+	os.remove(advanced_test)
+	run_again(base_env, dir)
+	check_int(builds(log), 1, "removing an advanced test source does not rebuild the worker")
 	// Rewriting identical content (new mtime) does not rebuild; changing content does.
 	write(fmt.aprintf("%s/ir/a.odin", dir), "package ir\nA :: 1\n")
 	run_again(base_env, dir)
@@ -865,10 +878,10 @@ test_ir_wrapper :: proc() {
 	write(fmt.aprintf("%s/ir/a.odin", dir), "package ir\nA :: 2\n")
 	run_again(base_env, dir)
 	check_int(builds(log), 2, "edited source rebuilds")
-	write(fmt.aprintf("%s/ir/sub/new.odin", dir), "package sub\n")
+	write(fmt.aprintf("%s/ir/sub/adv_tests/new.odin", dir), "package adv_tests\n")
 	run_again(base_env, dir)
 	check_int(builds(log), 3, "added source rebuilds")
-	os.remove(fmt.aprintf("%s/ir/sub/new.odin", dir))
+	os.remove(fmt.aprintf("%s/ir/sub/adv_tests/new.odin", dir))
 	run_again(base_env, dir)
 	check_int(builds(log), 4, "removed source rebuilds")
 	run_again(base_env, dir)

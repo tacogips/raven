@@ -15,6 +15,17 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
     base = Path(tmp).resolve()
     instrumented = TOOL.replace('if mode != "overlap": Path(name + ".args").write_text(json.dumps(args))', 'if mode != "overlap": Path(name + ".args").write_text(json.dumps(args)); Path(name + ".env").write_text(os.environ.get("RAVEN_TRACE_DIR", "missing"))')
     instrumented = instrumented.replace('    Path(pattern.replace("{seq}", "1")).write_text("one")', '    Path(pattern.replace("{seq}", "2" if mode == "numbering" else "1")).write_text("one")')
+    instrumented = instrumented.replace('    pattern = args[args.index("--out-itf") + 1]',
+                                        '    if args[0] == "typecheck": sys.exit(0)\n    pattern = args[args.index("--out-itf") + 1]')
+    instrumented = instrumented.replace('elif name == "odin":', '''    if mode == "simulate-replaced":
+        folder = Path(pattern).parent
+        folder.rename("original")
+        shutil.copytree("original", folder)
+    if mode == "simulate-symlink":
+        first = Path(pattern.replace("{seq}", "0"))
+        first.rename("original")
+        first.symlink_to(Path.cwd() / "original")
+elif name == "odin":''')
     instrumented = instrumented.replace('    if mode == "extra":', '    if mode == "replayedit": item.write_text("replay edit")\n    if mode == "extra":')
     for name in ("quint", "odin"):
         tool = base / name
@@ -38,6 +49,60 @@ if os.environ.get("REPLACE"):
 sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
 ''')
     consumer.chmod(0o755)
+    cli = ROOT / "bin/raven"
+    project = base / "quint-arguments"
+    project.mkdir()
+    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+               RAVEN_BUILD_ROOT=str(base / "external"), FAULT="ok")
+    for args in (["check", "first.qnt", "second.qnt"],
+                 ["simulate", "--after-simulate"], ["simulate", "--after-simulate", ""],
+                 ["simulate", "x", "safe", "2", "7", "111", "extra", "--after-simulate", consumer]):
+        result = subprocess.run([cli, "quint", *args], cwd=project, env=env,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 2, (args, result.stdout, result.stderr)
+        assert not list(project.iterdir())
+        assert not (base / "external").exists()
+    for args, spec in (([], "specs/counter.qnt"), (["a spec.qnt"], "a spec.qnt")):
+        result = subprocess.run([cli, "quint", "check", *args], cwd=project, env=env,
+                                capture_output=True, text=True, timeout=30)
+        assert result.returncode == 0, result
+        assert json.loads((project / "quint.args").read_text()) == ["typecheck", spec]
+
+    for mode, expected in (("direct", 0), ("linked", 0), ("child-failure", 37), ("missing", 127),
+                           ("generator", 16), ("incomplete", 1), ("numbering", 1), ("preextra", 1),
+                           ("simulate-replaced", 1), ("simulate-symlink", 1)):
+        project = base / f"simulate-{mode}"
+        project.mkdir()
+        child_env = dict(env, FAULT=mode, SENTINEL="inherited", RAVEN_TRACE_DIR="stale",
+                         CONSUMER_EXIT="37" if mode == "child-failure" else "0")
+        child_env.pop("RAVEN_RUN_DIR", None)
+        if mode == "linked":
+            subprocess.run([cli, "builds", "prepare"], cwd=project, env=child_env, check=True)
+        program = "raven-simulation-consumer-definitely-missing" if mode == "missing" else consumer
+        result = subprocess.run([cli, "quint", "simulate", "a spec.qnt", "safe", "2", "7", "111",
+                                 "--after-simulate", program, "", "a b", "--after-simulate"],
+                                cwd=project, env=child_env, capture_output=True, text=True, timeout=30)
+        assert result.returncode == expected, (mode, result.stdout, result.stderr)
+        shown = Path(re.search(r"^ITF directory (.+) \(seed 111\)$", result.stdout, re.M)[1])
+        assert shown.is_absolute() if mode != "linked" else shown.parent == Path(".raven")
+        folder = (project / shown).resolve()
+        assert (folder / "0.itf.json").read_text() == "zero"
+        if mode not in ("generator", "incomplete"):
+            second = "2.itf.json" if mode == "numbering" else "1.itf.json"
+            assert (folder / second).read_text() == "one"
+        if mode == "simulate-replaced":
+            assert (project / "original/0.itf.json").read_text() == "zero"
+        if mode == "simulate-symlink":
+            assert (folder / "0.itf.json").is_symlink()
+        assert not (project / "odin.args").exists()
+        assert (project / "quint.env").read_text() == "stale"
+        assert json.loads((project / "quint.args").read_text())[:2] == ["run", "a spec.qnt"]
+        if mode in ("direct", "linked", "child-failure"):
+            calls = [json.loads(line) for line in (project / "called").read_text().splitlines()]
+            assert calls == [[str(folder), ["", "a b", "--after-simulate"], str(project), "inherited"]]
+        else:
+            assert not (project / "called").exists()
+
     # PATH lookup must ignore Raven's tool override, including through the alias.
     (base / "raven-quint").symlink_to(ROOT / "bin/raven")
     project = base / "path-alias"
@@ -188,7 +253,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     folder = project / re.search(r"ITF directory (.+) \(seed", result.stdout)[1]
     assert [(folder / f"{i}.itf.json").read_text() for i in range(2)] == ["zero", "one"]
 
-    # Marker handling is limited to test; ordinary test and simulation never run a consumer.
+    # Simulation keeps its legacy handling of extra operands, including the test marker.
     for command in ("test", "simulate"):
         project = base / ("plain-" + command)
         project.mkdir()
@@ -313,3 +378,5 @@ while not Path("release").exists():
     assert result.stdout.index("Replayed 2 traces") < result.stdout.index("RAVEN_TRACE_DIR=")
     assert (project / "real-calls").read_text().splitlines() == [trace[1]]
     assert not Path(trace[1]).exists()
+
+print("Trace consumer and Quint argument checks passed")

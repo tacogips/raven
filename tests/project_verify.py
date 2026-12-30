@@ -1,6 +1,6 @@
 """Acceptance tests of `raven verify` in a project (docs/migration/raven-verify.md, section 9).
 
-  python -B tests/project_verify.py            cases P1-P13 and P15-P19, then the mutation controls
+  python -B tests/project_verify.py            cases P1-P13 and P15-P22, then the mutation controls
   python -B tests/project_verify.py replay     scheduler model replay, then its coverage (P14)
   python -B tests/project_verify.py coverage   the consumer of `replay`; reads RAVEN_TRACE_DIR
   python -B tests/project_verify.py cases P2 M4  only the named ones
@@ -28,7 +28,7 @@ from init_run import computed_output
 from _port_base_common import veil_home
 
 ROOT = Path(__file__).resolve().parents[1]
-RAVEN = ROOT / "bin/raven"
+RAVEN = Path(os.environ.get("RAVEN_TEST_BINARY", ROOT / "bin/raven")).resolve()
 TIMEOUT = 1800
 WORKERS = 2
 MODEL = "specs/verify_schedule.qnt"
@@ -258,13 +258,13 @@ REAL_CONFIG = {
 
 REAL_INVENTORY = """setup        quint-odin
 bindings     lean-odin/lean.odin (from proofs/Verified.lean)
-codegen      examples/gate_controller/replay/raven.model.json (specs/gate_controller_spec.qnt)
-codegen      examples/kv_lease/raven.model.json (specs/kv_lease.qnt)
-codegen      examples/tab_focus/replay/raven.model.json (specs/tab_focus_spec.qnt)
 extraction   proofs/extracted/GateController.lean (from examples/gate_controller)
 extraction   proofs/extracted/TabFocus.lean (from examples/tab_focus)
 extraction   specs/extracted/gate_controller.qnt (from examples/gate_controller)
 extraction   specs/extracted/tab_focus.qnt (from examples/tab_focus)
+codegen      examples/gate_controller/replay/raven.model.json (specs/gate_controller_spec.qnt)
+codegen      examples/kv_lease/raven.model.json (specs/kv_lease.qnt)
+codegen      examples/tab_focus/replay/raven.model.json (specs/tab_focus_spec.qnt)
 proof        proofs/GateControllerProofs.lean
 proof        proofs/TabFocusProofs.lean
 proof        proofs/Verified.lean
@@ -335,9 +335,24 @@ def change_line(path: Path, prefix: str) -> None:
     path.write_text("".join(lines))
 
 
+def saved_trace(lab: Lab, project: Path, spec: str, trace: str) -> None:
+    (project / trace).parent.mkdir(parents=True, exist_ok=True)
+    made = lab.command([lab.tools["quint"], "run", spec, "--backend", "rust", "--invariant", "safe",
+                        "--max-samples", "1", "--max-steps", "1", "--seed", "42", "--n-traces", "1",
+                        "--out-itf", trace], project)
+    require(made.returncode == 0 and (project / trace).is_file(), shown(made))
+
+
 def p2(lab: Lab) -> None:
     """The case of 2026-12-27: generated files that no longer match their sources."""
     project = real_project(lab, "p2")
+    gate_model = "specs/gate_controller_spec.qnt"
+    gate_replay = "examples/gate_controller/replay"
+    manifest = f"{gate_replay}/raven.model.json"
+    trace = "cases/gate.itf.json"
+    saved_trace(lab, project, gate_model, trace)
+    write(project / "raven.json", json.dumps(REAL_CONFIG | {"traces": {trace: gate_replay}}))
+    write(project / "specs/sibling.qnt", model("sibling"))
     changed = {
         "lean-odin/lean.odin": "// Lean: ",
         "specs/extracted/tab_focus.qnt": "// tab_focus.odin:",
@@ -347,7 +362,7 @@ def p2(lab: Lab) -> None:
     for name, prefix in changed.items():
         change_line(project / name, prefix)
     # The bindings, one extraction and one decoder, and what is built on them.
-    selection = ["lean-odin", "specs/extracted/tab_focus.qnt", "examples/gate_controller/replay/raven.model.json"]
+    selection = ["lean-odin", "specs/extracted/tab_focus.qnt", manifest]
     r = lab.run(["verify", "--jobs", "1", *selection], project)
     require(r.returncode == 1, shown(r))
     failed = sorted(re.findall(r"^failed (.+?): exit", r.stdout, re.M))
@@ -357,13 +372,26 @@ def p2(lab: Lab) -> None:
         "extraction specs/extracted/tab_focus.qnt",
     ], f"failed: {failed}\n{shown(r)}")
     blocked = re.findall(r"^blocked (.+?): needs (.+)$", r.stdout, re.M)
-    require(blocked == [("vectors specs/extracted/tab_focus.qnt", "extraction specs/extracted/tab_focus.qnt")], f"blocked: {blocked}")
+    require(blocked == [(f"{kind} specs/extracted/tab_focus.qnt", "extraction specs/extracted/tab_focus.qnt")
+                        for kind in ("model", "vectors")], f"blocked: {blocked}")
     renewals = re.findall(r"^  renew: (.+)$", r.stdout, re.M)
     require(sorted(renewals) == [
         "raven ir extract-quint --all specs/extracted/tab_focus.qnt",
         "raven lean bindings --all lean-odin/lean.odin",
         "raven quint codegen --all examples/gate_controller/replay/raven.model.json",
     ], f"renewals: {renewals}")
+    consumers = [trace, "specs/tab_focus_spec.qnt", "specs/sibling.qnt"]
+    stale = lab.run(["verify", "--jobs", "1", *consumers], project)
+    require(stale.returncode == 1, shown(stale))
+    for line in (
+        f"failed codegen {gate_replay}/raven.model.json:",
+        f"blocked build {gate_replay}: needs codegen {gate_replay}/raven.model.json",
+        f"blocked replay {gate_replay}: needs build {gate_replay}",
+        "blocked model specs/tab_focus_spec.qnt: needs extraction specs/extracted/tab_focus.qnt",
+        "ok      model specs/sibling.qnt",
+    ):
+        require(line in stale.stdout, shown(stale))
+    require("vectors " not in stale.stdout and "lean-odin/lean.odin" not in stale.stdout, shown(stale))
     for command in renewals:
         words = command.split()
         require(words[0] == "raven", command)
@@ -373,8 +401,43 @@ def p2(lab: Lab) -> None:
         require((project / name).read_bytes() == data, f"{name} differs from the original after renewal")
     r = lab.run(["verify", "--jobs", "1", *selection], project)
     require(r.returncode == 0, shown(r))
+    r = lab.run(["verify", "--jobs", "1", *consumers], project)
+    require(r.returncode == 0 and f"ok      replay {gate_replay}" in r.stdout and
+            "ok      model specs/tab_focus_spec.qnt" in r.stdout, shown(r))
     again = lab.run(["lean", "bindings", "--all"], project)
     require(again.returncode == 0 and again.stdout == "current lean-odin/lean.odin\n", shown(again))
+
+    # Selecting a consumer inherits the finding even when there is no freshness part.
+    source = project / "examples/gate_controller/gate_controller.odin"
+    original = source.read_bytes()
+    source.unlink()
+    missing = "unresolved   specs/extracted/gate_controller.qnt: its source is missing: examples/gate_controller"
+    for operand in (gate_model, manifest, trace):
+        listed = lab.run(["verify", "--list", operand], project)
+        require(listed.returncode == 1 and listed.stdout.splitlines().count(missing) == 1, shown(listed))
+    r = lab.run(["verify", "--jobs", "1", gate_model, "specs/sibling.qnt"], project)
+    require(r.returncode == 1 and missing in r.stdout and "ok      model specs/sibling.qnt" in r.stdout, shown(r))
+    source.write_bytes(original)
+
+    sibling_trace = "cases/counter.itf.json"
+    saved_trace(lab, project, "specs/counter.qnt", sibling_trace)
+    write(project / "raven.json", json.dumps(REAL_CONFIG | {"traces": {trace: gate_replay, sibling_trace: "replay"}}))
+
+    def check_trace_finding(generated: str, reason: str) -> None:
+        missing = f"unresolved   {generated}: {reason}"
+        listed = lab.run(["verify", "--list", trace], project)
+        require(listed.returncode == 1 and missing in listed.stdout, shown(listed))
+        r = lab.run(["verify", "--jobs", "1", trace], project)
+        require(r.returncode == 1 and missing in r.stdout, shown(r))
+        sibling = lab.run(["verify", "--jobs", "1", sibling_trace], project)
+        require(sibling.returncode == 0 and "ok      replay replay" in sibling.stdout, shown(sibling))
+
+    binding = f"{gate_replay}/unlinked.odin"
+    write(project / binding, "// Generated by raven-lean bindings from unused.exports.json and x\npackage main\n")
+    check_trace_finding(binding, "no one Lean file exports the functions it links")
+    (project / binding).unlink()
+    (project / manifest).unlink()
+    check_trace_finding(f"{gate_replay}/gate_types.gen.odin", "generated decoder that no raven.model.json produces")
 
 
 def p15(lab: Lab) -> None:
@@ -553,6 +616,33 @@ def p7(lab: Lab) -> None:
     r = lab.fake_run(["verify", "."], project, {"fail": {"build r": 9}})
     require(r.returncode == 1 and " 1 failed, 1 blocked," in r.stdout, shown(r))
 
+    project = lab.project("p7 backends")
+    backends = ("tlc", "apalache")
+    files(project, {f"{name}.qnt": model(name) for name in backends})
+    models = {}
+    for name in backends:
+        engine = {"name": name, "reason": "backend isolation"}
+        if name == "apalache":
+            engine["max_steps"] = 8
+        models[f"{name}.qnt"] = {"verify": ["safe"], "engine": engine}
+    write(project / "raven.json", json.dumps({"version": 1, "models": models}))
+
+    def java_checks() -> list[tuple[str, str]]:
+        return [(Path(args[1]).name, args[args.index("--backend") + 1])
+                for entry in calls(project, "quint") if (args := entry["args"])[0] == "verify"]
+
+    r = lab.fake_run(["verify", "apalache.qnt"], project)
+    require(r.returncode == 0 and java_checks() == [("warm.qnt", "apalache"), ("apalache.qnt", "apalache")],
+            shown(r) + repr(java_checks()))
+    for failed, passed in (backends, backends[::-1]):
+        r = lab.fake_run(["verify", "--jobs", "2", "."], project,
+                         {"fail": {f"warm.qnt --backend {failed}": 7}})
+        require(r.returncode == 1 and f"failed tool {failed}: exit 7" in r.stdout and
+                f"blocked check {failed}.qnt: needs tool {failed}" in r.stdout and
+                f"ok      check {passed}.qnt" in r.stdout, shown(r))
+        expected = [("warm.qnt", failed), ("warm.qnt", passed), (f"{passed}.qnt", passed)]
+        require(sorted(java_checks()) == sorted(expected), repr(java_checks()))
+
 
 def replay_project(lab: Lab, name: str) -> Path:
     project = lab.project(name)
@@ -704,8 +794,9 @@ def p18(lab: Lab) -> None:
             veil.configure(**config)
             result = veil.call("verify", ".")
             require(result.returncode == 1 and "failed refute model.qnt:" in result.stdout, shown(result))
-            _, = (args for e in veil.events() if (args := e["argv"])[0] == "run" and
-                  "--invariant" in args and args[args.index("--invariant") + 1] == name)
+            sampled, = (args for e in veil.events() if (args := e["argv"])[0] == "run" and
+                        "--invariant" in args and args[args.index("--invariant") + 1] == name)
+            require(sampled[sampled.index("--seed") + 1] == "42", repr(sampled))
             require(witness in "".join(logs(veil.project, result).values()), shown(result))
 
         (veil.home / ".raven-ready").unlink()
@@ -714,6 +805,31 @@ def p18(lab: Lab) -> None:
         require(result.returncode == 1 and "failed tool veil:" in result.stdout and "blocked check" in result.stdout,
                 shown(result))
         require(not any(e["argv"][0] in ("compile", "verify") for e in veil.events()), repr(veil.events()))
+
+    # Record the refute subcommand's own argv independently of its option parser.
+    tree = mutant_tree(lab, "record refute", "cli/quint.odin", "return cmd_refute(rest)",
+                       'child := make([dynamic]string)\n'
+                       '\t\tappend(&child, "quint", "refute")\n'
+                       '\t\tappend(&child, ..rest)\n'
+                       '\t\treturn run(child[:])')
+    recorder = binary(lab, tree)
+    project = lab.project("p18 seeds")
+    write(project / "model.qnt", model("model", "  val never = false\n  run example = init\n"))
+    for seed in (None, 777):
+        entry = {"refute": ["never"]}
+        if seed is not None:
+            entry["seed"] = seed
+        write(project / "raven.json", json.dumps({"version": 1, "models": {"model.qnt": entry}}))
+        result = recorder.fake_run(["verify", "model.qnt"], project)
+        require(result.returncode == 0, shown(result))
+        commands = {args[0]: args for e in calls(project, "quint") if (args := e["args"])[1] == "model.qnt"}
+        expected = ["refute", "model.qnt", "never", "--main", "model", "--init", "init", "--step", "step"]
+        if seed is not None:
+            expected += ["--seed", str(seed)]
+        require(commands.get("refute") == expected, repr(commands))
+        for kind in ("run", "test"):
+            argv = commands[kind]
+            require(argv[argv.index("--seed") + 1] == str(12345 if seed is None else seed), repr(argv))
 
 
 def p13(lab: Lab) -> None:
@@ -1160,6 +1276,160 @@ def p19(lab: Lab) -> None:
             require(f"failed check {machine}: exit {exit_code}, log " in r.stdout, shown(r))
 
 
+def p20(lab: Lab) -> None:
+    """A directly imported extraction is required under alternate filesystem spellings."""
+    project = lab.project("p20 import aliases")
+    ready = lab.run(["init"], project)
+    require(ready.returncode == 0, shown(ready))
+    source = project / "src/f.odin"
+    write(source, "package fixture\nf :: proc(x: i32) -> i32 { return x + 1 }\n")
+    generated = "pkg/gen.qnt"
+    (project / "pkg").mkdir()
+    (project / "alias").symlink_to("pkg", target_is_directory=True)
+    extract = lab.run(["ir", "extract-quint", "src", "-o", generated], project)
+    require(extract.returncode == 0, shown(extract))
+    harness = "consumer.qnt"
+    write(project / "raven.json", json.dumps({"version": 1, "models": {
+        harness: {"samples": 1, "steps": 2},
+    }}))
+    (project / "elsewhere/child").mkdir(parents=True)
+    (project / "active").symlink_to("elsewhere/child", target_is_directory=True)
+    aliases = ["./pkg/gen", "./alias/gen"]
+    if (project / "pkg/GEN.qnt").exists():
+        aliases.append("./pkg/GEN")
+    else:
+        write(project / "pkg/GEN.qnt", "module independent {}\n")
+        write(project / harness, 'module consumer { import independent.* from "./pkg/GEN" }\n')
+        listed = lab.run(["verify", "--list", harness], project)
+        require(listed.returncode == 0 and generated not in listed.stdout, shown(listed))
+    aliases += ["/pkg/gen", "./active/../alias/gen"]
+
+    for imported in aliases:
+        write(project / harness, f"""module consumer {{
+  import fixture.* from "{imported}"
+  var x: int
+  action init = x' = 0
+  action step = x' = x
+  invariant safe = not(f(x).fault) and f(x).ret == 1
+}}
+""")
+        args = ["verify", "--jobs", "1", harness]
+        original = source.read_text()
+        clean = lab.run(args, project)
+        require(clean.returncode == 0 and f"ok      model {harness}" in clean.stdout,
+                shown(clean) + str(logs(project, clean)))
+        source.write_text(original.replace("x + 1", "x + 2"))
+        stale = lab.run(args, project)
+        require(stale.returncode == 1 and f"failed extraction {generated}:" in stale.stdout and
+                f"blocked model {harness}: needs extraction {generated}" in stale.stdout,
+                f"import {imported!r}: {shown(stale)}")
+        require(f"ok      extraction {generated}" in clean.stdout, shown(clean))
+        source.unlink()
+        missing = lab.run(["verify", "--list", harness], project)
+        require(missing.returncode == 1 and
+                f"unresolved   {generated}: its source is missing: src" in missing.stdout, shown(missing))
+        source.write_text(original)
+
+    source.write_text(original.replace("x + 1", "x + 2"))
+    renewed = lab.run(["ir", "extract-quint", "--all", generated], project)
+    require(renewed.returncode == 0, shown(renewed))
+    violated = lab.run(args, project)
+    require(violated.returncode == 1 and f"ok      extraction {generated}" in violated.stdout and
+            "Invariant violated" in logs(project, violated).get(f"model {harness}", ""), shown(violated))
+
+
+def p21(lab: Lab) -> None:
+    """Decoder and checked-in replay selections inherit freshness from an aliased spec."""
+    project = real_project(lab, "p21 manifest aliases")
+    replay_dir = "examples/gate_controller/replay"
+    manifest = f"{replay_dir}/raven.model.json"
+    generated = "specs/extracted/gate_controller.qnt"
+    spec = "specs/gate_controller_spec.qnt"
+    source = project / "examples/gate_controller/gate_controller.odin"
+    original = source.read_text()
+    trace = "cases/gate.itf.json"
+    saved_trace(lab, project, spec, trace)
+    write(project / "raven.json", json.dumps(REAL_CONFIG | {"traces": {trace: replay_dir}}))
+    (project / "alias").symlink_to("specs", target_is_directory=True)
+    (project / "elsewhere/child").mkdir(parents=True)
+    (project / "active").symlink_to("elsewhere/child", target_is_directory=True)
+    aliased = spec.replace("specs/", "alias/")
+    # The raw operand is readable through the symlink. Quint opens the normalized spec.
+    write(project / "elsewhere" / aliased, "module unrelated {}\n")
+    aliases = [aliased, f"active/../{aliased}"]
+    upper = "specs/GATE_CONTROLLER_SPEC.qnt"
+    if (project / upper).is_file():
+        aliases.append(upper)
+
+    config = json.loads((project / manifest).read_text())
+    for alias in aliases:
+        source.write_text(original)
+        write(project / manifest, json.dumps(config | {"spec": alias}))
+        renewed = lab.run(["quint", "codegen", "--all", manifest], project)
+        require(renewed.returncode == 0, shown(renewed))
+        require(f"from {alias}" in (project / replay_dir / "gate_types.gen.odin").read_text(),
+                f"codegen did not preserve the manifest operand {alias}")
+        clean = lab.run(["verify", "--jobs", "1", trace], project)
+        require(clean.returncode == 0 and f"ok      replay {replay_dir}" in clean.stdout, shown(clean))
+
+        source.write_text(original + "\n// The Odin source has changed.\n")
+        for operand in (manifest, trace):
+            stale = lab.run(["verify", "--jobs", "1", operand], project)
+            require(stale.returncode == 1 and f"failed extraction {generated}:" in stale.stdout and
+                    f"blocked codegen {manifest}: needs extraction {generated}" in stale.stdout,
+                    shown(stale))
+            if operand == trace:
+                require(f"blocked build {replay_dir}: needs codegen {manifest}" in stale.stdout, shown(stale))
+        source.unlink()
+        for operand in (manifest, trace):
+            missing = lab.run(["verify", "--list", operand], project)
+            require(missing.returncode == 1 and
+                    f"unresolved   {generated}: its source is missing:" in missing.stdout, shown(missing))
+
+
+def p22(lab: Lab) -> None:
+    """Direct Lean consumers require their own extraction and leave siblings independent."""
+    project = lab.project("p22 lean import")
+    ready = lab.run(["init"], project)
+    require(ready.returncode == 0, shown(ready))
+    sources = "package fixture\nf :: proc(x: i32) -> i32 { return x + 1 }\n"
+    source = project / "src/f.odin"
+    write(source, sources)
+    proof = "proofs/Proof.lean"
+    definitions = "proofs/Definitions.lean"
+    sibling = "proofs/Sibling.lean"
+    generated = "proofs/generated/Fixture.lean"
+    files(project, {
+        proof: "import generated.Fixture\ntheorem expected : Fixture.f 0 = 1 := by decide\n",
+        definitions: "import generated.Fixture\ndef computed := Fixture.f 0\n",
+        sibling: PROOF,
+    })
+    (project / generated).parent.mkdir()
+    extract = lab.run(["ir", "extract-lean", "src", "-o", generated], project)
+    require(extract.returncode == 0, shown(extract))
+    clean = lab.run(["verify", "--jobs", "1", proof, definitions], project)
+    require(clean.returncode == 0 and f"ok      proof {proof}" in clean.stdout and
+            f"ok      definitions {definitions}" in clean.stdout, shown(clean))
+
+    source.write_text(sources.replace("x + 1", "x + 2"))
+    stale = lab.run(["verify", "--jobs", "1", proof, definitions, sibling], project)
+    require(stale.returncode == 1 and f"failed extraction {generated}:" in stale.stdout and
+            f"blocked proof {proof}: needs extraction {generated}" in stale.stdout and
+            f"blocked definitions {definitions}: needs extraction {generated}" in stale.stdout and
+            f"ok      proof {sibling}" in stale.stdout, shown(stale))
+    source.unlink()
+    for operand in (proof, definitions):
+        missing = lab.run(["verify", "--list", operand], project)
+        require(missing.returncode == 1 and
+                f"unresolved   {generated}: its source is missing: src" in missing.stdout, shown(missing))
+    source.write_text(sources.replace("x + 1", "x + 2"))
+    renew = lab.run(["ir", "extract-lean", "--all", generated], project)
+    require(renew.returncode == 0 and f"updated {generated}" in renew.stdout, shown(renew))
+    rejected = lab.run(["verify", "--jobs", "1", proof], project)
+    require(rejected.returncode == 1 and f"ok      extraction {generated}" in rejected.stdout and
+            "Fixture.f 0 = 1\nis false" in logs(project, rejected).get(f"proof {proof}", ""), shown(rejected))
+
+
 # ------------------------------------------------------------------ the model (P14)
 
 def coverage() -> int:
@@ -1251,7 +1521,7 @@ def m2(lab: Lab) -> None:
 
 
 def m3(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m3", "formal/discover.odin", "plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator) or_return", "plan.unresolved = nil")
+    tree = mutant_tree(lab, "m3", "formal/discover.odin", "plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator, required) or_return", "plan.unresolved = nil")
     r = unit_tests(lab, tree, "formal.f5_partition")
     require(r.returncode != 0 and "f5_partition" in r.stdout + r.stderr, shown(r))
     caught(p4, binary(lab, tree), "P4")
@@ -1297,7 +1567,7 @@ def unchanged(lab: Lab) -> None:
 
 
 CASES = {f.__name__.upper(): f for f in (
-    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16, p17, p18, p19,
+    p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16, p17, p18, p19, p20, p21, p22,
 )}
 MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8)}}
 
@@ -1324,7 +1594,7 @@ def main(argv: list) -> int:
         return coverage()
     if argv[1:] == ["replay"]:
         return replay()
-    require(RAVEN.is_file(), "bin/raven is missing; run mise run build:cli")
+    require(RAVEN.is_file(), f"{RAVEN} is missing; run mise run build:cli or set RAVEN_TEST_BINARY")
     named = argv[2:] if argv[1:2] == ["cases"] else None
     if named is None and len(argv) != 1:
         print(__doc__, file=sys.stderr)

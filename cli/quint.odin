@@ -7,14 +7,15 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 
-QUINT_USAGE :: `raven-quint check|simulate|test [spec [invariant [traces [steps [seed]]]]]
+QUINT_USAGE :: `raven-quint check [spec]
+raven-quint simulate [spec [invariant [traces [steps [seed]]]]] [--after-simulate PROGRAM [ARG...]]
 raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROGRAM [ARG...]]
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC --invariant NAME
-raven-quint refute SPEC NAME [--main M] [--init A] [--step A]
   Veil by default. Options besides --main, --init, --step, --invariant,
   --invariants and --max-steps require --backend. --max-steps selects Apalache.
+raven-quint refute SPEC NAME [--main M] [--init A] [--step A] [--seed N] [--sim-samples N] [--sim-steps N]
   Use raven veil install to prepare Veil. Exit 3 means no verdict.
   Verification prepares the output directory and checks the .raven slot.
   No arguments, help, --help, and --version do not prepare output.
@@ -25,7 +26,7 @@ RAVEN_RUNNER=<package dir> selects the replay runner package (default: replay)
 Successful test traces are removed after replay by default.
 Retained evidence is in the printed ITF directory.
 RAVEN_QUINT_KEEP_ALL=1 retains successful test traces
-RAVEN_TRACE_DIR provides the absolute trace directory to the after-replay program`
+RAVEN_TRACE_DIR provides the absolute trace directory to the after-simulate or after-replay program`
 
 // Builds the runner package and runs the consumer synchronously. The default package keeps
 // the shared replay output name. Any other package builds into a directory made by
@@ -124,11 +125,12 @@ cmd_quint :: proc(args: []string) -> int {
 	cmd := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
 	consumer: []string
-	if cmd == "test" {
+	if cmd == "test" || cmd == "simulate" {
+		marker := "--after-replay" if cmd == "test" else "--after-simulate"
 		for arg, i in rest {
-			if arg == "--after-replay" {
+			if arg == marker {
 				if i > 5 || i + 1 >= len(rest) || rest[i + 1] == "" {
-					return fail(EXIT_USAGE, "--after-replay requires a program after at most five operands")
+					return fail(EXIT_USAGE, "%s requires a program after at most five operands", marker)
 				}
 				consumer = rest[i + 1:]
 				rest = rest[:i]
@@ -147,6 +149,7 @@ cmd_quint :: proc(args: []string) -> int {
 		fmt.println(QUINT_USAGE)
 		return 0
 	case "check":
+		if len(rest) > 1 {return fail(EXIT_USAGE, "quint check accepts at most one specification")}
 		return run({"quint", "typecheck", spec})
 	case "verify":
 		return cmd_quint_verify(rest)
@@ -289,17 +292,19 @@ cmd_quint :: proc(args: []string) -> int {
 		fmt.eprintln("Incomplete trace set")
 		return 1
 	}
-	if cmd != "test" {
+	if cmd == "simulate" && len(consumer) == 0 {
 		return 0
 	}
 
-	// Keep the runner's original paths even when output is on another volume.
 	inventory: []os.File_Info
 	ready := false
 	if owned && trace_owner_matches(owner) {
 		inventory, ready = trace_inventory(owner.dir, files[:])
 	}
-	code = run_with_runner(sorted(files[:]), false)
+	if cmd == "test" {
+		// Keep the runner's original paths even when output is on another volume.
+		code = run_with_runner(sorted(files[:]), false)
+	}
 	if code == 0 && len(consumer) > 0 {
 		if !ready || !trace_inventory_matches(owner, files[:], inventory) {
 			return fail(EXIT_FAILURE, "Trace consumer skipped: %s", dir)
@@ -323,7 +328,7 @@ cmd_quint :: proc(args: []string) -> int {
 Trace_Owner :: struct {
 	output: Output,
 	dir: string,
-	placement, parent, child: os.File_Info,
+	placement, root, managed, child: os.File_Info,
 }
 
 // Retain identities to detect replacements before releasing a trace directory.
@@ -337,14 +342,23 @@ trace_owner :: proc(out: Output, dir: string) -> (Trace_Owner, bool) {
 		}
 		placement = info
 	}
-	parent, parent_err := os.lstat(out.dir, context.allocator)
-	if parent_err != nil || parent.type != .Directory || parent.inode == 0 {
+	root, root_err := os.lstat(out.dir, context.allocator)
+	if root_err != nil || root.type != .Directory || root.inode == 0 {
 		return {}, false
 	}
-	if !strings.has_prefix(basename(dir), "traces.") || dirname(dir) != out.dir {return {}, false}
+	if !strings.has_prefix(basename(dir), "traces.") {return {}, false}
+	// The caller creates traces under the output root or the verified managed run.
+	parent := dirname(dir)
+	managed: os.File_Info
+	if parent != out.dir {
+		if dirname(parent) != out.dir || !is_run_name(basename(parent)) {return {}, false}
+		info, err := os.lstat(parent, context.allocator)
+		if err != nil || info.type != .Directory || info.inode == 0 {return {}, false}
+		managed = info
+	}
 	child, child_err := os.lstat(dir, context.allocator)
 	if child_err != nil || child.type != .Directory || child.inode == 0 {return {}, false}
-	return Trace_Owner{out, dir, placement, parent, child}, true
+	return Trace_Owner{out, dir, placement, root, managed, child}, true
 }
 
 same_trace_node :: proc(a, b: os.File_Info) -> bool {
@@ -355,7 +369,8 @@ trace_owner_matches :: proc(owner: Trace_Owner) -> bool {
 	current, ok := trace_owner(owner.output, owner.dir)
 	return ok && current.dir == owner.dir &&
 	       same_trace_node(current.placement, owner.placement) &&
-	       same_trace_node(current.parent, owner.parent) &&
+	       same_trace_node(current.root, owner.root) &&
+	       same_trace_node(current.managed, owner.managed) &&
 	       same_trace_node(current.child, owner.child)
 }
 

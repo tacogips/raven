@@ -42,9 +42,14 @@ Contract :: struct($State, $Expected, $Action: typeid) {
 }
 
 @(private = "file")
-tag_diffs :: proc(dst: ^[dynamic]Field_Diff, src: []Field_Diff, pair: string) {
+tag_diffs :: proc(dst: ^[dynamic]Field_Diff, src: []Field_Diff, pair: string, a: mem.Allocator) {
+    // Later comparisons can reset scratch, so save the strings in the step arena.
     for d in src {
-        append(dst, Field_Diff{fmt.tprintf("%s [%s]", d.field, pair), d.expected, d.actual})
+        append(dst, Field_Diff{
+            fmt.aprintf("%s [%s]", d.field, pair, allocator=a),
+            fmt.aprintf("%s", d.expected, allocator=a),
+            fmt.aprintf("%s", d.actual, allocator=a),
+        })
     }
 }
 
@@ -52,10 +57,10 @@ tag_diffs :: proc(dst: ^[dynamic]Field_Diff, src: []Field_Diff, pair: string) {
 contract_step :: proc(
     c: Contract($S, $E, $A), odin_state, lean_state: ^S, tr: ^Trace, i: int, f: ^Failure,
 ) -> bool {
+    defer free_all(context.temp_allocator)
     arena: mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena, context.allocator, context.allocator)
     defer mem.dynamic_arena_destroy(&arena)
-    defer free_all(context.temp_allocator)
     a := mem.dynamic_arena_allocator(&arena)
     row, is_row := tr.states[i].(Record)
     if !is_row {
@@ -71,8 +76,8 @@ contract_step :: proc(
         return false
     }
     name := "?"
-    if c.action_name != nil { name = c.action_name(action) }
-    text := fmt.tprintf("%v", action)
+    if c.action_name != nil { name = fmt.aprintf("%s", c.action_name(action), allocator=a) }
+    text := fmt.aprintf("%v", action, allocator=a)
     expected, eerr := c.decode_expected(row, a)
     if eerr != nil {
         set_failure(f, .Decode, i, name, text, fmt.tprintf("state: %s", error_string(eerr)))
@@ -92,26 +97,26 @@ contract_step :: proc(
         return false
     }
 
-    diffs := make([dynamic]Field_Diff, context.temp_allocator)
-    pairs := make([dynamic]string, context.temp_allocator)
-    part := make([dynamic]Field_Diff, context.temp_allocator)
+    diffs := make([dynamic]Field_Diff, a)
+    pairs := make([dynamic]string, a)
+    part := make([dynamic]Field_Diff, a)
 
     ok := c.compare_expected(odin_state, expected, &part)
     if !ok || len(part) > 0 {
         append(&pairs, "ODIN != QUINT")
-        tag_diffs(&diffs, part[:], "ODIN != QUINT")
+        tag_diffs(&diffs, part[:], "ODIN != QUINT", a)
     }
     clear(&part)
     ok = c.compare_expected(lean_state, expected, &part)
     if !ok || len(part) > 0 {
         append(&pairs, "LEAN != QUINT")
-        tag_diffs(&diffs, part[:], "LEAN != QUINT")
+        tag_diffs(&diffs, part[:], "LEAN != QUINT", a)
     }
     clear(&part)
     ok = c.compare_impls(odin_state, lean_state, &part)
     if !ok || len(part) > 0 {
         append(&pairs, "ODIN != LEAN")
-        tag_diffs(&diffs, part[:], "ODIN != LEAN")
+        tag_diffs(&diffs, part[:], "ODIN != LEAN", a)
     }
     if len(pairs) == 0 { return true }
 
@@ -122,8 +127,14 @@ contract_step :: proc(
     return false
 }
 
+// Borrows the decoded trace and path. On failure *f owns its copies.
+// Release it with destroy_failure using the same context.allocator.
 contract_replay_trace :: proc(c: Contract($S, $E, $A), tr: ^Trace, path: string, f: ^Failure) -> bool {
     f^ = {}
+    scratch: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch, context.allocator, context.allocator)
+    defer mem.dynamic_arena_destroy(&scratch)
+    context.temp_allocator = mem.dynamic_arena_allocator(&scratch)
     if len(tr.states) == 0 {
         set_failure(f, .Bad_Trace, 0, "-", "", "missing states")
         f.path = fmt.aprintf("%s", path)

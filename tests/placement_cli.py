@@ -496,6 +496,66 @@ class PlacementCLI(unittest.TestCase):
                     self.assertFalse((self.project / 'typecheck-ran').exists())
                     self.assertEqual(list(self.project.glob('*.gen.odin')), [])
 
+    def codegen_fixture(self):
+        (self.project / 'manifest.json').write_text(
+            '{"spec":"spec.qnt","package":"example","prefix":"Example","action":{"vars":[]}}')
+        (self.project / 'spec.qnt').write_text('module Example {}')
+        return '''import json, sys
+from pathlib import Path
+assert sys.argv[1:3] == ['typecheck', 'spec.qnt']
+output = Path(sys.argv[sys.argv.index('--out') + 1])
+output.write_text(json.dumps({'modules': [{'name': 'Example', 'declarations': [
+    {'kind': 'var', 'name': 'count', 'typeAnnotation': {'kind': 'int'}}]}]}))
+'''
+
+    def test_codegen_configured_quint_takes_precedence(self):
+        source = self.codegen_fixture()
+        self.fake_tool('quint', 'raise SystemExit(87)')
+        self.env['PATH'] = f"{self.base}{os.pathsep}{self.env['PATH']}"
+        self.env['RAVEN_TOOL_QUINT'] = str(self.fake_tool('configured quint', source))
+        for mode in ('codegen', 'check-codegen'):
+            result = self.quint(True, mode, 'manifest.json')
+            self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_codegen_preserves_identical_files_and_updates_stale_links(self):
+        self.fake_tool('quint', self.codegen_fixture())
+        self.env['PATH'] = f"{self.base}{os.pathsep}{self.env['PATH']}"
+        types = self.project / 'Example_types.gen.odin'
+        adapter = self.project / 'Example_adapter.gen.odin'
+
+        def generate():
+            return self.quint(False, 'codegen', 'manifest.json')
+
+        result = generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        before = [(p.stat().st_ino, p.stat().st_mtime_ns) for p in (types, adapter)]
+        result = generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([(p.stat().st_ino, p.stat().st_mtime_ns) for p in (types, adapter)], before)
+
+        target = self.project / 'adapter-target'
+        adapter.rename(target)
+        adapter.symlink_to(target.name)
+        target.chmod(0o640)
+        result = generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(adapter.is_symlink())
+        self.assertEqual(target.stat().st_ino, before[1][0])
+        want = target.read_bytes()
+        target.chmod(0o440)
+        result = generate()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b'PermissionError', result.stderr)
+        self.assertIn(b'Example_adapter.gen.odin', result.stderr)
+        self.assertEqual(target.read_bytes(), want)
+        target.chmod(0o640)
+        target.write_text('old')
+        result = generate()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(target.read_bytes(), want)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o640)
+        self.assertEqual(types.stat().st_ino, before[0][0])
+
     def test_helper_children_receive_caller_environment_without_callback(self):
         (self.project / 'quint-odin').symlink_to(BINARY.parent.parent / 'quint-odin')
         self.env['RAVEN_PREPARE_CALLBACK'] = 'caller-value'
@@ -648,6 +708,102 @@ os.chmod(out, 0o755)
                 self.assertEqual(result.returncode, 2)
                 self.assertFalse((self.project / '.raven').exists())
                 self.assertFalse((self.project / '_apalache-out').exists())
+
+    def test_ir_warm_worker_checks_paired_native_destinations(self):
+        worker = self.fake_tool('ir-worker', 'from pathlib import Path\nPath("dispatched").touch()')
+        self.env['IR_WORKER_SOURCE'] = str(worker)
+        self.env['RAVEN_TOOL_ODIN'] = str(self.fake_tool('odin', '''import os, shutil, sys
+if sys.argv[1] == 'version':
+    print('test compiler')
+else:
+    assert sys.argv[1] == 'build'
+    destination = next(arg[5:] for arg in sys.argv if arg.startswith('-out:'))
+    shutil.copyfile(os.environ['IR_WORKER_SOURCE'], destination)
+    os.chmod(destination, 0o755)
+'''))
+        self.env['RAVEN_IR_NO_ODIN_CHECK'] = '1'
+        (self.project / 'ir/cmd').mkdir(parents=True)
+        (self.project / 'ir/cmd/main.odin').touch()
+        for args in (('builds', 'prepare'), ('ir', 'build-worker')):
+            result = self.invoke(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        slot = self.project / '_apalache-out'
+        slot.unlink()
+        stale = self.base / 'stale-pair'
+        stale.mkdir()
+        slot.symlink_to(stale, target_is_directory=True)
+        (self.project / 'alias').symlink_to(slot.name, target_is_directory=True)
+        (self.project / 'driver.odin').symlink_to('alias/driver.odin')
+        for prefix in ('_apalache-out/driver', 'alias/driver', 'driver'):
+            with self.subTest(prefix=prefix):
+                result = self.invoke('ir', 'quint-vectors', 'source.odin', '-o', 'vectors.qnt',
+                                     '--native', prefix, '--native-import', 'example:source')
+                self.assert_conflict(result)
+                self.assertFalse((self.project / 'dispatched').exists())
+                self.assertFalse((self.project / 'vectors.qnt').exists())
+                self.assertEqual(list(stale.iterdir()), [])
+                self.assertEqual(slot.readlink(), stale)
+        result = self.invoke('ir', 'dump', 'source.odin')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.project / 'dispatched').exists())
+
+    def test_ir_warm_worker_preserves_files_at_conflicting_slots(self):
+        root = BINARY.parents[1]
+        source = str(root / 'examples/gate_controller')
+        advanced = str(root / 'tests/parity_native/packages/01_fixed_arrays')
+        self.env['RAVEN_IR_NO_ODIN_CHECK'] = '1'
+        for args in (('builds', 'prepare'), ('ir', 'build-worker')):
+            result = self.invoke(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        worker = self.project / '.raven' / 'raven-ir'
+        before = worker.stat()
+
+        slot = self.project / '_apalache-out'
+        slot.unlink()
+        stale = self.base / 'stale-pair'
+        stale.mkdir()
+        protected = self.base / 'protected.qnt'
+        output_link = stale / 'out.qnt'
+        output_link.symlink_to(protected)
+        slot.symlink_to(stale, target_is_directory=True)
+        alias = self.project / 'alias.qnt'
+        alias.symlink_to('_apalache-out/out.qnt')
+        for output in ('_apalache-out/out.qnt', alias.name):
+            with self.subTest(output=output):
+                protected.write_bytes(b'keep extraction target')
+                result = self.invoke('ir', 'extract-quint', source, '-o', output)
+                self.assertEqual(protected.read_bytes(), b'keep extraction target')
+                self.assert_conflict(result)
+                self.assertEqual(slot.readlink(), stale)
+                self.assertEqual(output_link.readlink(), protected)
+                self.assertEqual(alias.readlink(), Path('_apalache-out/out.qnt'))
+                self.assertEqual(list(stale.iterdir()), [output_link])
+        slot.unlink()
+
+        with self.subTest(output=slot.name):
+            slot.write_bytes(b'keep reserved slot')
+            result = self.invoke('ir', 'extract-quint', source, '-o', slot.name)
+            self.assertEqual(slot.read_bytes(), b'keep reserved slot')
+            self.assert_conflict(result)
+
+        with self.subTest(output='driver.expected'):
+            slot.write_bytes(b'keep reserved slot')
+            driver = self.project / 'driver.odin'
+            expected = self.project / 'driver.expected'
+            vectors = self.project / 'vectors.qnt'
+            expected.symlink_to(slot.name)
+            driver.write_bytes(b'keep driver')
+            vectors.write_bytes(b'keep vectors')
+            result = self.invoke('ir', 'quint-vectors', '--fragment=advanced', advanced,
+                                 '-o', vectors.name, '--native', 'driver', '--native-import',
+                                 'raven:packages/01_fixed_arrays')
+            self.assertEqual((slot.read_bytes(), driver.read_bytes(), vectors.read_bytes()),
+                             (b'keep reserved slot', b'keep driver', b'keep vectors'))
+            self.assert_conflict(result)
+            self.assertEqual(expected.readlink(), Path(slot.name))
+
+        after = worker.stat()
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
 
     def test_lean_overrides_are_blocked_before_output_creation(self):
         self.stale_pair('.raven')

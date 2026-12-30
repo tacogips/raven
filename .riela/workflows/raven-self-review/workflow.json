@@ -84,7 +84,7 @@
             "groupId": "packages",
             "itemsFrom": "/packages",
             "itemVariable": "package",
-            "concurrency": 3,
+            "concurrency": 4,
             "joinStepId": "integrate",
             "failurePolicy": "collect-partial",
             "resultOrder": "input",

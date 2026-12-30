@@ -54,7 +54,9 @@ run = [
   "python tests/stage4_lean_abi.py",
   "python -B tests/java_free.py python -B tests/stage5_contract.py",
   "python tests/ir_arguments.py",
+  "python -B tests/ir_extraction_io.py",
   "python tests/stage6_ir.py",
+  "python -B tests/test_phase_selection.py",
   "python -B tests/java_free.py python -B tests/stage7_extract_quint.py",
   "python tests/stage8_extract_lean.py",
   "python -B tests/java_free.py python -B tests/stage9_examples.py",
@@ -112,7 +114,7 @@ run = "odin test tests/ir_allocation -vet -o:none -custom-attribute:raven_checke
 [tasks."test:ir"]
 depends = ["build:cli"]
 description = "Stage 6: raven-ir typed verification IR from real Odin, semantics vs native, corpora"
-run = ["python tests/ir_arguments.py", "python tests/stage6_ir.py"]
+run = ["python tests/ir_arguments.py", "python -B tests/ir_extraction_io.py", "python tests/stage6_ir.py"]
 
 [tasks."test:extract"]
 depends = ["build:cli"]

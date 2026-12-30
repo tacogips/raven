@@ -7,9 +7,6 @@ import "core:time"
 import "../formal"
 
 EXIT_NO_VERDICT :: 3
-REFUTE_SAMPLES :: "20000"
-REFUTE_STEPS :: "60"
-REFUTE_SEED :: "42"
 REFUTE_THREADS :: "4"
 
 report_quint_error :: proc(command: string, code: int, text, reason: string, source_mirror := "") -> int {
@@ -293,13 +290,14 @@ cmd_refute :: proc(args: []string) -> int {
 	if err != nil {return fail(EXIT_NO_VERDICT, "no verdict: cannot suppress Quint output: %v", err)}
 	defer os.close(quiet)
 	out := join_path(dir, "simulation.json")
+	simulation := request.simulation
 	argv := make([dynamic]string)
 	append(&argv, quint, "run", source.spec, "--backend", "rust", "--invariant", request.invariants[0],
-		"--max-samples", REFUTE_SAMPLES, "--max-steps", REFUTE_STEPS, "--seed", REFUTE_SEED, "--n-threads", REFUTE_THREADS,
+		"--max-samples", simulation.samples, "--max-steps", simulation.steps, "--seed", simulation.seed, "--n-threads", REFUTE_THREADS,
 		"--out", out)
 	check_selectors(&argv, request)
 	fmt.eprintfln("raven: engine simulator (refute): seed %s, %s samples, %s steps, %s threads",
-		REFUTE_SEED, REFUTE_SAMPLES, REFUTE_STEPS, REFUTE_THREADS)
+		simulation.seed, simulation.samples, simulation.steps, REFUTE_THREADS)
 	code := refute_run(argv[:], settings, dir, quiet)
 	text, _ := read_text(out)
 	verdict := formal.quint_verdict(code, text, request.invariants, simulator = true)
@@ -313,10 +311,10 @@ cmd_refute :: proc(args: []string) -> int {
 		if !formal.refute_definition(compile_text, request.invariants[0]) {
 			return fail(EXIT_NO_VERDICT, "no verdict: expected a named definition in %s", request.invariants[0])
 		}
-		return 0 if quint_result_line(verdict, request.invariants, "simulator", REFUTE_SEED) == 0 else EXIT_NO_VERDICT
+		return 0 if quint_result_line(verdict, request.invariants, "simulator", simulation.seed) == 0 else EXIT_NO_VERDICT
 	}
 	if verdict.status != .Holds {return report_quint_error("run", code, text, verdict.reason, source.mirror)}
-	fmt.eprintfln("raven: no violation in %s samples, which proves nothing; checking every reachable state with veil", REFUTE_SAMPLES)
+	fmt.eprintfln("raven: no violation in %s samples, which proves nothing; checking every reachable state with veil", simulation.samples)
 	return quint_veil(nil, {.Automatic, .Veil, "raven: engine veil (refute fallback): checks every reachable state", request},
 		settings, dir, true, source, quint)
 }

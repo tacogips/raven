@@ -431,7 +431,8 @@ typecheck_spec :: proc(spec, output: string) -> (ir: Json_Data, code: int) {
 	if err.kind != "" {return nil, report_uncaught(err)}
 	defer os.remove_all(scratch)
 	result_path := join_path(absolute(scratch), "result.json")
-	child, spawn_err := run_captured({"quint", "typecheck", spec, "--out", result_path})
+	quint := os.get_env_alloc(tool_env_name("quint"), context.allocator)
+	child, spawn_err := run_captured({quint if quint != "" else "quint", "typecheck", spec, "--out", result_path})
 	status := "null"
 	if spawn_err.kind == "" {
 		if _, e := decode_utf8_strict(child.stdout); e.kind != "" {return nil, report_uncaught(e)}
@@ -505,7 +506,13 @@ cmd_codegen_in :: proc(mode, manifest: string) -> int {
 		for file in files {
 			if encoding := encode_error(file.data); encoding.kind != "" {return report_uncaught(encoding)}
 		}
-		if publish_err := publish_files(files[:]); publish_err.kind != "" {return report_uncaught(publish_err)}
+		publish_err: Text_Error
+		when ODIN_OS == .Darwin || ODIN_OS == .Linux {
+			publish_err = publish_files(files[:], skip_identical = true)
+		} else {
+			publish_err = publish_files(files[:])
+		}
+		if publish_err.kind != "" {return report_uncaught(publish_err)}
 		for file in files {os.write_string(os.stdout, strings.concatenate({"wrote ", file.path, "\n"}))}
 		return 0
 	}

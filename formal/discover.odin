@@ -25,6 +25,7 @@ Source :: struct {
 	kind:    Source_Kind,
 	text:    string,    // Quint, Lean, Odin
 	imports: []string,  // Lean: module names
+	quint_inputs: []string, // filesystem matches for the manifest spec and direct Quint imports
 	model:   string,    // Manifest: spec; Trace: #meta.source
 	prefix:  string,    // Manifest
 }
@@ -45,7 +46,7 @@ Model_Config :: struct {
 	samples: int,
 	traces:  int,
 	steps:   int,
-	seed:    int,
+	seed:    int, // zero when omitted
 	verify:  []string,
 	refute:  []string,
 	engine:  Engine_Config,
@@ -89,8 +90,8 @@ Part_Kind :: enum {
 	Setup,
 	Tool,
 	Bindings,
-	Codegen,
 	Extraction,
+	Codegen,
 	Proof,
 	Definitions,
 	Build,
@@ -105,8 +106,9 @@ Tool :: enum {
 	None,
 	Worker,
 	Quint,
-	Checker,
 	Veil,
+	Tlc,
+	Apalache,
 }
 
 Part :: struct {
@@ -248,6 +250,12 @@ Replay_Info :: struct {
 }
 
 @(private)
+Finding_Dependency :: struct {
+	part:    int,
+	finding: int,
+}
+
+@(private)
 Work :: struct {
 	sources:    []Source,
 	config:     Config,
@@ -255,6 +263,7 @@ Work :: struct {
 	parts:      [dynamic]Part,
 	skipped:    [dynamic]Finding,
 	unresolved: [dynamic]Finding,
+	finding_dependencies: [dynamic]Finding_Dependency,
 	problems:   [dynamic]Finding,
 	odin:       []Odin_File,
 	skip_at:    []int, // index into config.skip, -1 when kept
@@ -285,14 +294,18 @@ unresolved :: proc(w: ^Work, path, reason: string, of := Part_Kind.Setup) -> mem
 
 // Adds a part; the index is local until the final order is known.
 @(private)
-add_part :: proc(w: ^Work, part: Part, inputs: []string, after: []int) -> (index: int, err: mem.Allocator_Error) {
+add_part :: proc(w: ^Work, part: Part, inputs: []string, after: []int, findings: []int = nil) -> (index: int, err: mem.Allocator_Error) {
 	p := part
 	p.inputs = clone_strings(inputs, w.allocator) or_return
 	needs := make([]int, len(after), w.allocator) or_return
 	copy(needs, after)
 	p.after = needs
+	index = len(w.parts)
 	append(&w.parts, p) or_return
-	return len(w.parts) - 1, nil
+	for finding in findings {
+		append(&w.finding_dependencies, Finding_Dependency{index, finding}) or_return
+	}
+	return index, nil
 }
 
 @(private)
@@ -353,8 +366,21 @@ complete :: proc(c: Model_Config) -> Model_Config {
 	if r.samples == 0 {r.samples = DEFAULT_SAMPLES}
 	if r.traces == 0 {r.traces = DEFAULT_TRACES}
 	if r.steps == 0 {r.steps = DEFAULT_STEPS}
-	if r.seed == 0 {r.seed = DEFAULT_SEED}
 	return r
+}
+
+// Freshness checks for a source and its directly resolved inputs.
+@(private)
+extraction_freshness :: proc(w: ^Work, path: string, inputs: []string) -> (parts, findings: []int, err: mem.Allocator_Error) {
+	checks := make([dynamic]int, w.allocator) or_return
+	for p, i in w.parts {
+		if p.kind == .Extraction && (p.path == path || has(inputs, p.path)) {append(&checks, i) or_return}
+	}
+	missing := make([dynamic]int, w.allocator) or_return
+	for f, i in w.unresolved {
+		if f.of == .Extraction && (f.path == path || has(inputs, f.path)) {append(&missing, i) or_return}
+	}
+	return checks[:], missing[:], nil
 }
 
 @(private)
@@ -371,6 +397,7 @@ model_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 			if entry >= 0 {problem(w, s.path, "models names a skipped file") or_return}
 			continue
 		}
+		needs, findings := extraction_freshness(w, s.path, s.quint_inputs) or_return
 		unconfigured := [1]Model_Config{}
 		configs := unconfigured[:]
 		if entry >= 0 {configs = w.config.models[entry].configs}
@@ -457,7 +484,7 @@ model_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 			if c.step != "" {append(&detail, cat(w.allocator, "step ", c.step) or_return) or_return}
 			if len(detail) == 0 {append(&detail, "typecheck only") or_return}
 			part.detail = strings.join(detail[:], ", ", w.allocator) or_return
-			indexes[k] = add_part(w, part, {s.path}, {}) or_return
+			indexes[k] = add_part(w, part, {s.path}, needs, findings) or_return
 			info.machine = info.machine || (k == 0 && (simulate || len(runs) > 0 || cfg.runs != ""))
 			if len(c.verify) > 0 {
 				names := strings.join(c.verify, ", ", w.allocator) or_return
@@ -468,12 +495,12 @@ model_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 				if c.engine.name != .Veil {detail = cat(w.allocator, detail, ", needs Java") or_return}
 				if c.engine.set {detail = cat(w.allocator, detail, ": ", c.engine.reason) or_return}
 				check := Part{kind = .Check, path = s.path, config = cfg, module = m.name, detail = detail}
-				add_part(w, check, {s.path}, {}) or_return
+				add_part(w, check, {s.path}, needs, findings) or_return
 			}
 			for name in c.refute {
 				detail := cat(w.allocator, name, ": simulator, then veil") or_return
 				refute := Part{kind = .Refute, path = s.path, config = cfg, module = m.name, property = name, detail = detail}
-				add_part(w, refute, {s.path}, {}) or_return
+				add_part(w, refute, {s.path}, needs, findings) or_return
 			}
 		}
 		append(&w.models, info) or_return
@@ -553,7 +580,13 @@ lean_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		}
 		append(&w.lean, info) or_return
 		part := Part{kind = .Proof if info.file.theorem else .Definitions, path = s.path, root = info.root}
-		add_part(w, part, {s.path}, {}) or_return
+		inputs := make([dynamic]string, w.allocator) or_return
+		for rel in info.locals {
+			full, _ := path_join(info.root, rel, w.allocator) or_return
+			append(&inputs, full) or_return
+		}
+		needs, findings := extraction_freshness(w, "", inputs[:]) or_return
+		add_part(w, part, {s.path}, needs, findings) or_return
 	}
 	for r, j in w.config.lean_roots {
 		if !used[j] {problem(w, r.path, "lean names no .lean file") or_return}
@@ -655,7 +688,8 @@ codegen_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 			detail = s.model,
 			renew  = cat(w.allocator, "raven quint codegen --all ", s.path) or_return,
 		}
-		add_part(w, part, {s.path, s.model}, {}) or_return
+		needs, findings := extraction_freshness(w, "", s.quint_inputs) or_return
+		add_part(w, part, {s.path, s.model}, needs, findings) or_return
 	}
 	for s, i in w.sources {
 		if s.kind == .Odin && w.odin[i].codegen && !produced[i] && !skipped_source(w, i) {
@@ -732,6 +766,25 @@ extraction_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 }
 
 @(private)
+part_tool :: proc(p: Part) -> Tool {
+	#partial switch p.kind {
+	case .Extraction:
+		return .Worker
+	case .Model, .Refute:
+		return .Quint
+	case .Check:
+		switch p.config.engine.name {
+		case .Veil: return .Veil
+		case .Tlc: return .Tlc
+		case .Apalache: return .Apalache
+		}
+	case .Vectors:
+		if !p.lean {return .Quint}
+	}
+	return .None
+}
+
+@(private)
 setup_and_tool_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 	for s, i in w.sources {
 		if s.kind == .Support && !skipped_source(w, i) {
@@ -739,44 +792,19 @@ setup_and_tool_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		}
 	}
 	need: [Tool]bool
-	for p in w.parts {
-		#partial switch p.kind {
-		case .Extraction:
-			need[.Worker] = true
-		case .Model:
-			need[.Quint] = true
-		case .Check:
-			need[.Quint] = true
-			need[.Veil if p.config.engine.name == .Veil else .Checker] = true
-		case .Refute:
-			need[.Quint] = true
-		case .Vectors:
-			if !p.lean {need[.Quint] = true}
-		}
-	}
+	for p in w.parts {need[part_tool(p)] = true}
+	need[.Quint] = need[.Quint] || need[.Veil]
+	paths := [Tool]string{.None = "", .Worker = "worker", .Quint = "quint", .Veil = "veil", .Tlc = "tlc", .Apalache = "apalache"}
 	at: [Tool]int
-	for tool in ([]Tool{.Worker, .Quint, .Checker, .Veil}) {
+	for tool in ([]Tool{.Worker, .Quint, .Veil, .Tlc, .Apalache}) {
 		if !need[tool] {continue}
-		path := "worker" if tool == .Worker else "quint" if tool == .Quint else "checker" if tool == .Checker else "veil"
-		needs := [1]int{at[.Quint]}
-		count := 1 if tool == .Checker || tool == .Veil else 0
-		at[tool] = add_part(w, Part{kind = .Tool, tool = tool, path = path}, {}, needs[:count]) or_return
+		needs: []int
+		if tool == .Veil {needs = {at[.Quint]}}
+		at[tool] = add_part(w, Part{kind = .Tool, tool = tool, path = paths[tool]}, {}, needs) or_return
 	}
 	for i in 0 ..< len(w.parts) {
 		p := w.parts[i]
-		tool: Tool
-		#partial switch p.kind {
-		case .Extraction:
-			tool = .Worker
-		case .Model:
-			tool = .Quint
-		case .Check:
-			tool = .Veil if p.config.engine.name == .Veil else .Checker
-		case .Refute:
-			tool = .Quint
-		case .Vectors:
-			if !p.lean {tool = .Quint}
-		}
+		tool := part_tool(p)
 		if tool == .None {continue}
 		needs := make([]int, len(p.after) + 1, w.allocator) or_return
 		copy(needs, p.after)
@@ -814,10 +842,14 @@ selected_path :: proc(p: Part, selection: []string) -> bool {
 }
 
 @(private)
-findings_in :: proc(items: []Finding, selection: []string, allocator: mem.Allocator) -> (out: []Finding, err: mem.Allocator_Error) {
+findings_in :: proc(items: []Finding, selection: []string, allocator: mem.Allocator, required: []bool = nil) -> (out: []Finding, err: mem.Allocator_Error) {
 	list := make([dynamic]Finding, allocator) or_return
-	for f in items {
-		keep := len(selection) == 0
+	for f, i in items {
+		if len(selection) == 0 || (required != nil && required[i]) {
+			append(&list, f) or_return
+			continue
+		}
+		keep := false
 		for operand in selection {
 			if under(f.path, operand) {
 				keep = true
@@ -877,7 +909,11 @@ finish :: proc(w: ^Work, selection: []string) -> (plan: Plan, err: mem.Allocator
 	}
 	plan.parts = parts
 	plan.skipped = findings_in(w.skipped[:], selection, w.allocator) or_return
-	plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator) or_return
+	required := make([]bool, len(w.unresolved), w.allocator) or_return
+	for dependency in w.finding_dependencies {
+		if wanted[dependency.part] {required[dependency.finding] = true}
+	}
+	plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator, required) or_return
 	return plan, nil
 }
 
@@ -888,6 +924,7 @@ discover :: proc(sources: []Source, config: Config, selection: []string, allocat
 	w.parts = make([dynamic]Part, allocator) or_return
 	w.skipped = make([dynamic]Finding, allocator) or_return
 	w.unresolved = make([dynamic]Finding, allocator) or_return
+	w.finding_dependencies = make([dynamic]Finding_Dependency, allocator) or_return
 	w.problems = make([dynamic]Finding, allocator) or_return
 	w.models = make([dynamic]Model_Info, allocator) or_return
 	w.lean = make([dynamic]Lean_Info, allocator) or_return
@@ -898,11 +935,11 @@ discover :: proc(sources: []Source, config: Config, selection: []string, allocat
 		if s.kind == .Odin {w.odin[i] = scan_odin(s.text, allocator) or_return}
 	}
 	apply_skip(&w) or_return
+	extraction_parts(&w) or_return
 	model_parts(&w) or_return
 	lean_parts(&w) or_return
 	bindings_parts(&w) or_return
 	codegen_parts(&w) or_return
-	extraction_parts(&w) or_return
 	replay_directories(&w) or_return
 	checked_traces(&w) or_return
 	replay_parts(&w) or_return

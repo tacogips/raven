@@ -115,19 +115,28 @@ Staged :: struct {
 	mode:              posix.mode_t,
 	keep_mode:         bool,
 	direct:            bool, // a device or FIFO is written in place
+	device, inode:     u64,
+}
+
+// Only called for a regular file of the expected size. If it cannot be read,
+// or its parent cannot take a temporary, let publication report its usual result.
+already_published :: proc(path, data: string) -> bool {
+	if posix.access(cstr(dirname(path)), {.W_OK, .X_OK}) != .OK {return false}
+	current, err := read_file(path)
+	return err.kind == "" && string(current) == data
 }
 
 // Every temporary first, then the renames, in order. The error names the destination.
 // Nothing is allocated while a temporary exists: the fatal allocator ends the process
 // at once, which would leave it, or one renamed file of a pair.
-publish_files :: proc(files: []Output_File) -> Text_Error {
+publish_files :: proc(files: []Output_File, skip_identical := false) -> Text_Error {
 	staged := make([]Staged, len(files))
+	count := 0
 	for file, i in files {
-		s := &staged[i]
-		s.path, s.data = file.path, file.data
 		target, link_error := follow_links(file.path)
 		if link_error != 0 {return os_error(link_error, file.path)}
-		s.target = cstr(target)
+		s := &staged[count]
+		s^ = Staged{target = cstr(target), path = file.path, data = file.data}
 		info: posix.stat_t
 		exists := posix.stat(s.target, &info) == .OK
 		if exists && posix.S_ISDIR(info.st_mode) {return os_error(int(posix_errno_value(.EISDIR)), file.path)}
@@ -135,13 +144,26 @@ publish_files :: proc(files: []Output_File) -> Text_Error {
 		if file.path == "" {return os_error(int(posix_errno_value(.ENOENT)), file.path)}
 		if exists && !posix.S_ISREG(info.st_mode) {
 			s.direct = true
+			count += 1
 			continue
+		}
+		if skip_identical && exists {
+			s.device, s.inode = u64(info.st_dev), u64(info.st_ino)
+			aliased := false
+			for prior in staged[:count] {
+				if prior.device == s.device && prior.inode == s.inode {aliased = true; break}
+			}
+			// An earlier rename may change what a later output path refers to.
+			if !aliased && info.st_size == posix.off_t(len(file.data)) && already_published(target, file.data) {continue}
 		}
 		s.temporary = cstr(temporary_name(target, i))
 		s.mode = posix.mode_t{.IRUSR, .IWUSR, .IRGRP, .IWGRP, .IROTH, .IWOTH}
 		s.keep_mode = exists
 		if exists {s.mode = info.st_mode - posix.S_IFMT}
+		count += 1
 	}
+	if count == 0 {return {}}
+	staged = staged[:count]
 	old := block_signals()
 	defer restore_signals(old)
 	ready, published, code, failed := 0, 0, 0, 0
