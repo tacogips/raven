@@ -112,7 +112,7 @@ def explicit_veil_isolation(scratch):
     foreign = scratch / "foreign-quint"
     foreign.mkdir()
     env = base_env({"QUINT_HOME": str(foreign), "HOME": str(scratch),
-                    "XDG_CONFIG_HOME": str(scratch / "config"),
+                    "XDG_CONFIG_HOME": str(scratch / "config"), "RAVEN_VEIL_HOME": str(veil_home()),
                     "PATH": str(trap) + os.pathsep + os.environ["PATH"],
                     "LAKE": str(trap / "lake"), "ELAN_HOME": str(scratch / "foreign-elan")})
     expect(command(RAVEN, "quint", "verify", "specs/counter.qnt", "--invariant", "safe",
