@@ -25,6 +25,8 @@ import sys
 import tempfile
 import traceback
 
+from _port_base_common import veil_home
+
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / "bin/raven"
 TIMEOUT = 1800
@@ -80,6 +82,7 @@ class Lab:
             RAVEN_BUILD_ROOT=str(scratch / "builds"),
             RAVEN_TOOL_LEAN=self.tools["lean"],
             QUINT_HOME=self.quint_home,
+            RAVEN_VEIL_HOME=veil_home(),
         )
         self.env = base
 
@@ -635,7 +638,9 @@ def python_rows(lab: Lab, project: Path) -> list:
             (["quint", "check", "specs/counter.qnt"], 0), (["quint", "simulate", "specs/counter.qnt", "safe", "5", "10", "42"], 0),
             (["quint", "test"], 0), (["quint", "replay", "trace.json"], 0),
             (["quint", "shrink", "bad.json", "small.json"], 0), (["quint", "shrink", "t.json", "o.json", "--runner", "./r"], 0),
-            (["quint", "verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"], 0),
+            (["quint", "verify", "specs/counter.qnt", "--invariant", "safe"], 0),
+            (["veil", "install", "--check"], 0),
+            (["quint", "refute", "specs/counter.qnt", "safe"], 1),
             (["quint", "codegen", "examples/kv_lease/raven.model.json"], 0),
             (["quint", "check-codegen", "examples/kv_lease/raven.model.json"], 0),
             (["lean"], 0), (["lean", ""], 0), (["lean", "help"], 0), (["lean", "--help"], 0),
@@ -812,27 +817,26 @@ def m3(lab: Lab) -> None:
                 ["test_u1_decide", "test_u4_user_content"], replay=False)
 
 
-def tlc(lab: Lab, name: str, edits: list, invariant: str, violated: bool) -> None:
+def violated(lab: Lab, name: str, edits: list, invariant: str) -> None:
     directory = lab.scratch / "models" / name
     directory.mkdir(parents=True)
     shutil.copy(ROOT / MODEL, directory / "init_publish.qnt")
     for old, new in edits:
         replace_once(directory / "init_publish.qnt", old, new)
-    r = lab.run(["quint", "verify", "init_publish.qnt", "--backend", "tlc", "--invariant", invariant], directory)
-    text = r.stdout + r.stderr
-    if violated:
-        require(r.returncode != 0 and "violat" in text, f"{name}: {invariant} is not violated: {shown(r)}")
-    else:
-        require(r.returncode == 0, f"{name}: {shown(r)}")
+    r = lab.run(["quint", "refute", "init_publish.qnt", invariant], directory)
+    require(r.returncode == 0 and f"violated {invariant}:" in r.stdout, f"{name}: {shown(r)}")
+    if edits:
+        r = lab.run(["quint", "verify", "init_publish.qnt", "--invariant", invariant], directory)
+        require(r.returncode == 1 and f"violated {invariant}: veil," in r.stdout, f"{name}: {shown(r)}")
 
 
 def m4(lab: Lab) -> None:
-    tlc(lab, "m4", [("""    r1' = if (target == 1) 1 else r1, r2' = if (target == 2) 1 else r2,
-    r3' = if (target == 3) 1 else r3, ready' = 0 }""", "    r1' = r1, r2' = r2, r3' = r3, ready' = ready }")], "safe", True)
+    violated(lab, "m4", [("""    r1' = if (target == 1) 1 else r1, r2' = if (target == 2) 1 else r2,
+    r3' = if (target == 3) 1 else r3, ready' = 0 }""", "    r1' = r1, r2' = r2, r3' = r3, ready' = ready }")], "safe")
 
 
 def m5(lab: Lab) -> None:
-    tlc(lab, "m5", [("if (a == ta or a == target) all", "if (true) all"), ("if (b == tb or b == wantB(target)) all", "if (true) all")], "safe", True)
+    violated(lab, "m5", [("if (a == ta or a == target) all", "if (true) all"), ("if (b == tb or b == wantB(target)) all", "if (true) all")], "safe")
 
 
 def cli_mutant(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
@@ -873,8 +877,8 @@ def m7(lab: Lab) -> None:
 
 
 def reachable(lab: Lab) -> None:
-    tlc(lab, "never-ready", [], "neverReady", True)
-    tlc(lab, "never-refused", [], "neverRefused", True)
+    violated(lab, "never-ready", [], "neverReady")
+    violated(lab, "never-refused", [], "neverRefused")
 
 
 CASES = {f.__name__.upper(): f for f in (i1, i2, i3, i4, i5, i6, i7, i8, i9, i10, i11, i12, i13, i14, i15, i16, i18, i19, i20, i21)}

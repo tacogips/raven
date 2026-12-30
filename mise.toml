@@ -43,21 +43,21 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output"]
+depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil"]
 run = [
-  "bin/raven verify",
+  "python -B tests/java_free.py bin/raven verify",
   "python tests/build_paths.py",
   "python tests/test_harness_timeout.py",
   "python tests/negative.py",
   "python tests/stage2_itf.py",
-  "python tests/stage3_quint_connect.py",
+  "python -B tests/java_free.py python -B tests/stage3_quint_connect.py",
   "python tests/stage4_lean_abi.py",
-  "python tests/stage5_contract.py",
+  "python -B tests/java_free.py python -B tests/stage5_contract.py",
   "python tests/ir_arguments.py",
   "python tests/stage6_ir.py",
-  "python tests/stage7_extract_quint.py",
+  "python -B tests/java_free.py python -B tests/stage7_extract_quint.py",
   "python tests/stage8_extract_lean.py",
-  "python tests/stage9_examples.py",
+  "python -B tests/java_free.py python -B tests/stage9_examples.py",
   "mise run test:cli",
   "mise run test:native",
   "mise run test:backends",
@@ -76,13 +76,13 @@ depends = ["build:cli"]
 description = "Prove safety for arbitrarily many attempts to display the inspector at a fixed viewport"
 run = [
   "bin/raven-ir check-quint examples/bounded_layout specs/extracted/bounded_layout.qnt",
-  "quint verify specs/bounded_layout_induction.qnt --init gapInit --step repeatToggle --inductive-invariant gapStable",
+  "quint verify specs/bounded_layout_induction.qnt --init gapInit --step repeatToggle --inductive-invariant gapStable --backend apalache",
 ]
 
 [tasks."test:examples"]
 depends = ["build:cli"]
-description = "Stage 9: tab focus and bounded layout through extraction, Apalache, native replay, Lean proofs, mutants and skills"
-run = "python tests/stage9_examples.py"
+description = "Stage 9: tab focus and bounded layout through extraction, Veil, native replay, Lean proofs, mutants and skills"
+run = "python -B tests/java_free.py python -B tests/stage9_examples.py"
 
 [tasks."test:itf"]
 depends = ["build:cli"]
@@ -92,7 +92,7 @@ run = "python tests/stage2_itf.py"
 [tasks."test:quint"]
 depends = ["build:cli"]
 description = "Stage 3: codegen, typed drivers, mutants and shrinking"
-run = "python tests/stage3_quint_connect.py"
+run = "python -B tests/java_free.py python -B tests/stage3_quint_connect.py"
 
 [tasks."test:lean"]
 depends = ["build:cli"]
@@ -102,7 +102,7 @@ run = "python tests/stage4_lean_abi.py"
 [tasks."test:contract"]
 depends = ["build:cli"]
 description = "Stage 5: Quint x Lean x Odin transition contract with three-way mutants"
-run = "python tests/stage5_contract.py"
+run = "python -B tests/java_free.py python -B tests/stage5_contract.py"
 
 [tasks."test:ir-allocation"]
 depends = ["builds:prepare"]
@@ -116,8 +116,8 @@ run = ["python tests/ir_arguments.py", "python tests/stage6_ir.py"]
 
 [tasks."test:extract"]
 depends = ["build:cli"]
-description = "Stage 7: raven-ir -> executable Quint, differential vectors, Apalache/TLC invariants, native replay, mutants"
-run = "python tests/stage7_extract_quint.py"
+description = "Stage 7: raven-ir -> executable Quint, differential vectors, Veil invariants, native replay, mutants"
+run = "python -B tests/java_free.py python -B tests/stage7_extract_quint.py"
 
 [tasks."test:extract-lean"]
 depends = ["build:cli"]
@@ -134,7 +134,7 @@ run = "bin/raven-quint test"
 
 [tasks.model]
 depends = ["build:cli"]
-run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+run = "bin/raven-quint verify specs/counter.qnt --invariant safe"
 
 [tasks."verify:lean"]
 depends = ["build:cli"]
@@ -296,9 +296,9 @@ depends = ["build:cli"]
 description = "raven init: embedded support, publication model, native replay, old layouts and mutants"
 run = [
   "odin test support -vet -o:none -out:.raven/init-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-  "bin/raven quint verify specs/init_publish.qnt --backend tlc --invariant safe",
-  "python -B tests/init_run.py replay",
-  "python -B tests/init_run.py",
+  "python -B tests/java_free.py bin/raven quint verify specs/init_publish.qnt --invariant safe",
+  "python -B tests/java_free.py python -B tests/init_run.py replay",
+  "python -B tests/java_free.py python -B tests/init_run.py",
 ]
 
 [tasks."test:project-verify"]
@@ -306,10 +306,23 @@ depends = ["build:cli"]
 description = "raven verify for projects: discovery, schedule model, native replay, stale files, selection and mutants"
 run = [
   "odin test formal -vet -o:none -out:.raven/formal-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-  "bin/raven quint verify specs/verify_schedule.qnt --backend tlc --invariant safe",
-  "python -B tests/project_verify.py replay",
-  "python -B tests/project_verify.py",
+  "python -B tests/java_free.py bin/raven quint verify specs/verify_schedule.qnt --invariant safe",
+  "python -B tests/java_free.py python -B tests/project_verify.py replay",
+  "python -B tests/java_free.py python -B tests/project_verify.py",
 ]
+
+[tasks."test:veil"]
+depends = ["build:cli"]
+description = "Veil CLI, strict outcomes and real model checks"
+run = [
+  "python -B tests/veil_cli.py",
+  "python -B tests/veil_real.py",
+]
+
+[tasks."test:veil-install"]
+depends = ["build:cli"]
+description = "Install Veil in a new private directory and verify readiness"
+run = "python -B tests/veil_real.py install"
 
 [tasks."verify:packages"]
 depends = ["builds:prepare"]

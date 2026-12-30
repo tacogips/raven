@@ -6,9 +6,11 @@ _port_base_common.Harness (per-run scratch dir under .raven, expect_failure fami
 
 from __future__ import annotations
 
+import atexit
 import os
 import shutil
 import subprocess
+import tempfile
 import sys
 from pathlib import Path
 
@@ -91,7 +93,7 @@ def odin_unit_tests(h: Harness) -> None:
 
 
 def ensure_lean_on_path() -> None:
-    """stage8 exports PATH="$(mise where github:leanprover/lean4)/bin:$PATH"."""
+    """Select the pinned Lean without shadowing the native compiler or linker."""
     try:
         res = subprocess.run(
             ["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, timeout=60
@@ -99,8 +101,20 @@ def ensure_lean_on_path() -> None:
     except (OSError, subprocess.TimeoutExpired):
         return
     root = res.stdout.strip()
-    if res.returncode == 0 and root and (Path(root) / "bin").is_dir():
-        os.environ["PATH"] = str(Path(root) / "bin") + os.pathsep + os.environ.get("PATH", "")
+    if res.returncode != 0 or not root:
+        return
+    tools = Path(root) / "bin"
+    if not (tools / "lean").is_file():
+        return
+    names = [name for name in ("lean", "lake") if (tools / name).is_file()]
+    if all((found := shutil.which(name))
+           and Path(found).resolve() == (tools / name).resolve() for name in names):
+        return
+    directory = tempfile.TemporaryDirectory(prefix="lean-tools-", dir=ROOT / ".raven")
+    atexit.register(directory.cleanup)
+    for name in names:
+        (Path(directory.name) / name).symlink_to(tools / name)
+    os.environ["PATH"] = directory.name + os.pathsep + os.environ.get("PATH", "")
 
 
 def copytree(src: str | Path, dst: str | Path) -> None:

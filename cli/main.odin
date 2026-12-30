@@ -22,6 +22,7 @@ raven install [DIR]     copy this binary to DIR/raven (default bin) and link the
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
 raven init [--check]    prepare a project: output storage and the quint-odin imports
 raven verify [--list] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
+raven veil install [--check] | clean [--all]   manage the pinned Veil toolchain and cache
 raven home [--create]   print the active output directory (follows the .raven link)
 raven builds path       print the configured destination, which can differ from home
 raven builds prepare    set up the output directory for this checkout
@@ -405,6 +406,8 @@ dispatch :: proc(argv: []string) -> int {
 		return fail(EXIT_USAGE, BUILDS_ACTIONS)
 	case "init":
 		return cmd_init(args[1:])
+	case "veil":
+		return cmd_veil(args[1:])
 	case "verify":
 		return cmd_verify(args[1:])
 	case "self-link":

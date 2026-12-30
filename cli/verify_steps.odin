@@ -84,6 +84,8 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 				write_text = WARM_MODEL,
 				argv       = arguments(raven, "quint", "verify", warm, "--backend", "tlc", "--invariant", "safe", "--max-steps", "1"),
 			})
+		case .Veil:
+			append(&steps, Step{argv = arguments(raven, "veil", "install", "--check")})
 		case .None:
 		}
 	case .Extraction:
@@ -134,9 +136,17 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 		}
 	case .Check:
 		c := part.config
-		append(&argv, raven, "quint", "verify", part.path, "--main", part.module, "--init", c.init, "--step", c.step, "--invariant", c.invariant)
+		append(&argv, raven, "quint", "verify", part.path, "--main", part.module, "--init", c.init, "--step", c.step, "--invariants")
 		append(&argv, ..c.verify)
+		if c.engine.set {
+			append(&argv, "--backend", formal.engine_name(c.engine.name))
+			if c.engine.name == .Apalache {append(&argv, "--max-steps", fmt.aprint(c.engine.max_steps))}
+		}
 		append(&steps, Step{argv = argv[:]})
+	case .Refute:
+		c := part.config
+		append(&steps, Step{argv = arguments(raven, "quint", "refute", part.path, part.property,
+			"--main", part.module, "--init", c.init, "--step", c.step)})
 	case .Vectors:
 		if part.lean {
 			olean := join_path(d, "olean")

@@ -87,8 +87,7 @@ LOG.write_text("")
 def build_env() -> dict:
     env = dict(os.environ)
     env.update(json.loads(subprocess.run(["mise", "env", "--json"], capture_output=True, text=True, cwd=ROOT, check=True).stdout))
-    lean = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, cwd=ROOT, check=True).stdout.strip()
-    env["PATH"] = lean + "/bin:" + env["PATH"]
+    # mise.toml exposes lean and lake without putting Lean's linker on PATH.
     env.pop("LEAN_PATH", None)
     return env
 

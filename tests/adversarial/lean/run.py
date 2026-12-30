@@ -77,13 +77,13 @@ IR = TMP + "/raven-ir"
 START = time.monotonic()
 PWD = str(ROOT)
 
-# PATH: the Lean toolchain of mise (what `mise where github:leanprover/lean4` gives)
+# Use mise's filtered tools so native builds use the system linker.
 ENV = dict(os.environ)
 try:
-    _w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True,
+    _w = subprocess.run(["mise", "which", "lean"], capture_output=True,
                         text=True, timeout=60)
     if _w.returncode == 0 and _w.stdout.strip():
-        ENV["PATH"] = _w.stdout.strip() + "/bin" + os.pathsep + ENV.get("PATH", "")
+        ENV["PATH"] = str(Path(_w.stdout.strip()).parent) + os.pathsep + ENV.get("PATH", "")
 except (OSError, subprocess.TimeoutExpired):
     pass
 

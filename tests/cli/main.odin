@@ -49,7 +49,10 @@ fake_main :: proc(log_path: string) {
 			_ = os.write_entire_file(fmt.aprintf("%s/audit-env", prefix), transmute([]byte)seen)
 		}
 	}
-	if exit_code == 0 {fake_outputs(name, rest)}
+	if exit_code == 0 {
+		if name == "fake-quint" && len(rest) == 1 && rest[0] == "--version" {fmt.println("0.35.0")}
+		fake_outputs(name, rest)
+	}
 	// A probe of a shrink: the trace fails at its first state.
 	if (name == "run" || name == "replay" || name == "my exe") && len(rest) == 1 && strings.has_suffix(rest[0], "/case.json") {
 		fmt.eprintfln("%s step 0 action A", rest[0])
@@ -92,6 +95,10 @@ fake_outputs :: proc(name: string, rest: []string) {
 	CLEAN :: `{"mode":"axioms","declarations":1,"theorems":1,"problems":[],"exports":[]}`
 	for a, i in rest {
 		if i + 1 >= len(rest) {break}
+		if name == "fake-quint" && a == "--out" {
+			if rest[0] == "compile" {_ = os.write_entire_file(rest[i+1], #load("../../formal/veil_fixture.json", string))}
+			if rest[0] == "verify" {_ = os.write_entire_file(rest[i+1], `{"status":"ok","exploredStates":4}`)}
+		}
 		if name == "quint" && a == "--out" {_ = os.write_entire_file(rest[i + 1], transmute([]byte)string(IR))}
 		if (name == "fake-lean" || strings.has_prefix(name, "lean")) && a == "-o" {_ = os.write_entire_file(rest[i + 1], transmute([]byte)string("olean"))}
 	}
@@ -514,30 +521,30 @@ test_inputs :: proc() {
 	os.remove(log)
 	r = run({tool("raven"), "quint", "verify", "spec path.qnt", "--backend=tlc", "--server-endpoint=custom:12", "--", "tail value"}, env, dir)
 	check_int(r.code, 0, "quint alias explicit endpoint")
-	r = run({tool("raven-quint"), "verify", "spec path.qnt", "--server-endpoint", "custom:34"}, env, dir)
+	r = run({tool("raven-quint"), "verify", "spec path.qnt", "--backend=apalache", "--server-endpoint", "custom:34"}, env, dir)
 	check_int(r.code, 0, "quint explicit endpoint")
-	r = run({tool("raven"), "quint", "verify", "spec path.qnt", "--server-endpoint", "custom:56"}, env, dir)
+	r = run({tool("raven"), "quint", "verify", "spec path.qnt", "--backend=apalache", "--server-endpoint", "custom:56"}, env, dir)
 	check_int(r.code, 0, "quint alias split endpoint")
-	r = run({tool("raven-quint"), "verify", "spec path.qnt", "--server-endpoint=custom:78"}, env, dir)
+	r = run({tool("raven-quint"), "verify", "spec path.qnt", "--backend=apalache", "--server-endpoint=custom:78"}, env, dir)
 	check_int(r.code, 0, "quint standalone equals endpoint")
 	lines = log_lines(log)
 	check_int(len(lines), 4, "explicit endpoint invocation count")
 	if len(lines) == 4 {
 		check(lines[0] == "fake-quint\tverify\tspec path.qnt\t--backend=tlc\t--server-endpoint=custom:12\t--\ttail value", "alias preserves argv", lines[0])
-		check(lines[1] == "fake-quint\tverify\tspec path.qnt\t--server-endpoint\tcustom:34", "standalone preserves override", lines[1])
-		check(lines[2] == "fake-quint\tverify\tspec path.qnt\t--server-endpoint\tcustom:56", "alias preserves split override", lines[2])
-		check(lines[3] == "fake-quint\tverify\tspec path.qnt\t--server-endpoint=custom:78", "standalone preserves equals override", lines[3])
+		check(lines[1] == "fake-quint\tverify\tspec path.qnt\t--backend=apalache\t--server-endpoint\tcustom:34", "standalone preserves override", lines[1])
+		check(lines[2] == "fake-quint\tverify\tspec path.qnt\t--backend=apalache\t--server-endpoint\tcustom:56", "alias preserves split override", lines[2])
+		check(lines[3] == "fake-quint\tverify\tspec path.qnt\t--backend=apalache\t--server-endpoint=custom:78", "standalone preserves equals override", lines[3])
 	}
 	os.remove(log)
-	r = run({tool("raven-quint"), "verify", "spec.qnt", "--serverEndpoint", "custom:90"}, env, dir)
+	r = run({tool("raven-quint"), "verify", "spec.qnt", "--backend=apalache", "--serverEndpoint", "custom:90"}, env, dir)
 	check_int(r.code, 0, "camel split endpoint status")
-	r = run({tool("raven"), "quint", "verify", "spec.qnt", "--serverEndpoint=custom:91"}, env, dir)
+	r = run({tool("raven"), "quint", "verify", "spec.qnt", "--backend=apalache", "--serverEndpoint=custom:91"}, env, dir)
 	check_int(r.code, 0, "camel joined endpoint status")
 	lines = log_lines(log)
 	check_int(len(lines), 2, "camel endpoint invocation count")
 	if len(lines) == 2 {
-		check(lines[0] == "fake-quint\tverify\tspec.qnt\t--serverEndpoint\tcustom:90", "camel split endpoint argv", lines[0])
-		check(lines[1] == "fake-quint\tverify\tspec.qnt\t--serverEndpoint=custom:91", "camel joined endpoint argv", lines[1])
+		check(lines[0] == "fake-quint\tverify\tspec.qnt\t--backend=apalache\t--serverEndpoint\tcustom:90", "camel split endpoint argv", lines[0])
+		check(lines[1] == "fake-quint\tverify\tspec.qnt\t--backend=apalache\t--serverEndpoint=custom:91", "camel joined endpoint argv", lines[1])
 	}
 	os.remove(log)
 	r = run({tool("raven-quint"), "verify", "--help"}, env, dir)
@@ -611,23 +618,61 @@ test_inputs :: proc() {
 	check(build_ok, "RAVEN_RUNNER package and unique output name", fmt.tprintf("%v", lines))
 	check(!os.exists(fmt.aprintf("%s/.raven/runner_my runner", dir)), "no shared runner path")
 
-	// raven verify: the sequence is check, tlc verify, trace run; a fake quint produces no
-	// traces so the run ends with "Incomplete trace set" (exit 1) and Apalache never starts.
+	// The fake installation exposes only the log path to isolated children.
+	veil_root := fresh_dir("veil")
+	defer os.remove_all(veil_root)
+	veil_alias_dir, alias_err := os.make_directory_temp("/tmp", "raven-veil.", context.allocator)
+	check(alias_err == nil, "create Veil fixture alias directory", fmt.tprintf("%v", alias_err))
+	if alias_err != nil {return}
+	defer os.remove_all(veil_alias_dir)
+	veil_alias := fmt.aprintf("%s/fixtures", veil_alias_dir)
+	link_err := os.symlink(veil_root, veil_alias)
+	check(link_err == nil, "link Veil fixture from a plain path", fmt.tprintf("%v", link_err))
+	if link_err != nil {return}
+	system := "darwin" when ODIN_OS == .Darwin else "linux"
+	arch := "arm64" when ODIN_ARCH == .arm64 else "x64"
+	home := fmt.aprintf("%s/quint-0.35.0-%s-%s", veil_root, system, arch)
+	elan := fmt.aprintf("%s/veil/elan/bin/elan", home)
+	_ = os.make_directory_all(fmt.aprintf("%s/veil/elan/bin", home))
+	write(elan, "")
+	_ = os.chmod(elan, {.Read_User, .Write_User, .Execute_User})
+	toolchain := fmt.aprintf("%s/veil/elan/toolchains/leanprover--lean4---v4.35.0/bin", home)
+	_ = os.make_directory_all(toolchain)
+	_ = os.make_directory_all(fmt.aprintf("%s/tools", home))
+	_ = os.symlink("/usr/bin/true", fmt.aprintf("%s/lean", toolchain))
+	_ = os.symlink("/usr/bin/true", fmt.aprintf("%s/lake", toolchain))
+	_ = os.symlink("/usr/bin/true", fmt.aprintf("%s/tools/git", home))
+	workspace := fmt.aprintf("%s/veil/workspace-0123456789abcdef", home)
+	for name in ([]string{"Lasso", "Loom", "Qq", "VerifiedHAMT", "aesop", "auto", "batteries", "cvc5",
+		"lentil", "proofwidgets", "smt", "veil"}) {
+		_ = os.make_directory_all(fmt.aprintf("%s/.lake/packages/%s", workspace, name))
+	}
+	write(fmt.aprintf("%s/.quint-built", workspace), "")
+	lake_args :: `  moreLeanArgs := #["-DmaxRecDepth=4096"] -- Raven Veil` + "\n"
+	write(fmt.aprintf("%s/lakefile.lean", workspace), lake_args)
+	write(fmt.aprintf("%s/.raven-ready", home), "0.35.0\n" + lake_args)
+	write(fmt.aprintf("%s.lock", home), "")
+	write(fmt.aprintf("%s/fake.json", home), log)
+	_ = os.make_directory_all(fmt.aprintf("%s/specs", dir))
+	write(fmt.aprintf("%s/specs/counter.qnt", dir), "module counter {}\n")
+	veil_env := make([dynamic]string)
+	append(&veil_env, ..env)
+	append(&veil_env, fmt.aprintf("RAVEN_VEIL_HOME=%s", veil_alias))
 	os.remove(log)
-	r = run({tool("raven"), "verify"}, env, dir)
+	r = run({tool("raven"), "verify"}, veil_env[:], dir)
 	check_int(r.code, 1, "verify with a fake quint stops at the incomplete trace set")
 	check_contains(r.err, "Incomplete trace set", "incomplete trace message")
+	check_contains(r.out, "holds safe: veil, 4 states", "starter uses Veil")
 	lines = log_lines(log)
-	check(len(lines) >= 3, "verify ran three quint steps", fmt.tprintf("%v", lines))
-	if len(lines) >= 3 {
+	check_int(len(lines), 6, "verify ran six quint invocations")
+	if len(lines) == 6 {
 		check(lines[0] == "fake-quint\ttypecheck\tspecs/counter.qnt", "verify step 1", lines[0])
-		prefix :: "fake-quint\tverify\tspecs/counter.qnt\t--backend\ttlc\t--invariant\tsafe\t--server-endpoint\tlocalhost:"
-		port_text := strings.trim_prefix(lines[1], prefix)
-		port, parsed := strconv.parse_int(port_text, 10)
-		check(strings.has_prefix(lines[1], prefix) && parsed && port > 0 && port <= 65535 &&
-		      port != 8822 && fmt.tprintf("%d", port) == port_text, "verify isolated TLC endpoint", lines[1])
-		check(strings.has_prefix(lines[2], fmt.aprintf("fake-quint\trun\tspecs/counter.qnt\t--backend\trust\t--invariant\tsafe\t--max-samples\t10\t--n-traces\t10\t--max-steps\t30\t--seed\t42\t--out-itf\t%s/traces.", output)), "verify step 3", lines[2])
-		check(strings.has_suffix(lines[2], "/{seq}.itf.json\t--verbosity\t1"), "trace file pattern", lines[2])
+		check(lines[1] == "fake-quint\t--version" && lines[2] == "fake-quint\tveil\tstatus", "Veil readiness", fmt.tprintf("%v", lines))
+		check(strings.has_prefix(lines[3], "fake-quint\tcompile\t") &&
+			strings.contains(lines[3], "/build outputs/") && strings.contains(lines[3], "/veil.") && strings.contains(lines[3], "/sources/") &&
+			strings.contains(lines[3], "/specs/counter.qnt\t--target\tjson"), "Veil compiles the source snapshot", lines[3])
+		check(strings.contains(lines[4], "\t--backend\tveil\t"), "Veil checks wrapper", lines[4])
+		check(strings.has_prefix(lines[5], "fake-quint\trun\tspecs/counter.qnt\t--backend\trust"), "verify step 3", lines[5])
 	}
 	// verify stops at the first failing step with its exit code.
 	os.remove(log)
@@ -1036,6 +1081,12 @@ test_bootstrap :: proc() {
 main :: proc() {
 	if log := os.get_env_alloc("RAVEN_FAKE_LOG", context.allocator); log != "" {
 		fake_main(log)
+	}
+	if base(os.args[0]) == "fake-quint" {
+		home := os.get_env_alloc("QUINT_HOME", context.allocator)
+		log := read(fmt.aprintf("%s/fake.json", home))
+		if log != "" {fake_main(log)}
+		os.exit(1)
 	}
 	cwd, _ := os.get_working_directory(context.allocator)
 	root = cwd

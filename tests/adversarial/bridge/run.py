@@ -49,9 +49,9 @@ FX = HERE + "/fixtures"
 
 # The same Lean that bin/raven-lean uses, for the "plain lean accepts it" preconditions.
 try:
-    _w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True)
+    _w = subprocess.run(["mise", "which", "lean"], capture_output=True, text=True)
     if _w.returncode == 0 and _w.stdout.strip():
-        os.environ["PATH"] = _w.stdout.strip() + "/bin" + os.pathsep + os.environ.get("PATH", "")
+        os.environ["PATH"] = str(Path(_w.stdout.strip()).parent) + os.pathsep + os.environ.get("PATH", "")
 except OSError:
     pass
 # the native raven CLI (bin/raven-lean ...) must be reachable as argv[0] paths below

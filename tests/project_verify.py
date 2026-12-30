@@ -25,6 +25,7 @@ import tempfile
 import traceback
 
 from init_run import computed_output
+from _port_base_common import veil_home
 
 ROOT = Path(__file__).resolve().parents[1]
 RAVEN = ROOT / "bin/raven"
@@ -147,10 +148,11 @@ class Lab:
     def __init__(self, scratch: Path, raven: Path = RAVEN):
         self.scratch = scratch
         self.raven = raven
-        self.tools = {name: real_tool(name) for name in ("python", "odin", "quint", "lean", "java")}
+        self.tools = {name: real_tool(name) for name in ("python", "odin", "quint", "lean")}
         base = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_")}
         directories = list(dict.fromkeys(str(Path(p).parent) for p in self.tools.values()))
         base["PATH"] = os.pathsep.join(directories + [base.get("PATH", "")])
+        base["RAVEN_VEIL_HOME"] = veil_home()
         base["QUINT_HOME"] = os.environ.get("QUINT_HOME") or str(Path.home() / ".quint")
         home = scratch / "home"
         home.mkdir(exist_ok=True)
@@ -240,7 +242,7 @@ COPIED = [
 
 REAL_CONFIG = {
     "version": 1,
-    "models": {"specs/counter.qnt": {"verify": ["--backend", "tlc"]}},
+    "models": {"specs/counter.qnt": {"verify": ["safe"]}},
     "replays": {"replay": {"models": ["specs/counter.qnt"]}},
 }
 
@@ -268,7 +270,7 @@ model        specs/extracted/tab_focus.qnt (typecheck only)
 model        specs/gate_controller_spec.qnt (simulate 1000x60)
 model        specs/kv_lease.qnt (simulate 1000x60)
 model        specs/tab_focus_spec.qnt (simulate 1000x60)
-check        specs/counter.qnt (--backend tlc)
+check        specs/counter.qnt (safe: veil)
 vectors      proofs/extracted/GateController.lean (from examples/gate_controller)
 vectors      proofs/extracted/TabFocus.lean (from examples/tab_focus)
 vectors      specs/extracted/gate_controller.qnt (from examples/gate_controller)
@@ -648,6 +650,49 @@ def p12(lab: Lab) -> None:
     require(r.returncode == 1 and "git ls-files" in r.stderr and "proof " not in r.stdout, shown(r))
 
 
+def p16(lab: Lab) -> None:
+    from veil_cli import Lab as VeilLab
+
+    with tempfile.TemporaryDirectory(prefix="raven-veil-project-", dir="/tmp") as directory:
+        link = Path(directory) / "fixture"
+        link.symlink_to(lab.scratch, target_is_directory=True)
+        veil = VeilLab(link / "p16", binary=lab.raven)
+        write(veil.project / "model.qnt", model("model", "  val other = false\n"))
+        write(veil.project / "raven.json", json.dumps({"version": 1, "models": {
+            "model.qnt": {"verify": ["safe", "other"]},
+        }}))
+        veil.configure(veil="violation", violated="raven_inv2")
+        result = veil.call("verify", ".")
+        require(result.returncode == 1 and "failed check model.qnt:" in result.stdout, shown(result))
+        compiled, = (e["argv"] for e in veil.events() if e["argv"][0] == "compile")
+        require(compiled[compiled.index("--invariant") + 1] == "safe,other", repr(compiled))
+        checked, = (e["argv"] for e in veil.events() if e["argv"][0] == "verify")
+        require({"raven_inv1", "raven_inv2"} <= set(checked[checked.index("--invariants") + 1:]), repr(checked))
+        require("violated other: veil" in "".join(logs(veil.project, result).values()), shown(result))
+
+        write(veil.project / "model.qnt", model("model", "  val other = true\n  action never = all { false, x' = x }\n"))
+        for name, config, witness in (
+            ("other", {}, "holds other: veil"),
+            ("never", {"simulate": "violation", "action_names": ["never"]}, "expected a named definition"),
+        ):
+            write(veil.project / "raven.json", json.dumps({"version": 1, "models": {
+                "model.qnt": {"verify": ["safe"], "refute": [name]},
+            }}))
+            veil.configure(**config)
+            result = veil.call("verify", ".")
+            require(result.returncode == 1 and "failed refute model.qnt:" in result.stdout, shown(result))
+            _, = (args for e in veil.events() if (args := e["argv"])[0] == "run" and
+                  "--invariant" in args and args[args.index("--invariant") + 1] == name)
+            require(witness in "".join(logs(veil.project, result).values()), shown(result))
+
+        (veil.home / ".raven-ready").unlink()
+        veil.configure()
+        result = veil.call("verify", ".")
+        require(result.returncode == 1 and "failed tool veil:" in result.stdout and "blocked check" in result.stdout,
+                shown(result))
+        require(not any(e["argv"][0] in ("compile", "verify") for e in veil.events()), repr(veil.events()))
+
+
 def p13(lab: Lab) -> None:
     project = replay_project(lab, "p13")
     traps = project.parent / "traps"
@@ -766,8 +811,8 @@ def m5(lab: Lab) -> None:
 
 def m6(lab: Lab) -> None:
     for invariant in ("neverSettled", "neverBlocked", "neverFull"):
-        r = lab.command([RAVEN, "quint", "verify", MODEL, "--backend", "tlc", "--invariant", invariant], ROOT, dict(os.environ))
-        require(r.returncode != 0 and "violat" in (r.stdout + r.stderr).lower(), f"{invariant}: {shown(r)}")
+        r = lab.command([RAVEN, "quint", "refute", MODEL, invariant], ROOT, dict(os.environ))
+        require(r.returncode == 0 and f"violated {invariant}:" in r.stdout, f"{invariant}: {shown(r)}")
 
 
 def m7(lab: Lab) -> None:
@@ -793,7 +838,7 @@ def unchanged(lab: Lab) -> None:
         case(control)
 
 
-CASES = {f.__name__.upper(): f for f in (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15)}
+CASES = {f.__name__.upper(): f for f in (p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16)}
 MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8)}}
 
 

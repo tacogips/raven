@@ -21,27 +21,36 @@ module verify_schedule {
   def ready(p: int): bool = state_of(p) == 0 and after(p).forall(d => state_of(d) == 2)
   def startable(p: int): bool = ready(p) and PARTS.forall(q => q < p implies not(ready(q)))
 
-  action set_all(f: int => int): bool = all {
-    s0' = f(0), s1' = f(1), s2' = f(2), s3' = f(3), s4' = f(4), s5' = f(5) }
+  action set_all(f: int -> int): bool = all {
+    s0' = f.get(0), s1' = f.get(1), s2' = f.get(2), s3' = f.get(3), s4' = f.get(4), s5' = f.get(5) }
 
   action init = all {
     op' = "init", arg' = 0, s0' = 0, s1' = 0, s2' = 0, s3' = 0, s4' = 0, s5' = 0, failures' = 0 }
 
-  action part_starts(p: int): bool = all {
-    running < JOBS, startable(p),
-    op' = "start", arg' = p, failures' = failures,
-    set_all(q => if (q == p) 1 else state_of(q)) }
+  action part_starts(p: int): bool = {
+    val f = PARTS.mapBy(q => if (q == p) 1 else state_of(q))
+    all {
+      running < JOBS, startable(p),
+      op' = "start", arg' = p, failures' = failures,
+      set_all(f) }
+  }
 
-  action part_passes(p: int): bool = all {
-    state_of(p) == 1, op' = "pass", arg' = p, failures' = failures,
-    set_all(q => if (q == p) 2 else state_of(q)) }
+  action part_passes(p: int): bool = {
+    val f = PARTS.mapBy(q => if (q == p) 2 else state_of(q))
+    all {
+      state_of(p) == 1, op' = "pass", arg' = p, failures' = failures,
+      set_all(f) }
+  }
 
   // A failure blocks everything that waits for it, also through another part.
-  action part_fails(p: int): bool = all {
-    state_of(p) == 1, op' = "fail", arg' = p, failures' = failures + 1,
-    set_all(q => if (q == p) 3
+  action part_fails(p: int): bool = {
+    val f = PARTS.mapBy(q => if (q == p) 3
       else if (state_of(q) == 0 and (after(q).contains(p) or after(q).exists(d => after(d).contains(p)))) 4
-      else state_of(q)) }
+      else state_of(q))
+    all {
+      state_of(p) == 1, op' = "fail", arg' = p, failures' = failures + 1,
+      set_all(f) }
+  }
 
   // Choose among the parts that can act, so that a random trace runs until everything is settled.
   action step = any {

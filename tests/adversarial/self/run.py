@@ -54,14 +54,14 @@ CHECKS: list[dict] = []
 # ----------------------------------------------------------------------------- plumbing
 
 def lean_bin_dir() -> str:
-    """The mise-installed Lean (a bare `lean` may be an elan shim without a toolchain)."""
+    """The directory mise exposes on PATH, with only the configured tools."""
     try:
-        proc = subprocess.run(["mise", "where", "github:leanprover/lean4"], cwd=ROOT,
+        proc = subprocess.run(["mise", "which", "lean"], cwd=ROOT,
                               capture_output=True, text=True, timeout=120)
     except (OSError, subprocess.TimeoutExpired):
         return ""
-    path = Path(proc.stdout.strip()) / "bin"
-    return str(path) if proc.returncode == 0 and (path / "lean").exists() else ""
+    path = Path(proc.stdout.strip())
+    return str(path.parent) if proc.returncode == 0 and path.is_file() else ""
 
 
 LEAN_BIN = lean_bin_dir()

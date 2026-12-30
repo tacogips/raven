@@ -11,7 +11,11 @@ QUINT_USAGE :: `raven-quint check|simulate|test [spec [invariant [traces [steps 
 raven-quint test [spec [invariant [traces [steps [seed]]]]] [--after-replay PROGRAM [ARG...]]
 raven-quint replay TRACE...
 raven-quint shrink TRACE NEW_FILE [--runner BIN]
-raven-quint verify SPEC [quint verify options]
+raven-quint verify SPEC --invariant NAME
+raven-quint refute SPEC NAME [--main M] [--init A] [--step A]
+  Veil by default. Options besides --main, --init, --step, --invariant,
+  --invariants and --max-steps require --backend. --max-steps selects Apalache.
+  Use raven veil install to prepare Veil. Exit 3 means no verdict.
   Verification prepares the output directory and checks the .raven slot.
   No arguments, help, --help, and --version do not prepare output.
 raven-quint codegen MANIFEST...        generate typed Odin decoders from the typechecked Quint IR
@@ -145,23 +149,9 @@ cmd_quint :: proc(args: []string) -> int {
 	case "check":
 		return run({"quint", "typecheck", spec})
 	case "verify":
-		info := len(rest) == 0 || (len(rest) == 1 && (rest[0] == "help" || rest[0] == "--help" || rest[0] == "--version"))
-		extra := make([dynamic]string)
-		if !info {
-			out, code := use_output()
-			if code != 0 {return code}
-			append(&extra, strings.concatenate({"OUT_DIR=", out.apalache}))
-			if os.get_env_alloc("TMPDIR", context.allocator) == "" {
-				temp, err := os.temp_directory(context.allocator)
-				if err != nil {return fail(EXIT_FAILURE, "cannot locate system temporary directory: %v", err)}
-				append(&extra, strings.concatenate({"TMPDIR=", temp if temp != "" else "/tmp"}))
-			}
-		}
-		argv, ok := quint_verify_args(rest, checker_endpoint)
-		if !ok {
-			return fail(EXIT_FAILURE, "cannot allocate a local Quint verification endpoint")
-		}
-		return run(argv[:], extra_env = extra[:])
+		return cmd_quint_verify(rest)
+	case "refute":
+		return cmd_refute(rest)
 	case "codegen", "check-codegen":
 		if cmd == "codegen" && len(rest) > 0 && rest[0] == "--all" {
 			return cmd_renew(.Codegen, false, rest[1:])

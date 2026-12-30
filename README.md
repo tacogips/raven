@@ -7,10 +7,11 @@ Run from the project root. Review the configuration before trusting it.
 mise trust
 mise install
 mise run build:cli
+bin/raven veil install
 mise run test
 ```
 
-The first model check downloads Apalache and TLC through Quint. Use
+Raven uses Quint's Rust simulator and the pinned Veil model checker. Use
 `mise run verify` for the starter counter model, replay and native proof integration.
 `mise run test` also checks failure handling. The native Odin CLI and its three aliases live in ignored `bin/` on the mise PATH. Prefix commands with `mise exec --` outside an activated shell.
 
@@ -148,7 +149,7 @@ Without `raven.json` and without arguments the four starter steps run as before
 {
   "version": 1,
   "odin_flags": ["-collection:lib=odin/lib"],
-  "models": {"odin/s3/upload.qnt": {"invariant": "inv_all", "steps": 40, "verify": ["--backend", "tlc"]}},
+  "models": {"odin/s3/upload.qnt": {"invariant": "inv_all", "steps": 40, "verify": ["inv_all", "inv_order"], "refute": ["neverRetried"]}},
   "replays": {"odin/ui/replay": {"models": ["odin/ui/table.qnt"], "flags": ["-define:SMALL=true"]}},
   "traces": {"tests/regression": "odin/ui/replay"},
   "lean": {"tests/oracle/Oracle.lean": {"root": "odin/ui/proofs"}},
@@ -158,9 +159,193 @@ Without `raven.json` and without arguments the four starter steps run as before
 }
 ```
 
-Models are simulated 1000 times with 60 steps and seed 12345; `verify` adds a model
-checker. It runs no `odin test`, mutation controls or oracle programs. See
-[the design](docs/migration/raven-verify.md).
+Models are normally simulated 1000 times with 60 steps and seed 12345.
+`verify` lists the invariants to check together. `refute` lists the invariants
+that must have a counterexample. `raven verify --list` shows the engine for
+each check and counts the checks that require Java. Imports can supply the
+configured init, step or invariant. An engine override belongs to the check
+and requires a reason, for example
+`"engine": {"name":"apalache","max_steps":8,"reason":"The grid is unbounded"}`.
+Project verification covers the parts discovered from the formal sources.
+[Project verification design](docs/migration/raven-verify.md)
+
+## Check a Quint model
+
+| Request | Engine |
+| --- | --- |
+| `raven quint verify MODEL --invariant safe` | Veil checks every reachable state and checks that partial operators have a value |
+| `raven quint verify MODEL --invariants safe ordered` | One Veil checker for several invariants |
+| `raven quint verify MODEL --max-steps 8 --invariant safe` | Apalache checks to depth 8 and requires Java |
+| `raven quint verify MODEL --backend tlc --invariant safe` | TLC checks every reachable state and requires Java |
+| `raven quint verify MODEL --backend veil …` | Quint's Veil options, with Raven's pinned installation and without Raven's definedness check |
+| `raven quint refute MODEL neverFull` | Rust searches 20,000 samples of 60 steps with seed 42. Veil checks exhaustively if the simulator finds no violation |
+
+The automatic path accepts `--main`, `--init`, `--step`, `--invariant` and
+`--invariants`. `--max-steps` selects Apalache. Other options such as
+`--temporal`, `--inductive-invariant`, `--tlc-config` and `--out` require
+an explicit `--backend veil|tlc|apalache`. Use named invariants and actions.
+Raven prints the engine and reason on stderr. Explicit engine calls pass
+through Quint's output and exit status.
+
+For an automatic check, the last stdout line is either
+`holds safe: veil, 42 states` or `violated safe: veil, 7 states`.
+A violation includes its states before the result. `refute` also reports
+the seed for a counterexample found by the simulator.
+
+| Exit | `verify` | `refute` |
+| --- | --- | --- |
+| 0 | Invariants hold | Named invariant is violated |
+| 1 | Named invariant is violated | The invariant holds |
+| 2 | Usage or configuration error | Usage or configuration error |
+| 3 | No verdict, with details on stderr | No verdict, with details on stderr |
+
+`raven veil install` prepares Quint 0.35.0, Veil's Lean 4.35.0 environment,
+and the Rust evaluator. Allow about 5 GB and several minutes to most of an
+hour for setup. The install requires git, curl, Node.js and npm. Raven's own
+Lean toolchain stays at 4.36.0. The shared cache defaults to
+`~/.cache/raven/veil`, with a default limit of 5 GB for compiled checkers.
+Set `RAVEN_VEIL_HOME` or `[veil] home` in `~/.config/raven/config.toml`
+to choose another volume. Use a path without spaces or a plain-name link.
+`RAVEN_VEIL_CACHE_GB` takes precedence over `[veil] cache-gb`.
+`raven veil install --check` tests the pinned tools and reports readiness and
+size without downloading. If it reports outdated Lean build settings, run
+`raven veil install` once to update the workspace and rebuild cached checkers
+on demand. The installer uses a private home for git and npm.
+`raven veil clean` removes compiled checkers. `raven veil clean --all`
+also removes the installation.
+
+A small model's first Veil check took 7–38 seconds in testing, compared
+with 3–12 seconds for TLC. Warm checks of small models took under a second.
+TLC can suit hosted CI without a retained cache and projects that check a
+few small models once. The repository retains Java for its Apalache layout
+induction check and its explicit TLC CLI integration test.
+
+### Move an existing project to Rust and Veil
+
+1. Run `raven veil install`. Pin a Raven revision with the new commands.
+2. For a finite model, replace a direct `quint verify` launcher with
+   `raven quint verify MODEL --invariant NAME` and drop the step bound.
+   Use `raven quint refute MODEL NAME` for witnesses and source mutants.
+   In `raven.json`, replace argument arrays with invariant names.
+3. If Raven reports an undefined use, fix the model or property. For instance,
+   guard a lookup with key membership or use `put` when inserting a key.
+   Give each key a single value before calling `setToMap`.
+   Assign every state variable in the selected `init` and `step`, and keep
+   reads of state variables out of `init`.
+4. If Veil cannot translate the model, review its error. A local `val` binding
+   before the `all` block can resolve assignments that read one another
+   through a definition. Rename a record field called `mk`. If Lean reaches
+   its recursion limit, split deep expressions or large actions. Quint 0.35.0
+   could translate 50 of 68 sampled neighbouring models.
+5. If the model keeps growing, give it its real limit or import it into a
+   harness that counts steps. Veil can fully explore finite state graphs
+   with enumerable choices. Exhaustive Veil searches have no time or state
+   limit in Raven. Keep `--max-steps N` for a bounded Apalache
+   check over unbounded or impractically large domains.
+6. Use `--backend tlc` for a finite model when necessary. TLC can miss
+   missing keys in `set` and `setBy`, out-of-range `replaceAt`, reversed
+   `slice` bounds and failed `assert` calls. With negative numbers, TLC uses
+   floor division and its corresponding remainder. Its remainder operator
+   rejects negative divisors. Veil and the simulator truncate toward zero. TLC can also
+   evaluate later disjuncts of an action guard after an earlier one succeeds.
+
+Veil compiles and checks the same private copy of a model and its imports.
+The engine line identifies a set `fold` when it occurs. An order-dependent
+set fold can give different verdicts in Veil and the Rust simulator.
+
+For example, this harness visits the reachable states of an imported queue
+up to eight steps. The imported module supplies `init`, `step` and `safe`.
+
+```quint
+module queue_bounded {
+  import queue.* from "./queue"
+  var steps: int
+  action init8 = all { init, steps' = 0 }
+  action step8 = all { steps < 8, step, steps' = steps + 1 }
+}
+```
+
+```text
+raven quint verify queue_bounded.qnt --init init8 --step step8 --invariant safe
+```
+
+[Migration examples and engine rules](docs/migration/raven-veil.md)
+
+### Update a project with a coding agent
+
+Install Veil once per machine first. To keep one installation in a folder of
+your choice, name it in `~/.config/raven/config.toml` instead of setting
+`RAVEN_VEIL_HOME` in each project:
+
+```toml
+[veil]
+home = "~/.builds/veil"
+```
+
+`raven veil install` also works outside a project if mise already holds
+Quint 0.35.0. Then give the agent this instruction. It assumes the submodule
+is at `vendor/raven`.
+
+```text
+Update this project to the current Raven (Rust simulator plus Veil instead of
+Java) and reduce the number of Lean and Quint runs. Work in a separate git
+worktree outside .raven. Do not stop running agents or change their files.
+
+0. Is it ready?
+   In vendor/raven:
+     git fetch origin main
+     git cat-file -e origin/main:cli/veil.odin
+     git merge-base --is-ancestor HEAD origin/main
+   If the second command fails, this Raven has no Veil support. If the third
+   fails, the project uses a Raven branch of its own. In both cases stop and
+   report.
+
+1. Baseline
+   With the old Raven, list every Quint model and Lean proof: check, engine,
+   bounds, verdict, duration. Reuse existing logs that are newer than the files
+   they cover. Run only what is missing.
+
+2. Update
+   - Move the submodule to origin/main and rebuild Raven.
+   - Veil is installed once per machine. Do not set RAVEN_VEIL_HOME in the
+     project, and do not install, clean or move Veil. `raven veil install
+     --check` must report "ready"; otherwise stop and report.
+   - Raven commands write straight to the output directory. An existing .raven
+     link keeps working. Scripts must take the path from `raven home` or
+     RAVEN_OUTPUT_DIR and must not assume that .raven exists.
+   - Checks that put Lean's whole bin folder on PATH make native builds use
+     Lean's linker, which may not read the current macOS SDK. Expose only lean
+     and lake.
+
+3. Check the models
+   - Rule must hold: `raven quint verify SPEC --invariant NAME` (Veil).
+   - Rule must be violated: `raven quint refute SPEC NAME`.
+   - Read the exit code: 0 as expected, 1 not as expected, 2 usage, 3 no
+     verdict.
+   - Limit each search to three minutes, two heavy ones at a time.
+   - No verdict or time limit: keep the old check, do not repeat the search,
+     and list it. Never report it as passed.
+   - A different verdict is a finding. Report it, do not adjust the model.
+
+4. Java
+   Remove it where Raven's engines give a verdict. Keep it only for a model that
+   has none otherwise: started for that one check, ended right after it, with
+   the reason written down.
+
+5. Fewer runs
+   Add these rules to AGENTS.md and adapt the workflow prompts to them:
+   - While coding: odin check and the tests of the changed package.
+   - Part finished: only the models and proofs of that part.
+   - Review: read the logs; repeat only what is missing, failed or outdated.
+   - Same inputs, options and Raven commit already passed: reuse the result.
+   - Complete test suite: once, before the merge.
+
+6. Finish
+   Never delete or weaken a check, invariant or bound. Have the change reviewed,
+   run the complete test suite once, and commit locally. Do not push. Report:
+   old and new verdict per model, remaining Java, checks without a verdict, and
+   how many Lean and Quint runs are saved.
+```
 
 ## Generate Quint and Lean from Odin
 
@@ -174,12 +359,11 @@ raven-ir obligations examples/gate_controller
 raven-ir extract-quint examples/gate_controller -o specs/extracted/gate_controller.qnt
 raven-quint check specs/extracted/gate_controller.qnt
 raven-ir check-quint examples/gate_controller specs/extracted/gate_controller.qnt
-quint verify specs/gate_controller_spec.qnt --main gate_controller_spec --invariant safe --max-steps 6
+raven quint verify specs/gate_controller_spec.qnt --main gate_controller_spec --invariant safe
 ```
 
 The independent driver supplies the input domain and safety properties.
-This Apalache check covers six steps. The lamp timer uses TLC with a smaller
-integer domain. Run `mise run test:extract` for both models, replay and mutants.
+Veil checks all reachable states. Run `mise run test:extract` for the gate controller and lamp timer, their replays and mutants.
 
 ```text
 raven-ir extract-lean examples/gate_controller -o proofs/extracted/GateController.lean
@@ -198,7 +382,7 @@ the translation, compiler and runtime.
 
 ```text
 raven-quint check specs/counter.qnt
-raven-quint verify specs/counter.qnt --backend tlc --invariant safe
+raven-quint verify specs/counter.qnt --invariant safe
 raven-quint simulate specs/counter.qnt safe 10 30 42
 raven-quint test specs/counter.qnt safe 10 30 42
 ```
@@ -221,7 +405,7 @@ names a string field of each ITF state. The first operation must be init.
 Callbacks consume inputs from the current row. The comparator checks the
 independently computed state on every row. Use q.integer for signed 64-bit
 integers including ITF #bigint. Other values are raw Odin JSON unions.
-Set RAVEN_RUNNER to select another runner package. TLC checks the model.
+Set RAVEN_RUNNER to select another runner package. Veil checks the model.
 Replay checks only the sampled executions of the implementation.
 
 ## Typed ITF drivers (Quint Connect style)
@@ -315,9 +499,8 @@ names the diverging pairs and tags every field difference with its pair.
 Three mutants (Odin-only, Lean-only compiled as a separate module, Quint-only
 perturbed trace) each fail with their expected pair set, shrink to a minimal
 failing prefix and pass again on the clean runner.
-Boundary: TLC cannot represent 2^32-1, so TLC checks the same model scaled to
-`MAX = 15` (exhaustive, 1156 states) and Apalache checks the real u32 width
-only to a bounded depth; full-width claims rest on the Lean theorems.
+Veil checks all 1,156 reachable states of the rate limiter with the real u32 width.
+The Lean theorems quantify over every UInt32 input.
 
 ## Odin to verification IR (`raven-ir`)
 
@@ -354,7 +537,7 @@ pointer, non-exhaustive switches and unknown calls. Compile such code with
 compiler for every operator and width. The front end is an unverified
 translator; see `impl-plans/frontend.md` for the measured evidence and gaps.
 
-Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both. Standalone Quint verification with Apalache or TLC automatically selects a local endpoint; pass `--server-endpoint` (or `--serverEndpoint`), split or with `=`, to use your own. `--backend` accepts split or `=` forms; `tlc` and `apalache` use managed endpoints, while other explicit values pass through. Empty arguments, `help` alone, and exact `--help` or `--version` switches pass through. Controls are recognized before the first `--`; other arguments are forwarded unchanged.
+Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both. Standalone Quint verification with Apalache or TLC automatically selects a local endpoint; pass `--server-endpoint` (or `--serverEndpoint`), split or with `=`, to use your own. `--backend` accepts split or `=` forms; `tlc` and `apalache` use managed endpoints, and `veil` uses the pinned installation. Empty arguments, `help` alone, and exact `--help` or `--version` switches pass through. Controls are recognized before the first `--`; other arguments are forwarded unchanged.
 
 ### Advanced extraction
 
@@ -443,7 +626,7 @@ Differential tests and mutation tests help detect translation errors.
 ## Realistic stateful examples
 
 Two examples run the whole pipeline from one Odin source: extraction to Quint,
-Apalache against an independent invariant harness, replay of real Quint traces
+Veil against an independent invariant harness, replay of real Quint traces
 on the compiled package, extraction to Lean, universal proofs, and re-extracted
 mutants that each must be caught by every layer.
 
@@ -475,21 +658,9 @@ mise run test:examples        # both examples, every phase
 mise exec -- python tests/stage9_examples.py check diff prove     # a subset
 ```
 
-Apalache checks all tab focus actions to depth four. For the layout, Quint
-enumerates all 3,200 two-step paths from eight initial states with twenty
-choices at each step and checks safety at each prefix. Apalache separately
-checks the gap regression with `gapInit` and `gapStep` to depth two.
-For the same fixed 700 × 600 viewport with a gap of 300, run
-`mise run verify:layout-induction` to prove that each attempt to show the
-inspector restores the same safe layout, for any number of attempts.
-This separate CI step checks the initial state and preservation by
-`repeatToggle` using the production extraction and the same `edgeSafe`.
-The Lean theorems cover the input domains stated above.
-The mutants are `forget_request_epoch` and `close_loses_focus`
-(tab focus) and `drop_gaps` (layout, an unsigned underflow when the viewport
-is narrower than the gaps). Each one is rejected by Apalache with a named
-invariant, by the native replay with a field diff (shrunk traces are kept in
-`tests/regression`), and by a named theorem of the unchanged proof file.
+Veil checks all reachable tab focus and bounded layout states, including
+the separate gap-boundary machine. The Quint layout test enumerates 3,200
+paths and checks safety at every prefix.
 
 ## Boundaries and trusted base
 
@@ -505,7 +676,7 @@ aliasing, effects, globals and unsupported types are rejected, never assumed
 away.
 
 Trusted: the host, the C compiler, the Odin compiler, Lean's kernel and
-compiler, Quint (with its Deno runtime and Rust evaluator), Apalache and TLC,
+compiler, Quint (with its Deno runtime and Rust evaluator), Veil, and any explicitly selected checker,
 `runtime.c` and the FFI, and the translators `ir/frontend`, `ir/lower`,
 `ir/emit_quint`, `ir/emit_lean`, `cli/codegen*.odin` and `cli/bindings.odin`. The translators are
 corroborated by differential vectors, by replay of real traces on native code
@@ -526,6 +697,8 @@ repository and tap.
 ign checkout /absolute/path/to/ign-template/odin-v1 . --var PROJECT_NAME=my-odin-project --var GITHUB_REPOSITORY=user/repo --var HOMEBREW_TAP=user/tap
 mise trust
 mise install
+mise run build:cli
+bin/raven veil install
 mise run test
 ```
 

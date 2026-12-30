@@ -12,7 +12,6 @@ from _port_base_common import (
     SKIP_MODEL_CHECK,
     Harness,
     TestFailure,
-    checker_endpoint,
     eprint,
     load_states,
     main,
@@ -52,45 +51,14 @@ def run() -> None:
                 "RAVEN_LEAN_BIN": f"{out}/verify",
             }
 
-        print("== Quint model: TLC (exhaustive, MAX=15 instance) and Apalache (bounded, real u32 width) ==", flush=True)
+        print("== Quint model: exhaustive Veil check of the u32 rate limiter ==", flush=True)
         h.run([QUINT, "check", "specs/rate_limiter.qnt"])
-        original = read_text("specs/rate_limiter.qnt")
-        # sed anchors the whole line (^...$)
-        small = "".join(
-            ("  val MAX = 15\n" if line.rstrip("\n") == "  val MAX = 4294967295" else line)
-            for line in original.splitlines(keepends=True)
-        )
-        if small == original:
-            raise TestFailure("scaling the model did not change it")
-        Path(h.path("rate_limiter_small.qnt")).write_text(small, encoding="utf-8")
-        Path(h.path("refute.qnt")).write_text(REFUTE, encoding="utf-8")
         if SKIP_MODEL_CHECK:
-            print("SKIPPED TLC/Apalache/refute (RAVEN_PY_SKIP_MODEL_CHECK=1)", flush=True)
+            print("SKIPPED Veil and refute (RAVEN_PY_SKIP_MODEL_CHECK=1)", flush=True)
         else:
-            tlc_log = h.path("tlc.log")
-            if h.run_to_log(
-                [QUINT, "verify", *checker_endpoint(), h.path("rate_limiter_small.qnt"), "--backend", "tlc", "--invariant", "safe"],
-                log=tlc_log,
-            ):
-                eprint(read_text(tlc_log))
-                raise TestFailure("TLC failed")
-            print(read_text(tlc_log), end="")
-            if "states generated" not in read_text(tlc_log) and "No violation found" not in read_text(tlc_log):
-                raise TestFailure("TLC log lacks 'states generated|No violation found'")
-            apalache_log = h.path("apalache.log")
-            if h.run_to_log(
-                [QUINT, "verify", *checker_endpoint(), "specs/rate_limiter.qnt", "--invariant", "safe", "--max-steps", "6"],
-                log=apalache_log,
-            ):
-                eprint("\n".join(read_text(apalache_log).splitlines()[-30:]))
-                raise TestFailure("Apalache failed")
-            if "outcome" not in read_text(apalache_log) and "No violation found" not in read_text(apalache_log):
-                raise TestFailure("Apalache log lacks 'outcome|No violation found'")
-            # the invariant is not vacuous: a false claim about the same model is refuted
-            h.expect_failure(
-                "Invariant violated|violated|Found an issue",
-                [QUINT, "verify", *checker_endpoint(), h.path("refute.qnt"), "--main", "refute", "--invariant", "never_rejects", "--max-steps", "6"],
-            )  # fmt: skip
+            h.run([QUINT, "verify", "specs/rate_limiter.qnt", "--invariant", "safe"])
+            Path(h.path("refute.qnt")).write_text(REFUTE, encoding="utf-8")
+            h.run([QUINT, "refute", h.path("refute.qnt"), "never_rejects", "--main", "refute"])
 
         print("== Lean semantics: universal proofs, zero sorry/custom axioms ==", flush=True)
         h.run([LEAN, "prove", "proofs/RateLimiter.lean"])

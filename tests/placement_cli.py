@@ -57,10 +57,12 @@ class PlacementCLI(unittest.TestCase):
         paired.mkdir()
         (paired / 'sentinel').write_text('keep')
 
-    def assert_conflict(self, result, slot=b'_apalache-out'):
-        self.assertEqual(result.returncode, 1, result.stderr)
+    def assert_conflict(self, result, slot=b'_apalache-out', code=1):
+        self.assertEqual(result.returncode, code, result.stderr)
         self.assertIn(b'output setup failed', result.stderr)
         self.assertIn(slot, result.stderr)
+        if code == 3:
+            self.assertIn(b'no verdict:', result.stderr)
 
     def test_fresh_managed_install_prepares_both_slots(self):
         result = self.invoke('install', '././.raven/child')
@@ -677,6 +679,7 @@ os.chmod(out, 0o755)
                 self.assertFalse((self.project / 'out.json').exists())
 
     def test_invalid_lean_module_does_not_prepare(self):
+        self.env["RAVEN_TOOL_LEAN"] = str(self.fake_tool("lean", "raise AssertionError('invalid module started Lean')"))
         source = self.base / 'outside.lean'
         source.write_text('def x := 1\n')
         (self.project / 'not-a-module.lean').write_text('def x := 1\n')
@@ -694,6 +697,9 @@ os.chmod(out, 0o755)
 
     def test_root_verify_prepares_after_check_and_raw_verify_delegates(self):
         self.stale_pair('.raven')
+        veil_home = tempfile.TemporaryDirectory(prefix='raven-placement-veil-', dir='/tmp')
+        self.addCleanup(veil_home.cleanup)
+        self.env['RAVEN_VEIL_HOME'] = veil_home.name
         fake = self.fake_tool('quint', """
 import json
 import os
@@ -704,13 +710,13 @@ with Path("quint-log").open("a") as log:
 sys.exit(17 if sys.argv[1] == "verify" else 0)
 """)
         self.env['RAVEN_TOOL_QUINT'] = str(fake)
-        self.assert_conflict(self.invoke('verify'), b'.raven')
+        self.assert_conflict(self.invoke('verify'), b'.raven', code=3)
         log = self.project / 'quint-log'
         check = [['typecheck', 'specs/counter.qnt'], self.env['HOME']]
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [check])
         args = ('verify', 'a spec.qnt', '--out', 'a report.json')
         for extra in ((), ('--server-endpoint', 'localhost:12345')):
-            self.assert_conflict(self.invoke('quint', *args, *extra), b'.raven')
+            self.assert_conflict(self.invoke('quint', *args, *extra), b'.raven', code=3)
         self.assertEqual([json.loads(line) for line in log.read_text().splitlines()], [check])
         self.assert_slots_unchanged(True, '.raven')
         self.assertFalse((self.project / 'a report.json').exists())
@@ -730,7 +736,7 @@ with Path('quint-log').open('a') as log:
 sys.exit(17)
 """)
         self.env['RAVEN_TOOL_QUINT'] = str(fake)
-        args = ('verify', 'a spec.qnt', '--out', 'a report.json')
+        args = ('verify', 'a spec.qnt', '--out', 'a report.json', '--backend', 'tlc')
         for alias in (False, True):
             for extra in ((), ('--server-endpoint', 'localhost:12345')):
                 with self.subTest(alias=alias, extra=extra):
@@ -772,15 +778,16 @@ print('checker stderr', file=sys.stderr)
 sys.exit(23)
 """)
         self.env['RAVEN_TOOL_QUINT'] = str(fake)
-        args = ('verify', 'spec.qnt', '--server-endpoint', 'localhost:12345')
+        args = ('verify', 'spec.qnt', '--backend=apalache', '--server-endpoint', 'localhost:12345')
         result = self.quint(True, *args)
         self.assertEqual(result.returncode, 23)
         self.assertEqual(result.stdout, b'checker stdout\n')
-        self.assertEqual(result.stderr, b'checker stderr\n')
+        self.assertTrue(result.stderr.startswith(b'raven: engine apalache (--backend):'), result.stderr)
+        self.assertTrue(result.stderr.endswith(b'checker stderr\n'), result.stderr)
         build = Path(os.fsdecode(self.invoke('home').stdout.strip()))
         self.assertEqual((build / '_apalache-out/marker').read_text(), 'written')
         self.stale_pair('.raven')
-        self.assert_conflict(self.quint(True, *args), b'.raven')
+        self.assert_conflict(self.quint(True, *args), b'.raven', code=3)
         self.assertEqual((self.project / '.raven/sentinel').read_text(), 'keep')
 
     def test_verify_reports_checker_start_failure_after_preparation(self):
@@ -789,7 +796,7 @@ sys.exit(23)
             with self.subTest(alias=alias):
                 with tempfile.TemporaryDirectory(dir=self.base) as directory:
                     self.project = Path(directory)
-                    result = self.quint(alias, 'verify', 'spec.qnt', '--server-endpoint',
+                    result = self.quint(alias, 'verify', 'spec.qnt', '--backend=apalache', '--server-endpoint',
                                         'localhost:12345')
                     self.assertEqual(result.returncode, 126, result.stderr)
                     self.assertIn(b'cannot start', result.stderr)
@@ -828,7 +835,7 @@ sys.exit(19)
             for args in (('verify', '--help', 'false'), ('verify', '--help', '--no-help'),
                          ('verify', 'spec.qnt', '--', '--help')):
                 with self.subTest(alias=alias, args=args):
-                    self.assert_conflict(self.quint(alias, *args), b'.raven')
+                    self.assert_conflict(self.quint(alias, *args), b'.raven', code=3)
                     self.assert_slots_unchanged(True, '.raven')
                     self.assertFalse((self.project / 'checker-ran').exists())
 

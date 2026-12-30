@@ -531,7 +531,10 @@ toml_value :: proc(p: ^Toml_Parser, pos: int) -> (end: int, value: ^Toml_Value, 
 	}
 	if after := toml_time(p, pos); after > pos {return after, other, true}
 	after, found := toml_number(p, pos) or_return
-	if found {return after, other, true}
+	if found {
+		other.text = toml_text(p.src[pos:after])
+		return after, other, true
+	}
 	if toml_starts(p, pos, "inf") || toml_starts(p, pos, "nan") {return pos + 3, other, true}
 	for special in ([]string{"-inf", "+inf", "-nan", "+nan"}) {
 		if toml_starts(p, pos, special) {return pos + 4, other, true}
@@ -702,8 +705,7 @@ toml_document :: proc(p: ^Toml_Parser, doc: ^Toml_Document) -> bool {
 	}
 }
 
-// Pure. build.build-dir of a document; value is a string, or null for another type.
-toml_build_dir :: proc(text: string) -> (value: Json_Data, state: Toml_Build, err: Text_Error) {
+toml_setting :: proc(text, table, key: string) -> (value: ^Toml_Value, state: Toml_Build, err: Text_Error) {
 	src := make([dynamic]rune, 0, len(text))
 	for r in text {append(&src, r)}
 	// tomllib reads CRLF as LF.
@@ -716,11 +718,18 @@ toml_build_dir :: proc(text: string) -> (value: Json_Data, state: Toml_Build, er
 	p := Toml_Parser{src = src[:n]}
 	doc := Toml_Document{root = toml_new(.Table)}
 	if !toml_document(&p, &doc) {return nil, .Absent, p.err}
-	build, found := doc.root.table["build"]
+	build, found := doc.root.table[table]
 	if !found {return nil, .Absent, {}}
 	if build.kind != .Table {return nil, .Not_A_Table, {}}
-	item, present := build.table["build-dir"]
+	item, present := build.table[key]
 	if !present {return nil, .Absent, {}}
-	if item.kind == .String {return item.text, .Present, {}}
-	return Json_Kind_Null{}, .Present, {}
+	return item, .Present, {}
+}
+
+// Retain the build policy's string-or-null contract.
+toml_build_dir :: proc(text: string) -> (Json_Data, Toml_Build, Text_Error) {
+	item, state, err := toml_setting(text, "build", "build-dir")
+	if state != .Present || err.kind != "" {return nil, state, err}
+	if item.kind == .String {return item.text, state, err}
+	return Json_Kind_Null{}, state, err
 }

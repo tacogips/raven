@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 
-# Skips the exhaustive model checkers (TLC, Apalache) so the rest of a stage can run
+# Skips the exhaustive model checkers (Veil) so the rest of a stage can run
 # in environments where they are unavailable. Unset (the default) runs everything.
 SKIP_MODEL_CHECK = os.environ.get("RAVEN_PY_SKIP_MODEL_CHECK") == "1"
 
@@ -59,6 +59,22 @@ def base_env(extra: dict[str, str] | None = None) -> dict[str, str]:
 def raven(name: str) -> str:
     """Absolute path of a native CLI (bin/raven-lean, bin/raven-quint, bin/raven-ir)."""
     return str(ROOT / "bin" / name)
+
+
+def veil_home() -> str:
+    result = subprocess.run([raven("raven"), "veil", "install", "--check"], cwd=ROOT,
+                            capture_output=True, text=True, timeout=CMD_TIMEOUT)
+    first = result.stdout.partition("\n")[0]
+    if result.returncode or not first.startswith("ready "):
+        raise TestFailure(f"raven veil install is required: {result.stderr or result.stdout}")
+    return str(Path(first.removeprefix("ready ")).parent)
+
+
+def verify_counterexample(h: Harness, argv: list[str], invariant: str) -> None:
+    code = h.run_to_log(argv)
+    if code != 1 or f"violated {invariant}: veil," not in h.log_text():
+        eprint(h.log_text())
+        raise TestFailure(f"Veil did not reject {invariant} (exit {code})")
 
 
 def read_text(path: str | Path) -> str:
