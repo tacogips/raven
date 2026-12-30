@@ -6,11 +6,10 @@ _port_base_common.Harness (per-run scratch dir under .raven, expect_failure fami
 
 from __future__ import annotations
 
-import atexit
+import importlib.util
 import os
 import shutil
 import subprocess
-import tempfile
 import sys
 from pathlib import Path
 
@@ -31,6 +30,16 @@ ATTR = "-custom-attribute:raven_checked,raven_wrap"
 RAVEN_IR = raven("raven-ir")
 RAVEN_LEAN = raven("raven-lean")
 RAVEN_QUINT = raven("raven-quint")
+
+
+_lean_path_spec = importlib.util.spec_from_file_location("raven_lean_path", Path(__file__).resolve().with_name("_lean_path.py"))
+_lean_path = importlib.util.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
 
 
 def fail(message: str) -> None:
@@ -93,7 +102,7 @@ def odin_unit_tests(h: Harness) -> None:
 
 
 def ensure_lean_on_path() -> None:
-    """Select the pinned Lean without shadowing the native compiler or linker."""
+    """Expose mise's pinned Lean and Lake without adding its compiler tools to PATH."""
     try:
         res = subprocess.run(
             ["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, timeout=60
@@ -103,18 +112,7 @@ def ensure_lean_on_path() -> None:
     root = res.stdout.strip()
     if res.returncode != 0 or not root:
         return
-    tools = Path(root) / "bin"
-    if not (tools / "lean").is_file():
-        return
-    names = [name for name in ("lean", "lake") if (tools / name).is_file()]
-    if all((found := shutil.which(name))
-           and Path(found).resolve() == (tools / name).resolve() for name in names):
-        return
-    directory = tempfile.TemporaryDirectory(prefix="lean-tools-", dir=ROOT / ".raven")
-    atexit.register(directory.cleanup)
-    for name in names:
-        (Path(directory.name) / name).symlink_to(tools / name)
-    os.environ["PATH"] = directory.name + os.pathsep + os.environ.get("PATH", "")
+    _lean_path.pin_lean_path(os.environ, root, ROOT)
 
 
 def copytree(src: str | Path, dst: str | Path) -> None:

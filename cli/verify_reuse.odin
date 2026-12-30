@@ -1,6 +1,7 @@
 package main
 
 import "core:fmt"
+import "core:mem"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
@@ -26,6 +27,7 @@ Reuse_Tool_Info :: struct {
 
 Verify_Reuse :: struct {
 	plan: formal.Plan,
+	allocator: mem.Allocator, // owns everything the state keeps for the whole command
 	store: reuse.Store,
 	fresh, write_failed, wrote: bool,
 	root, raven, system, embedded, lean_path: string,
@@ -73,6 +75,8 @@ reuse_query :: proc(path: string, args: ..string) -> (string, bool) {
 
 reuse_tool_info :: proc(state: ^Verify_Reuse, tool: Reuse_Tool) -> Reuse_Tool_Info {
 	if state.tools[tool].loaded {return state.tools[tool]}
+	// lifetime: the entry outlives the caller, whose allocator may be an arena for one part.
+	context.allocator = state.allocator
 	info := Reuse_Tool_Info{loaded = true}
 	name := ""
 	switch tool {
@@ -387,6 +391,7 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 	cache, cache_err := reuse.cache_make(context.allocator)
 	state := Verify_Reuse{
 		plan = plan,
+		allocator = context.allocator,
 		store = reuse.Store{join_path(out.dir, "verify-store/v1")} if out.dir != "" else {},
 		fresh = fresh, cache = cache,
 		choices = make([]Reuse_Choice, len(plan.parts)), run_parts = make([]bool, len(plan.parts)),

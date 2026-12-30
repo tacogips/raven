@@ -405,3 +405,41 @@ was removed, leaving one real installation. The full log is
 
 The repository-wide `mise run test` remains the operator's final-tree
 check. This revision did not rerun the network installer or hosted CI.
+
+## Explicit replay integration
+
+Project verification cases P18 and P19 passed. P19 configured an imported
+harness and a custom Odin runner in the same project. The runner accepted
+the Rust-generated trace in all three runs. The automatic Veil check
+reported a hold, a violation with part exit 1 and an undefined list lookup
+with part exit 3. Rust found the named refutation witness. P18 checked
+multiple named invariants, failed refutations and missing Veil readiness
+with a recording Quint.
+
+The CLI and adversarial CLI suites passed 553 and 222 checks respectively.
+The managed Lean test also passed under the Java trap after it began
+resolving the checkout's pinned executable before entering isolated
+projects. The first CLI attempt failed at that test when the isolated
+project found an unconfigured Lean toolchain.
+
+The project scheduler check covered 212 reachable states and replayed 200
+sampled traces. The initialization gate covered 6,594 reachable states,
+replayed 200 traces and passed all 30 acceptance and mutation cases. The
+native helpers passed 857 golden cases and 4,540 live comparisons, and
+rejected all 18 source mutants, including M15 and M16. Package boundaries,
+typed replay, the Quint–Lean–Odin contract and both extraction gates passed.
+The real explicit Veil isolation check used the existing installation from
+an isolated home and passed under the Java trap. The advanced Lean gate
+used Lean 4.36.0 and checked 3,084 vectors with 896 expected faults and
+six rejected source mutants.
+
+The real Java-free gate passed all ten Veil model checks, plus the Rust,
+starter and project checks. Its explicit TLC control reached the Java
+trap. The examples gate covered 3,200 bounded-layout paths, checked the
+three model machines in Veil and rejected each of the three example
+mutants in Veil, native replay and the named Lean theorem. The explicit
+Apalache layout induction gate checked the initial state and preservation
+by `repeatToggle`.
+
+Complete command logs for this integration are under
+`.raven/merge-verification`.

@@ -104,6 +104,9 @@ if len(sys.argv) > 1:
     print(run, flush=True)
     sys.exit(0)
 
+# Resolve the checkout's Lean before entering either isolated project.
+lean = subprocess.check_output(["mise", "which", "lean"], cwd=ROOT, text=True).strip()
+
 with tempfile.TemporaryDirectory(prefix='lean run ', dir=ROOT / '.raven') as tmp:
     base = Path(tmp)
     checkout = base / 'checkout space'
@@ -113,7 +116,7 @@ with tempfile.TemporaryDirectory(prefix='lean run ', dir=ROOT / '.raven') as tmp
     (checkout / '.raven').symlink_to(output, target_is_directory=True)
     shutil.copytree(ROOT / 'lean-odin', checkout / 'lean-odin')
     env = os.environ.copy()
-    env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base))
+    env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base), RAVEN_TOOL_LEAN=lean)
     for key in ('RAVEN_BUILD_ROOT', 'RAVEN_LEAN_SRC', 'RAVEN_LEAN_OLEAN', 'RAVEN_KEEP_TEST_SCRATCH'):
         env.pop(key, None)
     (output / 'sentinel').write_text('keep')
@@ -147,7 +150,7 @@ with tempfile.TemporaryDirectory(prefix='lean binary ', dir=ROOT / '.raven') as 
     source.write_text('package main\nimport "core:fmt"\nimport "core:os"\nmain :: proc() { fmt.println("built marker"); os.exit(37) }\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith(('RAVEN_LEAN_', 'RAVEN_TOOL_', 'RAVEN_RUN_'))}
     env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'config'), TMPDIR=str(base),
-               RAVEN_BUILD_ROOT=str(base / 'build'), RAVEN_LEAN_BIN='bare_app',
+               RAVEN_BUILD_ROOT=str(base / 'build'), RAVEN_TOOL_LEAN=lean, RAVEN_LEAN_BIN='bare_app',
                RAVEN_TOOL_BARE_APP=str(base / 'missing'))
     key = 'RAVEN_TOOL_' + str(base / 'bare_app').upper().replace('-', '_').replace('.', '_')
     env[key] = str(base / 'missing')

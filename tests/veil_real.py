@@ -17,6 +17,7 @@ from java_free import trap_java
 
 RAVEN = Path(os.environ.get("RAVEN_TEST_BINARY", ROOT / "bin/raven")).absolute()
 TIMEOUT = 900
+WORKERS = max(1, min(2, int(os.environ.get("MISE_JOBS", "2"))))
 
 
 def command(*args, env=None, cwd=ROOT, timeout=TIMEOUT):
@@ -82,7 +83,7 @@ def java_free_checks(scratch):
     assert marker.exists(), "the TLC control did not start Java"
     marker.unlink()
 
-    with ThreadPoolExecutor(2) as workers:
+    with ThreadPoolExecutor(WORKERS) as workers:
         list(workers.map(lambda item: positive(item, env), MODELS))
     expect(command(RAVEN, "quint", "verify", "specs/bounded_layout_spec.qnt", "--init", "gapInit",
                    "--step", "gapStep", "--invariant", "safe", env=env), 0, "holds safe: veil, 3 states")
@@ -307,7 +308,7 @@ def partial_operator(scratch, name, expression):
 
 
 def partial_and_messages(scratch):
-    with ThreadPoolExecutor(2) as workers:
+    with ThreadPoolExecutor(WORKERS) as workers:
         list(workers.map(lambda item: partial_operator(scratch, *item), PARTIAL.items()))
         list(workers.map(lambda item: partial_position(scratch, *item), PARTIAL_POSITIONS.items()))
     nondet_domains(scratch)

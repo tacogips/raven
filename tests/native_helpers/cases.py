@@ -787,5 +787,5 @@ def repository_cases():
         relative = path.relative_to(ROOT).as_posix()
         for mode in ("axioms", "defs", "exports"):
             args = [mode, "Input.lean"] + (["out.json"] if mode == "exports" else [])
-            out.append(case(f"real-lean/{relative}/{mode}", AUDIT, args, ["lean", "audit-file", *args], [file("p/Input.lean", data)], tools="lean"))
+            out.append(case(f"real-lean/{relative}/{mode}", AUDIT, args, ["lean", "audit-file", *args], [folder("p/.raven"), file("p/Input.lean", data)], tools="lean"))
     return out

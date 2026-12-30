@@ -65,6 +65,16 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+_lean_path_spec = _scratch_import.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+_lean_path = _scratch_import.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
+
 os.chdir(ROOT)
 HERE = "tests/adversarial/lean"
 FXDIR = HERE + "/fixtures"
@@ -77,15 +87,16 @@ IR = TMP + "/raven-ir"
 START = time.monotonic()
 PWD = str(ROOT)
 
-# Use mise's filtered tools so native builds use the system linker.
+# The Lean distribution provides the pinned tools without changing the system linker.
 ENV = dict(os.environ)
 try:
-    _w = subprocess.run(["mise", "which", "lean"], capture_output=True,
+    _w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True,
                         text=True, timeout=60)
-    if _w.returncode == 0 and _w.stdout.strip():
-        ENV["PATH"] = str(Path(_w.stdout.strip()).parent) + os.pathsep + ENV.get("PATH", "")
 except (OSError, subprocess.TimeoutExpired):
     pass
+else:
+    if _w.returncode == 0:
+        _lean_path.pin_lean_path(ENV, _w.stdout.strip(), ROOT)
 
 PASS_IDS: list[str] = []
 DEFECT_IDS: list[str] = []

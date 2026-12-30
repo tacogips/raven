@@ -41,6 +41,16 @@ finally:
 Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+_lean_path_spec = _scratch_import.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+_lean_path = _scratch_import.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
+
 OUTPUT_PARENT = ROOT / ".raven" / "advanced_lean"
 OUTPUT_PARENT.mkdir(parents=True, exist_ok=True)
 OUT = pathlib.Path((_scratch := Scratch(OUTPUT_PARENT, "run.")).path)
@@ -57,7 +67,8 @@ FORBIDDEN = re.compile(r"\b(sorry|axiom|native_decide|implemented_by|extern|unsa
 def build_env() -> dict:
     env = dict(os.environ)
     env.update(json.loads(subprocess.run(["mise", "env", "--json"], capture_output=True, text=True, cwd=ROOT, check=True).stdout))
-    # mise.toml exposes lean and lake without putting Lean's linker on PATH.
+    lean = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, cwd=ROOT, check=True).stdout.strip()
+    _lean_path.pin_lean_path(env, lean, ROOT)
     env.pop("LEAN_PATH", None)
     return env
 

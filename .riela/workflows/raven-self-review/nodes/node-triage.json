@@ -1,0 +1,138 @@
+{
+  "id": "triage",
+  "description": "Astra 6.3 confirms the findings and cuts work packages.",
+  "executionBackend": "codex-agent",
+  "model": "gpt-6.3-astra",
+  "modelFreeze": true,
+  "agentSandbox": "danger-full-access",
+  "effort": "high",
+  "promptTemplateFile": "prompts/triage.md",
+  "variables": {},
+  "output": {
+    "description": "Astra 6.3 confirms the findings and cuts work packages.",
+    "jsonSchema": {
+      "type": "object",
+      "properties": {
+        "has_work": {
+          "type": "boolean"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "write_paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "findings": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "severity": {
+                      "type": "string",
+                      "enum": [
+                        "high",
+                        "mid",
+                        "low"
+                      ]
+                    },
+                    "category": {
+                      "type": "string",
+                      "enum": [
+                        "missing-feature",
+                        "quality",
+                        "hardcode",
+                        "absolute-path",
+                        "performance",
+                        "redundant-work",
+                        "bug",
+                        "docs"
+                      ]
+                    },
+                    "location": {
+                      "type": "string"
+                    },
+                    "problem": {
+                      "type": "string"
+                    },
+                    "evidence": {
+                      "type": "string"
+                    },
+                    "fix": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "severity",
+                    "category",
+                    "location",
+                    "problem",
+                    "evidence",
+                    "fix"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "brief": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "write_paths",
+              "findings",
+              "brief",
+              "checks"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "rejected": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "later": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "has_work",
+        "summary",
+        "packages",
+        "rejected",
+        "later"
+      ],
+      "additionalProperties": false
+    },
+    "maxValidationAttempts": 2
+  }
+}

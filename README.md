@@ -132,8 +132,8 @@ $ raven lean bindings --all    # renew stale generated files (also codegen and e
 ```
 
 `raven verify` finds the models (`*.qnt`), proofs and definitions (`*.lean`), checked-in
-Lean bindings, Quint decoders (`raven.model.json`), extractions, replay programs that import
-`quint-odin` and checked-in traces from the files git tracks or does not ignore. Each
+Lean bindings, Quint decoders (`raven.model.json`), extractions, replay programs and
+checked-in traces from the files git tracks or does not ignore. Each
 formal file ends as a part, as `skipped` with a reason or as `unresolved`; an unresolved
 file or an empty result is a failure. Independent parts run at most `--jobs` at a time, each
 with a private directory named `verify.*` in the output directory. A failure stops only what needs it, and the
@@ -283,6 +283,33 @@ raven quint verify queue_bounded.qnt --init init8 --step step8 --invariant safe
 ```
 
 [Migration examples and engine rules](docs/migration/raven-veil.md)
+
+Raven discovers replay programs that import `quint-odin` automatically. If your
+program decodes ITF itself, put an unskipped, non-test `package main` source
+directly in the replay directory and register that directory under `replays`
+with a nonempty list of discovered Quint state machines.
+
+```json
+{
+  "version": 1,
+  "replays": {
+    "tests/web_editor/receipt_replay": {"models": ["specs/receipt.qnt"]}
+  },
+  "traces": {"cases": "tests/web_editor/receipt_replay"}
+}
+```
+
+```sh
+raven verify --list
+raven verify tests/web_editor/receipt_replay
+raven verify cases
+```
+
+Raven builds the program once per verification and passes ITF file paths as
+arguments. It invokes the program separately for each model's generated traces
+and once for the sorted checked-in traces. The `traces` entry routes checked-in
+files to a registered replay. A nonzero program status fails the replay and
+Raven reports the child status and log path.
 
 ### Update a project with a coding agent
 
@@ -680,6 +707,14 @@ mise exec -- python tests/stage9_examples.py check diff prove     # a subset
 Veil checks all reachable tab focus and bounded layout states, including
 the separate gap-boundary machine. The Quint layout test enumerates 3,200
 paths and checks safety at every prefix.
+Run `mise run verify:layout-induction` to check that every attempt to show
+the inspector preserves the same safe layout at a 700 × 600 viewport with
+a gap of 300. The induction check uses the production extraction for the
+initial state and for preservation by `repeatToggle`.
+The example suite checks that `forget_request_epoch`, `close_loses_focus`
+and `drop_gaps` each violate a named Quint invariant, produce a field
+diff in native replay and fail a named Lean theorem. The minimized traces
+are in `tests/regression`.
 
 ## Boundaries and trusted base
 

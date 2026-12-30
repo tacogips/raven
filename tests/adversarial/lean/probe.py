@@ -8,6 +8,7 @@ raven-ir and compile the result with real Lean. Not part of run.py.
 Prints the gate result, the extraction (or its diagnostics) and Lean's verdict.
 Writes only under .raven/fable_lean_py.scratch.
 """
+import importlib.util
 import os
 import re
 import shutil
@@ -16,12 +17,22 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+
+_lean_path_spec = importlib.util.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
+_lean_path = importlib.util.module_from_spec(_lean_path_spec)
+_lean_path_bytecode = sys.dont_write_bytecode
+try:
+    sys.dont_write_bytecode = True
+    _lean_path_spec.loader.exec_module(_lean_path)
+finally:
+    sys.dont_write_bytecode = _lean_path_bytecode
+
 os.chdir(ROOT)
 FLAGS = ["-custom-attribute:raven_checked,raven_wrap"]
 env = dict(os.environ)
-w = subprocess.run(["mise", "which", "lean"], capture_output=True, text=True)
-if w.returncode == 0 and w.stdout.strip():
-    env["PATH"] = str(Path(w.stdout.strip()).parent) + os.pathsep + env.get("PATH", "")
+w = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True)
+if w.returncode == 0:
+    _lean_path.pin_lean_path(env, w.stdout.strip(), ROOT)
 
 
 def call(argv, **kw):
