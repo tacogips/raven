@@ -247,7 +247,9 @@ veil_dependencies :: proc(settings: Veil_Settings, quint: string, env: []string,
 			return fmt.aprintf("Veil's pinned toolchain cannot run %s", name)
 		}
 	}
-	workspaces := veil_workspaces(settings.home)
+	problem: string
+	workspaces := veil_workspaces(settings.home, &problem)
+	if problem != "" {return problem}
 	if len(workspaces) == 0 {return "Veil's workspace is missing"}
 	for workspace in workspaces {
 		if !os.is_file(join_path(workspace, ".quint-built")) {continue}
@@ -437,9 +439,11 @@ veil_install :: proc(settings: Veil_Settings, quint: string, quiet: ^os.File) ->
 	}
 	// No other Raven check can use the workspace until the updated policy is
 	// installed, the old artifacts are removed and both warm checks pass.
-	for workspace in veil_workspaces(settings.home) {
-		if !veil_remove_workspace_entry(workspace, ".lake/quint_checkers") {return EXIT_FAILURE}
+	problem: string
+	for workspace in veil_workspaces(settings.home, &problem) {
+		if !veil_remove_workspace_entry(workspace, ".lake/quint_checkers", &problem) {return EXIT_FAILURE}
 	}
+	if problem != "" {return fail(EXIT_FAILURE, "%s", problem)}
 	if !veil_prune(settings, true) {return EXIT_FAILURE}
 	if run_prepared({quint, "run", model, "--backend", "rust", "--invariant", "safe", "--max-samples", "1", "--max-steps", "3", "--seed", "42"}, runtime, tmp) != 0 {
 		return fail(EXIT_FAILURE, "warming Quint's Rust evaluator failed")
@@ -462,8 +466,10 @@ veil_install :: proc(settings: Veil_Settings, quint: string, quiet: ^os.File) ->
 }
 
 veil_clean :: proc(settings: Veil_Settings, all: bool) -> int {
-	if !path_lexists(settings.home) {return 0}
-	if !veil_real_directory(settings.home) {
+	home, stat_err := os.lstat(settings.home, context.allocator)
+	if stat_err == .Not_Exist {return 0}
+	if stat_err != nil {return fail(EXIT_FAILURE, "cannot inspect %s: %v", settings.home, stat_err)}
+	if home.type != .Directory {
 		return fail(EXIT_FAILURE, "refusing to clean unrecognized Veil directory %s", settings.home)
 	}
 	tools := join_path(settings.home, "tools")
@@ -478,9 +484,12 @@ veil_clean :: proc(settings: Veil_Settings, all: bool) -> int {
 		return 0
 	}
 	// Keep an ownership witness until the final directory is empty.
+	problem: string
+	workspaces := veil_workspaces(settings.home, &problem)
+	if problem != "" {return fail(EXIT_FAILURE, "%s", problem)}
 	if !veil_real_directory(tools) && !mkdir_p(tools) {return EXIT_FAILURE}
 	if !veil_remove_tree(veil_marker(settings)) {return EXIT_FAILURE}
-	for workspace in veil_workspaces(settings.home) {
+	for workspace in workspaces {
 		if !veil_remove_tree(join_path(workspace, ".quint-built")) {return EXIT_FAILURE}
 	}
 	for info in entries {
@@ -508,30 +517,56 @@ cmd_veil :: proc(args: []string) -> int {
 	settings, code := veil_settings()
 	if code != 0 {return code}
 	check := len(args) == 2 && args[0] == "install"
-	if args[0] == "clean" && !path_lexists(settings.home) && !path_lexists(settings.lock) {return 0}
+	if args[0] == "clean" {
+		_, home_err := stat_entry(settings.home, false)
+		_, lock_err := stat_entry(settings.lock, false)
+		if is_missing_errno(home_err) && is_missing_errno(lock_err) {return 0}
+	}
 	if !check && !mkdir_p(settings.root) {return fail(EXIT_FAILURE, "cannot create %s", settings.root)}
-	lock, locked := veil_lock(settings.lock, !check, !check, true)
-	if !locked {
-		if check && !path_lexists(settings.lock) {
+	if args[0] == "clean" {
+		lock, locked := veil_lock(settings.lock, true, true, true)
+		if !locked {return fail(EXIT_FAILURE, "cannot lock %s", settings.lock)}
+		defer veil_unlock(lock)
+		return veil_clean(settings, len(args) == 2)
+	}
+	quiet, err := os.open("/dev/null", os.O_WRONLY)
+	if err != nil {return fail(EXIT_FAILURE, "cannot open /dev/null: %v", err)}
+	defer os.close(quiet)
+	quint: string
+	if lock, locked := veil_lock(settings.lock, false, false, true); locked {
+		defer veil_unlock(lock)
+		if check || os.is_file(veil_marker(settings)) {
+			quint, code = veil_quint(EXIT_FAILURE, installer = true)
+			if code != 0 {return code}
+			issue := veil_ready_problem(settings, quint, veil_runtime_env(settings, "/tmp"), quiet)
+			if check {
+				fmt.printfln("%s %s", "ready" if issue == "" else "not installed", settings.home)
+				veil_size(settings)
+				return 0 if issue == "" else fail(EXIT_FAILURE, "%s", issue)
+			}
+			if issue == "" {
+				fmt.printfln("ready %s", settings.home)
+				return 0
+			}
+		}
+	} else if check {
+		if !path_lexists(settings.lock) {
 			fmt.printfln("not installed %s", settings.home)
 			veil_size(settings)
 			return fail(EXIT_FAILURE, "%s", VEIL_INSTALL_HINT)
 		}
 		return fail(EXIT_FAILURE, "cannot lock %s", settings.lock)
 	}
+	// The shared lease is closed before repair. Another installer may win
+	// the exclusive lock, so veil_install checks readiness again under it.
+	lock, locked := veil_lock(settings.lock, true, true, true)
+	if !locked {return fail(EXIT_FAILURE, "cannot lock %s", settings.lock)}
 	defer veil_unlock(lock)
-	if args[0] == "clean" {return veil_clean(settings, len(args) == 2)}
-	quint, quint_code := veil_quint(EXIT_FAILURE, installer = true)
-	if quint_code != 0 {return quint_code}
-	quiet, err := os.open("/dev/null", os.O_WRONLY)
-	if err != nil {return fail(EXIT_FAILURE, "cannot open /dev/null: %v", err)}
-	defer os.close(quiet)
-	if !check {return veil_install(settings, quint, quiet)}
-	issue := veil_ready_problem(settings, quint, veil_runtime_env(settings, "/tmp"), quiet)
-	ready := issue == ""
-	fmt.printfln("%s %s", "ready" if ready else "not installed", settings.home)
-	veil_size(settings)
-	return 0 if ready else fail(EXIT_FAILURE, "%s", issue)
+	if quint == "" {
+		quint, code = veil_quint(EXIT_FAILURE, installer = true)
+		if code != 0 {return code}
+	}
+	return veil_install(settings, quint, quiet)
 }
 
 // Hold the cache while the process runs. A second pass takes the lock

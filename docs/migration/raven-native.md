@@ -90,7 +90,7 @@ Kept on purpose, although the text looks odd, because tests or projects read it:
 - `usage: shrink.py TRACE NEW_FILE [--runner BIN]`, `codegen: usage: codegen.py generate|check MANIFEST`,
   `usage: bindings.py ...`, `audit: usage: audit_axioms.py ...`.
 - `invalid build root None` from a migration: the command never passes a root.
-- `codegen` starts `quint` from PATH and ignores `RAVEN_TOOL_QUINT`. See section 12.
+- `codegen` and `check-codegen` use `RAVEN_TOOL_QUINT` when set and otherwise find `quint` on PATH.
 
 ## 4. Commands
 
@@ -340,6 +340,8 @@ file system does not support it. It never opens the destination.
 
 Two generated files cannot be replaced in one atomic step. If the process dies between the two
 renames, one is new and one is old, both complete, and `check-codegen` reports the old one.
+Codegen preserves byte-identical regular files after checking the destination. Changed files still
+go through staging, and a destination symlink keeps pointing to its original target.
 
 **Children.** Every child is waited for. Stdout and stderr are drained together through
 `os.process_exec`. A child killed by a signal is a failure with the text given in section 6.
@@ -766,8 +768,6 @@ lines named above.
 
 ## 12. Left open
 
-- `codegen` ignores `RAVEN_TOOL_QUINT`, while every other command honours it. That is kept for equality. Recommendation for
-  step 3: honour it, as a separate visible change.
 - The Python test drivers of this repository, `deps.py` and `scripts/` remain. The goal is that using `raven` needs no Python, not that
   its own test suite avoids it.
 - Linux and Windows are type checked, not run, on the development host. `renameat2` and the copy of extended attributes need a
@@ -843,6 +843,14 @@ worker, and `raven lean build` and `run`. `quint codegen`, `check-codegen`, `shr
 and `bindings` need no support file any more and work in any directory that holds their inputs, as section 2 says and
 the golden cases record. A missing manifest, or a missing trace with an explicit runner, is reported before anything
 is created.
+
+IR extraction to a file and vector generation check the output policy and managed destinations,
+including the native driver and expectations, even when the worker is current. For a linked output
+file on macOS or Linux, Raven checks both the named path and the destinations along its link chain
+before starting the worker. Read-only IR requests
+can reuse a current worker under an existing output slot. The worker fingerprint covers build flags,
+the compiler version and Odin source contents, including linked regular files on macOS and Linux.
+The standalone `ir/adv_tests` package does not affect worker freshness.
 
 ### 14.3 Projects prepared earlier
 

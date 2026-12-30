@@ -198,7 +198,7 @@ raven: needs about 5 GB of disk, git, curl and npm; takes from several minutes t
 ```
 
 `--check` changes nothing and downloads nothing. It prints `ready DIR` or `not installed DIR`, then `installation N GB, C checkers N GB, limit N GB`, all on stdout. When the directory is unusable, stderr reports the reason and the install command for the `tool veil` log (section 8).
-Exit 0: ready, also when it already was. Exit 1: failed, or with `--check` not ready. Exit 2: usage, invalid setting. While another `install` or `clean` runs both wait and say so.
+Exit 0 means ready, including an already-ready installation. Exit 1 means setup failed or `--check` found the installation unready. Exit 2 means a usage or settings error. Readiness checks share the lock with verification. A repair or cleanup takes the lock exclusively, and commands print a message when they have to wait for the lock.
 
 Run `raven veil install` once on older installations to apply the large-model build setting. The installer reuses the pinned downloads and dependency checkout. `--check` compares the installed `lakefile.lean` option and the `.raven-ready` stamp with Raven's current build setting and reports an outdated installation if either differs. The installer applies the setting under the installation lock, clears the checker and proof caches, runs both warm verdict checks, and writes the stamp. Subsequent checks build their checkers on demand. Quint's checker key hashes the library digest, compiled spec and generated Lean source. The Lake option is outside that key, so Raven invalidates the caches during the upgrade.
 
@@ -228,6 +228,7 @@ state space of this deterministic fixture.
 
 Deletes all compiled checkers and the proof modules of `--proofs` (`Quint/Cache` in the workspace and below `.lake/build`) and the leftovers of killed runs (section 6) whatever their age, with `--all` the installation too. It waits for running verifications and names what it removed. Exit 0, 1 on failure, 2 usage.
 `raven veil clean` clears damaged cache slots, including checker names occupied by files or symlinks. It removes the cache entries themselves and leaves symlink targets alone. `raven veil clean --all` and `install` replace the full installation.
+If cleanup cannot inspect a cache directory, it reports the path and OS error and exits 1. Automatic cache maintenance warns about inspection failures and preserves the verification verdict.
 
 ### `raven quint verify`
 
@@ -243,14 +244,16 @@ The automatic path ends with one of these; the last line on stdout is the result
 Nothing else goes to stdout. When Quint cannot translate the model, Raven prints Quint's message (section 7) and `raven: --backend tlc also visits every reachable state (needs Java)`. When the message contains `read each other through a definition`, it adds the edit of section 9. Raven reports source diagnostics from both verification and refutation with the original file paths. These texts are advice; no verdict depends on them.
 Before, exit 1 stood for a violation and for every error. A script that tests for 0 is not affected.
 
-### `raven quint refute SPEC NAME [--main M] [--init A] [--step A]`
+### `raven quint refute SPEC NAME`
 
-Succeeds when the invariant NAME is violated. It replaces `if ! raven quint verify ...`, which also "passes" on a typing error. NAME is a name, never an expression; any other option is exit 2.
+Succeeds when the invariant NAME is violated. It replaces `if ! raven quint verify ...`, which also "passes" on a typing error. NAME must name an invariant. Use `--main M`, `--init A` and `--step A` to select the module and actions.
 On Darwin and Linux, both automatic verification and refutation validate Veil settings before preparing the output directories or invoking Quint. Invalid settings give exit 2.
 
-1. `quint run SPEC --backend rust --invariant NAME --max-samples 20000 --max-steps 60 --seed 42 --n-threads 4 --out FILE [--main M] [--init A] [--step A]`. Raven resolves Quint 0.35.0 and prints the limits on stderr. On Darwin and Linux it runs the source snapshot. It uses the installed Rust evaluator under the shared lock when the Veil installation has its readiness marker. Without the installation Quint uses the caller's `QUINT_HOME` or `~/.quint` and can download the evaluator.
+`--seed N`, `--sim-samples N` and `--sim-steps N` set the Rust simulator's seed, sample limit and step limit. The defaults are 42, 20,000 and 60. Enter plain decimal integers without leading zeroes. The seed accepts 0 through 18,446,744,073,709,551,615. Both limits accept 1 through 9,007,199,254,740,991. Invalid values and duplicate options exit 2. `--max-steps` is reserved for bounded `verify`.
+
+1. Raven invokes Quint 0.35.0 with `quint run --backend rust` and four threads and prints the effective settings on stderr. On Darwin and Linux it runs the source snapshot. It uses the installed Rust evaluator under the shared lock when the Veil installation has its readiness marker. Without the installation Quint uses the caller's `QUINT_HOME` or `~/.quint` and can download the evaluator.
 2. On a violation with a trace, Raven compiles the selected invariant and confirms that NAME resolves to a value definition. An action, a state variable, an error or a missing trace gives no verdict. A valid trace is printed from FILE.
-3. None found: `raven: no violation in 20000 samples, which proves nothing; checking every reachable state with veil`. Then the automatic path of `verify` decides.
+3. On a simulator miss, Raven reports how many samples were searched and invokes the automatic path of `verify` to check every reachable state.
 
 | Exit | Meaning | Line on stdout |
 | --- | --- | --- |
@@ -282,7 +285,7 @@ ROOT/                                    default ~/.cache/raven/veil
 - Quint keys the workspace by its dependencies only: another Quint with the same Veil would replace the library below running checks, so the version is in the name. The platform is there for a shared volume.
 - Only Quint 0.35.0 is accepted for Veil (`VEIL_QUINT_VERSION`): sections 3 and 6 rely on its files. Another version: exit 3, with `--backend tlc` as the alternative. Windows: Quint refuses Veil there; Raven says so before doing anything.
 
-**Steps of `install`.** (1) Take the lock exclusively, before looking at anything: a `clean --all` could otherwise delete what `install` just called ready. If it is not free at once print `raven: waiting for another raven veil command`, then block. (2) Ready: print and exit 0.
+**Steps of `install`.** (1) If the lock file exists, take its shared lock and check readiness. Print `ready` and exit 0 if the marker and the tools pass the checks. (2) When the installation needs repair or the lock is absent, release any shared lock and take the lock exclusively. Recheck readiness in case another installer completed setup while this invocation waited. If a lock is busy, print `raven: waiting for another raven veil command`, then block.
 (3) Remove Quint's `veil/.setup.lock` under the exclusive Raven lock. A child installation started by Raven inherits that lock, so a leftover PID can be discarded.
 (4) Make `tools/` and `tmp/` anew; the warm model lies in `tmp/`, the working directory of all children, removed at the end. `install` works in any directory, does not call `build_paths` and never creates `.raven`. (5) `quint veil install`, output passed through.
 (6) `quint run` on the warm model, which fetches the Rust evaluator; `quint veil install` does not (E5). (7) Two real checks of the warm model with `--out`: `safe` must give `ok`, `small` must give `violation` with `violated` equal to `["small"]`. (8) Write `.raven-ready`.
@@ -321,7 +324,7 @@ The gap is the size: Quint keeps the **four** checkers used last, about 100 MB e
 - In the same step leftovers of killed runs older than one hour are deleted: `QuintVerify_*.lean`, `.lake/model_checker_builds/QuintVerify_*`, `.lake/quint_checkers/installing-*`, `.lake/model_checkers/.QuintVerify_*.tmp`, `.lake/raven-trash.*`. Veil never deletes the `.tmp` files itself; two of them held 139 MB after these experiments (E21).
 - A subsequent run also reclaims abandoned `.raven/veil.RANDOM` directories older than one hour. Active runs hold their own lease, which child processes inherit. The source snapshot is removed with the run directory.
 
-**Locking.** A Veil run holds the lock file shared, `install` and `clean` exclusively. The limit and the leftovers are handled only if the exclusive lock is free at once; otherwise a later run does it. `Quint/Cache` is not limited, since Raven never uses `--proofs` itself.
+**Locking.** A Veil run and the ready path of `install` hold the lock file shared. Installation or repair and `clean` hold it exclusively. The limit and the leftovers are handled only if the exclusive lock is free at once; otherwise a later run does it. `Quint/Cache` is not limited, since Raven never uses `--proofs` itself.
 `clean` checks under the exclusive lock whenever the lock file exists, including while the first `install` is checking the Quint version before creating the installation directory. With neither an installation directory nor a lock file, `clean` creates nothing.
 The Quint child inherits the lock, so a killed Raven cannot expose an in-progress installation or check to cleanup. The lock ends when the last process using it exits. The rest is Quint's and Veil's: a checker is put in place by a rename, equal checks at once keep the first one, and one lock per workspace lets one C build run at a time.
 
@@ -371,7 +374,7 @@ Starter steps: step 2 becomes `cmd_quint({"verify", "specs/counter.qnt", "--inva
 ```
 
 - `verify`: names of invariants that must hold in every reachable state. One part `check` with all of them, so one checker: `R quint verify M --main X --init I --step S --invariants A B`.
-- `refute`: names of invariants that must be violated. One part `refute` per name: `R quint refute M NAME --main X --init I --step S`.
+- `refute`: names of invariants that must be violated. One part `refute` per name: `R quint refute M NAME --main X --init I --step S`. An explicit model `seed` is passed to both simulation and refutation. Without a configured seed, simulation uses 12345 and refutation uses 42.
 - `invariant` selects the simulation property. Otherwise Raven uses a local `safe` unless it is listed in `refute`, then the first name in `verify` if available. With neither candidate Raven skips the simulation. An empty list, a duplicate name, a name in both lists, and an invalid name are configuration errors with exit 2.
 - `verify` held arguments of `quint verify` before. An entry that starts with `-` is now an error that names the new form. None of the projects read here has a `raven.json` yet.
 - `engine`, optional: `name` (`veil`, `tlc`, `apalache`) and a non-empty `reason`. `max_steps`, a positive integer, is required with `apalache` and refused otherwise. The `check` then runs with `--backend NAME`, for `apalache` also `--max-steps N`, after the arguments above; so by rule 2, and it passes only with exit 0. `engine` in an entry without `verify` is an error of the file, exit 2, since it would do nothing. `veil` is for a form that Raven refuses and Quint accepts. `engine` does not change `refute`.
@@ -387,7 +390,7 @@ Starter steps: step 2 becomes `cmd_quint({"verify", "specs/counter.qnt", "--inva
   ```
 
   The last part of the summary line is left out at 0.
-- Tool parts: `tool veil` (`R veil install --check`) if a `check` uses Veil; its failure blocks those checks, and its log names the install command. `tool checker` (TLC on the warm model, as today) only if a `check` uses TLC or Apalache. A `refute` needs `tool quint` only; when the simulator finds nothing it needs Veil itself and says so.
+- Tool parts: `tool veil` (`R veil install --check`) if a `check` uses Veil. Its failure blocks those checks and its log names the install command. `tool tlc` and `tool apalache` warm their own requested Java backends. A failure blocks checks for that backend. A `refute` needs `tool quint` and requests Veil itself when the simulator finds nothing.
 
 `raven init` and `raven init --verify` write no engine and no Java anywhere, and their output stays byte-equal. The starter template lives in another repository; the list for it: remove `java`, add `raven veil install` to the setup text.
 
@@ -529,6 +532,8 @@ Not measured: Linux, hosted CI, a full download, a moved ROOT, memory of paralle
 V6 cache selection: order, limit, the 10 minutes, dates already ahead, `installing-*` neither held nor counted, each kind of leftover older and younger than one hour, a directory that vanishes. V7 settings: relative path, each forbidden character, a link with a plain name to a directory with a space, zero, a word for a number.
 
 `tests/veil_cli.py`, with a fake `quint` that records arguments and environment and takes part in a rendezvous through files:
+
+Run the driver without arguments for all cases or pass case names to run a subset. Any unknown name causes exit 2 before fixture setup, including when valid names are also present.
 
 - V8 a missing Veil: exit 3, the message, no download. `install --check` leaves a snapshot of ROOT unchanged and, if not ready, names the install command on stderr; `install` in an empty directory leaves it empty. An `elan` that is not executable is not ready.
 - V9 four `install` at once: one runs `veil install`, all exit 0. Installation clears a leftover `.setup.lock`, including one bearing an unrelated live PID.

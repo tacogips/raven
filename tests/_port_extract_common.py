@@ -51,9 +51,20 @@ def say(message: str) -> None:
 
 
 def phases_from(env_name: str, default: str, argv: list[str] | None = None) -> set[str]:
+    """Select known phases, preferring positional arguments over the environment."""
+    if argv is None:
+        argv = sys.argv[1:]
     if argv:
-        return set(argv)
-    return set(os.environ.get(env_name, default).split(","))
+        selected = set(argv)
+        source = "arguments"
+    else:
+        selected = set(os.environ.get(env_name, default).split(","))
+        source = env_name
+    invalid = selected - set(default.split(","))
+    if invalid:
+        names = ", ".join(repr(name) for name in sorted(invalid))
+        fail(f"invalid phase selection in {source}: {names}; known phases: {default}")
+    return selected
 
 
 def replace_once(src: str | Path, dst: str | Path, old: str, new: str, what: str = "mutation") -> None:

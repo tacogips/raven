@@ -18,7 +18,7 @@ Options :: struct {
 parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
  o.seed = 1
  o.count = 24
- for i := 0; i < len(argv); i += 1 {
+ arguments: for i := 0; i < len(argv); i += 1 {
   a := argv[i]
   switch a {
   case "--checked": o.checked = true
@@ -32,7 +32,15 @@ parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
    eq := strings.index_byte(v, '=')
    if eq <= 0 || strings.has_prefix(v, "-") {return o, fmt.aprintf("--quint-bound needs PROC=K with K > 0, got %s", v)}
    n, ok := strconv.parse_u64(v[eq+1:]); if !ok || n == 0 {return o, fmt.aprintf("--quint-bound needs PROC=K with K > 0, got %s", v)}
-   append(&o.bounds, Bound{v[:eq], n})
+   name := v[:eq]
+   for bound in o.bounds {
+    if bound.name != name {continue}
+    if bound.limit != n {
+     return o, fmt.aprintf("--quint-bound: conflicting limits for %s: %d and %d", name, bound.limit, n)
+    }
+    continue arguments
+   }
+   append(&o.bounds, Bound{name, n})
   case "-o", "--module", "--import", "--seed", "--count", "--native", "--native-import":
    if i+1 >= len(argv) || argv[i+1] == "" || strings.has_prefix(argv[i+1], "-") {return o, fmt.aprintf("%s needs a value", a)}
    i += 1

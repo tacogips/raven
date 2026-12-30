@@ -481,8 +481,8 @@ CASES = [
     case("L40", "lean", "build", cfg={"lean_c": TWO_INIT}),
     case("L41", "lean", "build", cfg={"lean_c": "  LEAN_EXPORT lean_object* initialize_X(uint8_t builtin) {\n"}),
     case("L42", "lean", "build", cfg={"lean_c": "LEAN_EXPORT lean_object* initialize_X(uint8_t builtin, lean_object* w) {\nint y;\n"}),
-    case("L43", "lean", "build", cfg={"exit": {"lean -DwarningAsError=true -c": 2}}),
-    case("L44", "lean", "build", cfg={"audit_exit": {"exports": 5}}),
+    case("L43", "lean", "build", cfg={"c_exit": 2}),
+    case("L44", "lean", "build", cfg={"audit_exit": {"bindings": 5}}),
     case("L45", "lean", "build", cfg={"exports": OTHER["exports"]}),
     case("L46", "lean", "build", cfg={"exit": {"cc": 7}}),
     case("L47", "lean", "build", cfg={"exit": {"odin build": 8}}),
@@ -606,6 +606,12 @@ def differential(lab: Lab) -> None:
                     args[-1] = args[-1].removesuffix(".dylib") + ".so"
         if (rc, calls) != (new.rc, new.log):
             diffs.append(f"expected {rc}, {calls!r}, got {new.rc}, {new.log!r}")
+        if c["id"] in {"L43", "L44"}:
+            unpublished = {".raven/raven.c", ".raven/raven.exports.json"}
+            for result in (old, new):
+                published = unpublished.intersection(result.files)
+                if published:
+                    diffs.append(f"failed build published {sorted(published)!r}")
         if not diffs:
             record("pass", c["id"], f"{describe(c)} -> exit {new.rc}, {len(new.log)} tool calls")
         else:

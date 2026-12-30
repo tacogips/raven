@@ -1,4 +1,5 @@
-"""Exercise real simulations inside and outside private builds runs."""
+"""Exercise real simulations with and without a consumer inside private builds runs."""
+from itertools import product
 import os
 from pathlib import Path
 import re
@@ -8,8 +9,8 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-RAVEN = ROOT / 'bin/raven'
-with tempfile.TemporaryDirectory(prefix='simulate ', dir=os.environ.get('TMPDIR')) as tmp:
+RAVEN = Path(os.environ.get('RAVEN_TEST_BINARY', ROOT / 'bin/raven')).resolve()
+with tempfile.TemporaryDirectory(prefix='simulate ', dir=os.environ.get('RAVEN_RUN_DIR', ROOT / '.raven')) as tmp:
     base = Path(tmp).resolve()
     checkout = base / 'checkout'
     checkout.mkdir()
@@ -35,21 +36,40 @@ with tempfile.TemporaryDirectory(prefix='simulate ', dir=os.environ.get('TMPDIR'
     def paths(result):
         assert result.returncode == 0, result.stderr
         return re.findall(r'ITF directory (.*?) \(seed ', result.stdout)
-    program = '''import json, os, pathlib, re, subprocess, sys
+    (checkout / 'inspect traces.py').write_text('''import json, os, pathlib, sys
+d = pathlib.Path(os.environ['RAVEN_TRACE_DIR'])
+assert d.is_absolute() and list(d.iterdir()) == [d / '0.itf.json']
+assert json.loads((d / '0.itf.json').read_text())['states']
+assert len(sys.argv) == 4 and sys.argv[1:3] == ['spaced argument', '--after-simulate']
+print('consumed ' + str(d))
+sys.exit(int(sys.argv[3]))
+''')
+    program = r'''import json, os, pathlib, re, subprocess, sys
 p = pathlib.Path(os.environ['RAVEN_RUN_DIR'])
+parent = p.parent if os.environ.get('RAVEN_QUINT_KEEP_ALL') == '1' else p
+status = int(sys.argv[2])
+consumer = sys.argv[3] == 'consumer'
 seen = []
-for _ in range(2):
- r = subprocess.run([sys.argv[1], 'quint', 'simulate', 'specs/counter.qnt', 'safe', '1', '2'], text=True, capture_output=True)
- assert r.returncode == 0, r.stderr
- d = pathlib.Path(re.search(r'ITF directory (.*?) \\(seed ', r.stdout).group(1))
- assert d.resolve().parent == p and list(d.glob('*.itf.json'))
+for outcome in (0, status):
+ args = [sys.argv[1], 'quint', 'simulate', 'specs/counter.qnt', 'safe', '1', '2']
+ if consumer:
+  args += ['--after-simulate', sys.executable, 'inspect traces.py', 'spaced argument',
+           '--after-simulate', str(outcome)]
+ expected = outcome if consumer else 0
+ r = subprocess.run(args, text=True, capture_output=True)
+ assert r.returncode == expected, (r.stdout, r.stderr)
+ announcement = r.stdout.splitlines()[0]
+ d = pathlib.Path(re.fullmatch(r'ITF directory (.*?) \(seed 42\)', announcement).group(1))
+ assert d.resolve().parent == parent and list(d.glob('*.itf.json'))
+ if consumer:
+  assert r.stdout.splitlines()[-1] == 'consumed ' + str(d.resolve()), r.stdout
  seen.append(str(d)); print(d, flush=True)
 assert len(set(seen)) == 2
 for name in seen:
  files = list(pathlib.Path(name).glob('*.itf.json'))
  assert files
  for f in files: json.loads(f.read_text())
-sys.exit(int(sys.argv[2]))
+sys.exit(status)
 '''
     # A valid but unwritable managed root must fail instead of using a sibling.
     blocked = output / 'run.2222222222222222'
@@ -63,9 +83,9 @@ sys.exit(int(sys.argv[2]))
             assert set(output.glob('traces.*')) == before
     finally:
         blocked.chmod(0o700)
-    for status, keep in [(0, False), (23, False), (0, True)]:
+    for form, (status, keep) in product(('plain', 'consumer'), [(0, False), (23, False), (0, True)]):
         before_standalone = set(output.glob('traces.*'))
-        result = invoke(['builds', 'run', '--', sys.executable, '-c', program, str(RAVEN), str(status)], {'RAVEN_KEEP_TEST_SCRATCH': '1' if keep else '0'})
+        result = invoke(['builds', 'run', '--', sys.executable, '-c', program, str(RAVEN), str(status), form], {'RAVEN_KEEP_TEST_SCRATCH': '1' if keep else '0'})
         assert result.returncode == status, result.stderr
         assert set(output.glob('traces.*')) == before_standalone
         dirs = [checkout / line for line in result.stdout.splitlines() if line.startswith('.raven/run.')]
@@ -81,23 +101,11 @@ sys.exit(int(sys.argv[2]))
                     __import__('json').loads(f.read_text())
     standalone = paths(invoke(['quint', 'simulate', 'specs/counter.qnt', 'safe', '1', '2']))
     assert len(standalone) == 1 and (checkout / standalone[0]).is_dir()
-    keep_program = r'''import pathlib, re, subprocess, sys
-seen = []
-for _ in range(2):
- r = subprocess.run([sys.argv[1], 'quint', 'simulate', 'specs/counter.qnt', 'safe', '1', '2'], text=True, capture_output=True)
- assert r.returncode == 0, r.stderr
- d = pathlib.Path(re.search(r'ITF directory (.*?) \(seed ', r.stdout).group(1))
- assert d.parent == pathlib.Path('.raven') and list(d.glob('*.itf.json'))
- seen.append(d)
-assert len(set(seen)) == 2
-for d in seen:
- assert list(d.glob('*.itf.json'))
- print(d)
-'''
-    kept = invoke(['builds', 'run', '--', sys.executable, '-c', keep_program, str(RAVEN)], {'RAVEN_QUINT_KEEP_ALL': '1'})
-    assert kept.returncode == 0, kept.stderr
-    kept_dirs = [checkout / line for line in kept.stdout.splitlines()]
-    assert len(kept_dirs) == 2 and all(list(d.glob('*.itf.json')) for d in kept_dirs)
+    for form in ('plain', 'consumer'):
+        kept = invoke(['builds', 'run', '--', sys.executable, '-c', program, str(RAVEN), '0', form], {'RAVEN_QUINT_KEEP_ALL': '1'})
+        assert kept.returncode == 0, kept.stderr
+        kept_dirs = [checkout / line for line in kept.stdout.splitlines()]
+        assert len(kept_dirs) == 2 and all(d.parent == checkout / '.raven' and list(d.glob('*.itf.json')) for d in kept_dirs)
     alias = base / 'alias'
     alias.symlink_to(output, target_is_directory=True)
     linked = output / 'run.1111111111111111'

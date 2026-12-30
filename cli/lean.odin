@@ -295,15 +295,29 @@ set_lean_path :: proc(olean_dir: string) {
 	os.set_env("LEAN_PATH", fmt.aprintf("%s%c%s", olean_dir, PATH_SEP, lean_path) if lean_path != "" else olean_dir)
 }
 
+lean_operands_valid :: proc(args: []string, max_operands: int) -> bool {
+	if len(args) > max_operands {return false}
+	for arg in args {
+		if strings.has_prefix(arg, "-") {return false}
+	}
+	return true
+}
+
 cmd_lean :: proc(args: []string) -> int {
 	command := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
 	switch command {
 	case "audit-file":
-		if code := use_mise_lean(); code != 0 {return code}
 		operand :: proc(args: []string, i: int) -> string {return args[i] if i < len(args) else ""}
-		return audit_file(operand(rest, 0), operand(rest, 1), operand(rest, 2))
+		mode := operand(rest, 0)
+		if !lean_operands_valid(rest, 3 if mode == "exports" else 2) {
+			return fail(EXIT_USAGE, "invalid lean audit-file operands; see raven lean --help")
+		}
+		return audit_file(mode, operand(rest, 1), operand(rest, 2), select_tool = true)
 	case "bindings-file":
+		if !lean_operands_valid(rest, 4) {
+			return fail(EXIT_USAGE, "invalid lean bindings-file operands; see raven lean --help")
+		}
 		text, code := bindings_text(rest)
 		if code == 0 {return write_stdout(text)}
 		return code
@@ -320,6 +334,12 @@ cmd_lean :: proc(args: []string) -> int {
 	}
 	check_bindings := command == "bindings" && len(rest) > 0 && rest[0] == "--check"
 	if check_bindings {rest = rest[1:]}
+	if command == "bindings" && !check_bindings && len(rest) == 2 && lean_operands_valid(rest, 2) {
+		return fail(EXIT_USAGE, "use raven lean bindings FILE; pass the Odin package directory to raven lean build or raven lean run")
+	}
+	if !lean_operands_valid(rest, 2 if command == "build" || command == "run" else 1) {
+		return fail(EXIT_USAGE, "invalid lean %s operands; see raven lean --help", command)
+	}
 	file := rest[0] if len(rest) > 0 && rest[0] != "" else "proofs/Verified.lean"
 	if !os.is_file(file) {
 		fmt.eprintfln("No such Lean file: %s", file)
@@ -444,6 +464,19 @@ cmd_lean :: proc(args: []string) -> int {
 		fmt.eprintfln("Use a relative module path with alphanumeric names: %s", file)
 		return EXIT_USAGE
 	}
+	// Match the module name Lean previously inferred for C generation, including
+	// the physical spelling of symlink targets and the root of Raven's output.
+	source_root := location.dir if in_output else absolute(".")
+	root, root_ok := lean_real_path(source_root)
+	if !root_ok || !canonical_ok || !lean_inside(canonical, root) {
+		return fail(EXIT_USAGE, "%s is not a Lean source under %s", file, source_root)
+	}
+	source_rel := canonical[len(join_path(root, "")):]
+	lib := env_or("RAVEN_LEAN_LIB", "raven")
+	package_name := env_or("RAVEN_LEAN_PACKAGE", "lean_odin")
+	if !is_package_name(package_name) || !is_library_name(lib) {
+		return fail(EXIT_USAGE, "Invalid Odin package or library name")
+	}
 
 	// Locate runtime sources before preparing output.
 	runtime_c := ""
@@ -462,8 +495,6 @@ cmd_lean :: proc(args: []string) -> int {
 	out := env_or("RAVEN_LEAN_OUT", storage.dir)
 	if !explicit_out {ctx.olean_dir = join_path(storage.dir, "olean")}
 	set_lean_path(ctx.olean_dir)
-	lib := env_or("RAVEN_LEAN_LIB", "raven")
-	package_name := env_or("RAVEN_LEAN_PACKAGE", "lean_odin")
 	checked_in := env_or("RAVEN_LEAN_BINDINGS", "lean-odin/lean.odin")
 	if !mkdir_p(out) {
 		return fail(EXIT_FAILURE, "cannot create %s", out)
@@ -471,27 +502,60 @@ cmd_lean :: proc(args: []string) -> int {
 	c_file := join_path(out, fmt.aprintf("%s.c", lib))
 	exports := join_path(out, fmt.aprintf("%s.exports.json", lib))
 	bindings := join_path(out, fmt.aprintf("%s.odin", lib))
+	out_abs := absolute(out)
+	ext := "dylib" when ODIN_OS == .Darwin else "so"
+	library := join_path(out_abs, fmt.aprintf("lib%s.%s", lib, ext))
+	bin := env_or("RAVEN_LEAN_BIN", join_path(out, "app"))
+	native_locks: [dynamic]Veil_Lock
+	defer for lock in native_locks {veil_unlock(lock)}
+	when ODIN_OS != .Windows {
+		if command != "bindings" {
+			// Keep both artifacts owned through execution, even if a caller places
+			// its executable outside the library directory.
+			for path in ([]string{library, absolute(bin)}) {
+				lock, locked := veil_lock(strings.concatenate({path, ".raven.lock"}), true, true, false)
+				if !locked {return fail(EXIT_FAILURE, "cannot reserve native Lean output %s; check its directory or use separate RAVEN_LEAN_OUT and RAVEN_LEAN_BIN paths", path)}
+				append(&native_locks, lock)
+			}
+		}
+	}
 
-	// The proofs must hold before anything is generated from them.
-	if code := run({"lean", "-DwarningAsError=true", file}); code != 0 {
+	directory, dir_code := audit_directory()
+	if dir_code != 0 {return dir_code}
+	defer os.remove_all(directory)
+	snapshot_root := join_path(directory, "source")
+	snapshot := join_path(snapshot_root, source_rel)
+	if err := make_directories(dirname(snapshot)); err.kind != "" {return report_uncaught(err)}
+	audit_root := join_path(directory, "audit")
+	if err := make_directories(audit_root); err.kind != "" {return report_uncaught(err)}
+	content, read_err := read_file(canonical)
+	if read_err.kind != "" {return report_uncaught(read_err)}
+	if err := publish_files({{snapshot, string(content)}}); err.kind != "" {return report_uncaught(err)}
+
+	value, audit_code := audit_compile(audit_root, snapshot_root, snapshot, file, "bindings")
+	if audit_code != 0 {return audit_code}
+	table, result_code := validate_audit(value, "bindings", file)
+	if result_code != 0 {return result_code}
+	exports_text := audit_exports_text(table)
+	if err := encode_error(exports_text); err.kind != "" {return report_uncaught(err)}
+
+	// Keep the C input to the ABI check and native linker private until both
+	// consumers finish. Published artifacts can be replaced by another run.
+	private_c := join_path(directory, basename(c_file))
+	if code := run({"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", snapshot_root), "-c", private_c, snapshot}); code != 0 {
 		return code
 	}
-	if code := audit_file("axioms", file, ""); code != 0 {
-		return code
+	c_bytes, c_err := read_file(private_c)
+	if c_err.kind != "" {return report_uncaught(c_err)}
+	c_text, decode_err := decode_output(c_bytes)
+	if decode_err.kind != "" {return report_uncaught(decode_err)}
+	generated, render_err, render_ok := bindings_render(c_text, table, c_file, exports, package_name, lib)
+	if !render_ok {
+		write_stderr(strings.concatenate({render_err, "\n"}))
+		return EXIT_FAILURE
 	}
-	if code := audit_file("exports", file, exports); code != 0 {
-		return code
-	}
-	compile := []string{"lean", "-DwarningAsError=true", "-c", c_file, file}
-	if in_output {
-		compile = {"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", storage.dir), "-c", c_file, file}
-	}
-	if code := run(compile); code != 0 {
-		return code
-	}
-	generated, generated_code := bindings_text({c_file, exports, package_name, lib})
-	if generated_code != 0 {
-		return generated_code
+	if err := publish_files({{c_file, string(c_bytes)}, {exports, exports_text}}); err.kind != "" {
+		return report_uncaught(err)
 	}
 	if check_bindings {
 		if same_bindings_text(checked_in, out, basename(bindings), generated) {return 0}
@@ -518,7 +582,6 @@ cmd_lean :: proc(args: []string) -> int {
 	}
 
 	// The module initializer must be unique in the generated C.
-	c_text, _ := read_text(c_file)
 	init_name := ""
 	matches := 0
 	INIT_PREFIX :: "LEAN_EXPORT lean_object* initialize_"
@@ -553,8 +616,6 @@ cmd_lean :: proc(args: []string) -> int {
 		return fail(EXIT_FAILURE, "`lean --print-prefix` failed")
 	}
 	lean_lib := fmt.aprintf("%s/lib/lean", prefix)
-	ext := "dylib" when ODIN_OS == .Darwin else "so"
-	out_abs := absolute(out)
 	cc := make([dynamic]string)
 	append(
 		&cc,
@@ -564,7 +625,7 @@ cmd_lean :: proc(args: []string) -> int {
 		"-fPIC",
 		fmt.aprintf("-DRAVEN_MODULE=%s", init_name),
 		fmt.aprintf("-DRAVEN_LIB=%s", lib),
-		c_file,
+		private_c,
 		runtime_c,
 		fmt.aprintf("-L%s", lean_lib),
 		"-lleanshared",
@@ -576,13 +637,12 @@ cmd_lean :: proc(args: []string) -> int {
 	when ODIN_OS != .Darwin {
 		append(&cc, "-Wl,-Bsymbolic")
 	}
-	append(&cc, "-o", join_path(out_abs, fmt.aprintf("lib%s.%s", lib, ext)))
+	append(&cc, "-o", library)
 	if code := run(cc[:]); code != 0 {
 		return code
 	}
 
 	package_dir := rest[1] if len(rest) > 1 && rest[1] != "" else "src"
-	bin := env_or("RAVEN_LEAN_BIN", join_path(out, "app"))
 	// The quotes are part of the linker flag text: odin hands it to the system linker command.
 	linker := fmt.aprintf("-extra-linker-flags:-L\"%s\" -Wl,-rpath,\"%s\"", out_abs, out_abs)
 	if code := run({"odin", "build", package_dir, fmt.aprintf("-out:%s", bin), linker}); code != 0 {

@@ -53,7 +53,7 @@ odin test replay -out:"$output/replay-tests"
 | `RAVEN_BUILD_ROOT` | Parent directory override for Raven output across checkouts |
 | `RAVEN_OUTPUT_DIR` | Absolute path Raven gives its children for durable output in the current checkout |
 | `RAVEN_RUN_DIR` | Absolute path of the private directory for a `raven builds run` child |
-| `RAVEN_TRACE_DIR` | Absolute path of the trace corpus for a `quint test --after-replay` child |
+| `RAVEN_TRACE_DIR` | Absolute path of the trace corpus for a `quint simulate --after-simulate` or `quint test --after-replay` child |
 
 With no explicit policy, an existing live link remains pinned when HOME
 changes. A script that changes HOME can capture the output first or set
@@ -161,7 +161,14 @@ Without `raven.json` and without arguments the four starter steps run as before
 
 Models are normally simulated 1000 times with 60 steps and seed 12345.
 `verify` lists the invariants to check together. `refute` lists the invariants
-that must have a counterexample. `raven verify --list` shows the engine for
+that must have a counterexample. A model's explicit `seed` applies to both
+simulation and refutation. Without it, refutation uses seed 42.
+Selecting a replay also selects freshness checks for its discovered local
+decoder and Lean bindings. Quint models and decoder manifests require fresh
+directly imported extractions, including imports through directory aliases or
+with alternate casing on case-insensitive filesystems. Lean proofs and
+definitions likewise require fresh directly imported Lean extractions.
+`raven verify --list` shows the engine for
 each check and counts the checks that require Java. Imports can supply the
 configured init, step or invariant. An engine override belongs to the check
 and requires a reason, for example
@@ -180,7 +187,10 @@ Project verification covers the parts discovered from the formal sources.
 | `raven quint verify MODEL --backend veil …` | Quint's Veil options, with Raven's pinned installation and without Raven's definedness check |
 | `raven quint refute MODEL neverFull` | Rust searches 20,000 samples of 60 steps with seed 42. Veil checks exhaustively if the simulator finds no violation |
 
-The automatic path accepts `--main`, `--init`, `--step`, `--invariant` and
+For refutation, `--seed N`, `--sim-samples N` and `--sim-steps N` set the
+simulator search. `--max-steps` belongs to verification.
+
+The automatic verification path accepts `--main`, `--init`, `--step`, `--invariant` and
 `--invariants`. `--max-steps` selects Apalache. Other options such as
 `--temporal`, `--inductive-invariant`, `--tlc-config` and `--out` require
 an explicit `--backend veil|tlc|apalache`. Use named invariants and actions.
@@ -405,6 +415,13 @@ check that source mutations invalidate specific proofs. The Lean kernel checks
 the extracted definitions and theorems. Equivalence to native Odin depends on
 the translation, compiler and runtime.
 
+Extraction records ordinary in-project sources with their on-disk spelling
+relative to the checkout and preserves symlinks used to select a source.
+Native vector generation rejects overlapping output names before publishing
+artifacts. Equal repeated Quint bounds collapse into one entry. Conflicting
+bounds fail before extraction.
+See [extraction metadata and output files](docs/migration/ir-extraction.md).
+
 ## Quint to Odin
 
 ```text
@@ -416,8 +433,9 @@ raven-quint test specs/counter.qnt safe 10 30 42
 
 The standalone Quint CLI ships with its runtime. Simulation and test use the
 Rust evaluator. The last three arguments select trace count, step bound and
-seed. Each run prints a fresh directory. Successful `test` runs remove their
-trace files and their empty directory after replay when cleanup checks pass. Set
+seed. `check` accepts at most one specification. Each trace run prints a fresh
+directory. Successful `test` runs remove their trace files and empty directory
+after replay when cleanup checks pass. Set
 `RAVEN_QUINT_KEEP_ALL=1` to retain them. The printed directory locates retained
 failed or incomplete test evidence. Simulation traces are retained. Cleanup
 can also skip a successful run when its inventory or ownership is uncertain.
@@ -450,22 +468,35 @@ odin build examples/kv_lease -out:.raven/kv_lease
 ```
 
 The generator reads `quint typecheck --out` and writes typed `Expected` and
-`Action` structs/unions plus decoders. Bind them in a `q.Driver` (see
-examples/kv_lease and examples/counter_declarative) and call `q.run_cli`.
+`Action` structs/unions plus decoders. It honors `RAVEN_TOOL_QUINT` and preserves
+existing regular decoder files when their contents match. Bind them in a
+`q.Driver` (see examples/kv_lease and examples/counter_declarative) and call
+`q.run_cli`.
 Failures name the step, action, kind (DECODE, ACTION_REJECTED, STATE_MISMATCH)
 and each differing field. Boundary: offline replay of sequential traces; no
 polymorphic types, operators in state, or temporal monitors; generated code
 and decoders are trusted translators checked by mutation tests, not proofs.
 Mutants: `-define:RAVEN_COUNTER_CAP=11` and `-define:RAVEN_KV_KEEP_EXPIRED=true`.
 
+Direct replay borrows caller-owned traces and uses private temporary storage for
+callbacks. Returned failures own their diagnostic fields. See [replay allocation
+ownership](docs/migration/replay-ownership.md).
+
 ## Lean to Odin
 
 ```text
 raven-lean prove proofs/Verified.lean    # warnings are errors, then the axiom audit
 raven-lean bindings                      # regenerate lean-odin/lean.odin
+raven-lean bindings --check              # compare with checked-in bindings
 raven-lean build                         # bindings must be current
 raven-lean run                           # edge values for every export
 ```
+
+Bindings, build, and run audit a single captured Lean source and generate C
+from those same bytes. A native build checks that the checked-in bindings match
+both the audited export types and the C prototypes. For an explicit Odin
+package, pass it to `build FILE ODIN_PACKAGE` or `run FILE ODIN_PACKAGE`.
+See [Lean drivers](docs/migration/lean-drivers.md#lean-bindings-and-native-builds).
 
 `proofs/Verified.lean` exports six functions, each with a theorem over the
 full input range: `raven_clamp` (UInt32), `raven_saturating_add_i32` (Int32,
@@ -626,8 +657,8 @@ against deliberately weakened proofs and changed implementations.
 
 To generate a driver for a supported advanced module, pass both
 `--native PREFIX` and `--native-import COLLECTION:PACKAGE` to
-`raven-ir quint-vectors` or `raven-ir lean-vectors`. The additional outputs
-are `PREFIX.odin` and `PREFIX.expected`. A compiled driver accepts `all`
+`raven-ir quint-vectors` or `raven-ir lean-vectors`. Choose a vector output
+path distinct from `PREFIX.odin` and `PREFIX.expected`. A compiled driver accepts `all`
 for in-domain calls or an individual vector number.
 
 ### Checking Raven itself
@@ -755,6 +786,8 @@ and retains it on failure or when `RAVEN_KEEP_TEST_SCRATCH=1`.
 Successful test suites remove their private scratch directory after closing their logs. Failed or interrupted runs retain their scratch for inspection; set `RAVEN_KEEP_TEST_SCRATCH=1` to retain successful runs too. Older scratch directories are not removed.
 
 After a successful full replay, `raven quint test --after-replay PROGRAM [ARG...]` runs the program synchronously with `RAVEN_TRACE_DIR` set to the absolute trace directory. A failed consumer retains the traces and returns its exit status; successful cleanup still respects `RAVEN_QUINT_KEEP_ALL=1` and evidence checks.
+
+After a successful simulation, `raven quint simulate --after-simulate PROGRAM [ARG...]` runs the program with the same environment once Raven has verified trace ownership and inventory. The consumer runs synchronously. Its failure status passes through and Raven retains the traces. See [simulation consumers](docs/migration/custom-replay.md).
 
 Inside `raven builds run`, Quint simulation traces remain available until the outer command exits and are removed on success. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain the run, or `RAVEN_QUINT_KEEP_ALL=1` to retain simulation traces separately. Standalone simulations retain their traces.
 

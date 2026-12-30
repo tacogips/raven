@@ -2,6 +2,8 @@
 
 Review of the actual implementation against `AGENTS.md`, `impl-plans/scope.md`, `impl-plans/roadmap.md`, and `impl-plans/parity.md`. No implementation files were modified. All soundness findings below were reproduced against the real host toolchain (Odin `dev-2026-12`, Quint `0.35.0`, Lean `4.36.0`, `bin/raven-ir`, `bin/raven-quint`, `bin/raven-lean`) with complete foreground logs preserved under `.raven/neon-review/`.
 
+The observations and reproductions describe the original review. Inline line numbers also refer to that review. Source links use the [earliest committed snapshot](https://github.com/tacogips/raven/tree/111b500e84aa6629661d85524299625d313fa2a8), which already incorporates some fixes.
+
 ## 1. Scope & Parity Compliance Summary
 
 | Scope / Parity Area | Status | Notes |
@@ -22,7 +24,7 @@ Review of the actual implementation against `AGENTS.md`, `impl-plans/scope.md`, 
 
 ### R1 [CRITICAL] Incomplete slice-mutation classification causes silent mutation drops and aliasing/short-circuit bypasses
 
-**Where**: [ir/frontend.odin](file:///Users/taco/gits/tacogips/raven/ir/frontend.odin#L429-L434), [ir/borrow.odin](file:///Users/taco/gits/tacogips/raven/ir/borrow.odin#L1215-L1249), [ir/advanced.odin](file:///Users/taco/gits/tacogips/raven/ir/advanced.odin#L805-L888).
+**Where**: [ir/frontend.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/frontend.odin#L429-L434), [ir/borrow.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/borrow.odin#L1251-L1285), [ir/advanced.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/advanced.odin#L805-L888).
 
 **Root cause**:
 1. **Scoped borrows of slice elements (`p := &xs[0]; p^ = 42`)**: `classify_borrow_slices`, `classify_slice_mutation`, and `finalize_param_modes` all run *before* `check_borrows` inserts `Borrow_Writeback`, and `mark_slice_borrows` ignores `p.borrows` / `Borrow_Writeback`.
@@ -49,7 +51,7 @@ Review of the actual implementation against `AGENTS.md`, `impl-plans/scope.md`, 
 
 ### R2 [CRITICAL] `Return_Stmt` emits `Borrow_Writeback` before evaluating the return expression, dropping mutations
 
-**Where**: [ir/borrow.odin](file:///Users/taco/gits/tacogips/raven/ir/borrow.odin#L1063-L1069).
+**Where**: [ir/borrow.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/borrow.odin#L1085-L1105).
 
 **Root cause**:
 ```odin
@@ -72,7 +74,7 @@ When `return` evaluates a slice-mutating call rooted at an active scoped borrow 
 
 ### R3 [CRITICAL] Lean axiom/definition audit accepts `unsafe def` and misses `@[implemented_by]` / `@[extern]` / `@[csimp]` in imported modules
 
-**Where**: [lean-odin/Audit.lean](file:///Users/taco/gits/tacogips/raven/lean-odin/Audit.lean#L49-L80), [cli/lean.odin](file:///Users/taco/gits/tacogips/raven/cli/lean.odin#L234-L250), [cli/lean.odin](file:///Users/taco/gits/tacogips/raven/cli/lean.odin#L301-L318).
+**Where**: [lean-odin/Audit.lean](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/lean-odin/Audit.lean#L49-L96), [cli/lean.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/cli/lean.odin#L234-L250), [cli/lean.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/cli/lean.odin#L301-L318).
 
 **Root cause**:
 1. **`unsafe def` not rejected**: `Audit.lean` iterates `md.constants` checking `.axiomInfo`, `collectAxioms`, `getImplementedBy?`, `isExtern`, and `CSimp`, but never checks `info.isUnsafe`. `Kernel.Environment.replay` replays declarations into the kernel environment without rejecting `unsafe` declarations.
@@ -91,7 +93,7 @@ When `return` evaluates a slice-mutating call rooted at an active scoped borrow 
 
 ### R4 [HIGH] Advanced Quint extraction (`ir/emit_quint.odin`) diverges from IR eval, Lean, and native Odin in 4 places
 
-**Where**: [ir/emit_quint.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_quint.odin#L593-L597), [ir/emit_quint.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_quint.odin#L627-L640), [ir/emit_quint.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_quint.odin#L1436-L1479).
+**Where**: [ir/emit_quint.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_quint.odin#L596-L601), [ir/emit_quint.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_quint.odin#L627-L640), [ir/emit_quint.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_quint.odin#L1441-L1497).
 
 **Root cause** (all four correspond to `fable-advanced` fixes applied to `eval.odin` and `emit_lean_adv.odin` but omitted in `emit_quint.odin`):
 1. **`Struct_Lit.order` ignored (line 631, F4)**: Iterates `n.fields` in declaration order instead of source order `n.order[k]`. For `Pair{b = bump(x[:]), a = x[0]}`, Native Odin, IR eval, and Lean return `{a = 99, b = 7}`, while Quint returns `{a = 1, b = 7}` (wrong value; also wrong fault precedence when two fields fault).
@@ -115,7 +117,7 @@ When `return` evaluates a slice-mutating call rooted at an active scoped borrow 
 
 ### R5 [HIGH] Advanced Lean emitter (`ir/emit_lean_adv.odin`) missed `fix-lean.md` name-hygiene fixes, causing silent shadowing and compile errors
 
-**Where**: [ir/emit_lean_adv.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_lean_adv.odin#L462), [ir/emit_lean_adv.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_lean_adv.odin#L1756-L1780), [ir/emit_lean_adv.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_lean_adv.odin#L1841), [ir/emit_lean_adv.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_lean_adv.odin#L2041-L2055).
+**Where**: [ir/emit_lean_adv.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_lean_adv.odin#L459-L464), [ir/emit_lean_adv.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_lean_adv.odin#L1756-L1780), [ir/emit_lean_adv.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_lean_adv.odin#L1833-L1838), [ir/emit_lean_adv.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_lean_adv.odin#L2035-L2042).
 
 **Root cause**: Fixes F1–F4, F9, F10, and F12 from `impl-plans/fix-lean.md` were applied to core `ir/emit_lean.odin` only, not to `ir/emit_lean_adv.odin`:
 1. **Silent parameter shadowing (F3)**: `la_prepare_proc` renames a colliding local only once (`if name in used_names { name = fmt.aprintf("%s_%d", name, loc.id) }`) without checking whether `<name>_<id>` is already in `used_names` (or is a parameter).
@@ -134,7 +136,7 @@ When `return` evaluates a slice-mutating call rooted at an active scoped borrow 
 
 ### R6 [HIGH] `range_bound_stable` accepts slice-mutating calls in the upper bound of `for i in lo ..< hi`
 
-**Where**: [ir/advanced.odin](file:///Users/taco/gits/tacogips/raven/ir/advanced.odin#L603-L609).
+**Where**: [ir/advanced.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/advanced.odin#L603-L609).
 
 **Root cause**: To fix F1 from `fable-advanced`, `lower_range` rejects a non-constant upper bound `hi` when the loop body can mutate something `hi` reads. However, `range_bound_stable` accepts `case Call` whenever the *body* does not write the call's arguments—ignoring that the call inside `hi` itself can mutate a slice! Because native Odin re-evaluates `hi` before every iteration (including the final false check), `for i in u32(0) ..< bump_hi(a[:])` calls `bump_hi` 4 times in native Odin, whereas IR eval, Quint, and Lean freeze `_hi` once and call `bump_hi` only once.
 
@@ -147,7 +149,7 @@ When `return` evaluates a slice-mutating call rooted at an active scoped borrow 
 
 ### R7 [HIGH] `State`-rooted slice mutations inside loops (`bump(s.arr[:])`) are missed by loop analysis and break Lean extraction
 
-**Where**: [ir/advanced_loops.odin](file:///Users/taco/gits/tacogips/raven/ir/advanced_loops.odin#L266-L281), [ir/emit_lean_adv.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_lean_adv.odin#L337-L366), [ir/emit_lean_adv.odin](file:///Users/taco/gits/tacogips/raven/ir/emit_lean_adv.odin#L419-L424).
+**Where**: [ir/advanced_loops.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/advanced_loops.odin#L296-L330), [ir/emit_lean_adv.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_lean_adv.odin#L337-L366), [ir/emit_lean_adv.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/emit_lean_adv.odin#L419-L424).
 
 **Root cause**:
 - `analyze_loop` only calls `slice_param_root(p, a)` (which only detects slice parameters, not `State_Read` or local arrays) and does not scan `lp.cond`.
@@ -163,7 +165,7 @@ When a loop inside a `State_Update` procedure mutates `s` solely via `bump(s.arr
 
 ### R8 [MEDIUM] `ir/eval.odin` ignores `ev.exact` on `Div`/`Rem` in measures, truncating >64-bit exact numerators
 
-**Where**: [ir/eval.odin](file:///Users/taco/gits/tacogips/raven/ir/eval.odin#L437-L442).
+**Where**: [ir/eval.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/ir/eval.odin#L437-L448).
 
 **Root cause**: Inside `spec.decreases` (`ev.exact == true`), `+`, `-`, and `*` produce exact `i128` values that can exceed `u64`/`i64` bounds. However, `eval_binary` for `.Div`/`.Rem` unconditionally calls `kernel_divrem`, which casts `a, b` to `u64`/`i64` and silently wraps values `>= 2^64`. Meanwhile, `emit_lean_adv.odin:783` (`raven_xdiv`) and `emit_quint.odin:766` (`div_trunc`) perform exact unbounded integer division.
 
@@ -176,19 +178,19 @@ When a loop inside a `State_Update` procedure mutates `s` solely via `bump(s.arr
 
 ### R9 [MEDIUM/LOW] Additional correctness & robustness defects in Lean runtime, ITF/Driver, Codegen, and Docs
 
-1. **Multi-library Lean runtime initialization ordering** ([lean-odin/runtime.c](file:///Users/taco/gits/tacogips/raven/lean-odin/runtime.c#L13-L21)): Each verified library has its own `pthread_once` that calls `lean_initialize()`, `RAVEN_MODULE(1)`, and `lean_io_mark_end_initialization()`. When a second verified library initializes later in the same process, `initialize_<B>(1)` runs after `lean_io_mark_end_initialization()` has already closed Lean's initialization phase (and concurrent initialization of two different libraries races on `lean_initialize()`).
+1. **Multi-library Lean runtime initialization ordering** ([lean-odin/runtime.c](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/lean-odin/runtime.c#L13-L21)): Each verified library has its own `pthread_once` that calls `lean_initialize()`, `RAVEN_MODULE(1)`, and `lean_io_mark_end_initialization()`. When a second verified library initializes later in the same process, `initialize_<B>(1)` runs after `lean_io_mark_end_initialization()` has already closed Lean's initialization phase (and concurrent initialization of two different libraries races on `lean_initialize()`).
    - *Action*: Document single-module-or-coordinated-init constraint explicitly, or use a shared runtime init hook / avoid calling `lean_io_mark_end_initialization()` from per-library initializers until all modules are initialized.
-2. **One-way set equality in `check_set` and `value_equal(.Set)`** ([quint-odin/driver.odin](file:///Users/taco/gits/tacogips/raven/quint-odin/driver.odin#L119-L132), [quint-odin/itf.odin](file:///Users/taco/gits/tacogips/raven/quint-odin/itf.odin#L136-L140)): Both check only `len(a) == len(b)` and `∀ x ∈ a, x ∈ b`. That is sound only when `a` has no duplicates (guaranteed for decoded ITF `#set`, *not* guaranteed if `check_set` is used in `compare_impls` on two implementation slices where `a = [1, 1]` and `b = [1, 2]` would compare equal).
+2. **One-way set equality in `check_set` and `value_equal(.Set)`** ([quint-odin/driver.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/driver.odin#L119-L138), [quint-odin/itf.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/itf.odin#L136-L140)): Both check only `len(a) == len(b)` and `∀ x ∈ a, x ∈ b`. That is sound only when `a` has no duplicates (guaranteed for decoded ITF `#set`, *not* guaranteed if `check_set` is used in `compare_impls` on two implementation slices where `a = [1, 1]` and `b = [1, 2]` would compare equal).
    - *Action*: Check both directions (`a ⊆ b` and `b ⊆ a`), or verify `a` has no duplicates.
-3. **Unchecked type assertion & skipped leak check on failure in `contract.odin`/`driver.odin`** ([quint-odin/contract.odin](file:///Users/taco/gits/tacogips/raven/quint-odin/contract.odin#L58), [quint-odin/contract.odin](file:///Users/taco/gits/tacogips/raven/quint-odin/contract.odin#L178-L185), [quint-odin/driver.odin](file:///Users/taco/gits/tacogips/raven/quint-odin/driver.odin#L315-L320)):
+3. **Unchecked type assertion & skipped leak check on failure in `contract.odin`/`driver.odin`** ([quint-odin/contract.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/contract.odin#L58-L63), [quint-odin/contract.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/contract.odin#L178-L191), [quint-odin/driver.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/driver.odin#L320-L327)):
    - `contract_step` does `row := tr.states[i].(Record)` without checking `ok` (unlike `driver.odin:189`).
    - Both `run_cli` and `contract_cli` return `1` on trace failure *before* inspecting `track.allocation_map` / `track.bad_free_array`, hiding memory leaks on error paths.
    - *Action*: Guard `tr.states[i].(Record)` in `contract.odin` and run the `Tracking_Allocator` check before returning `1` on trace failure.
-4. **`quint-odin/codegen.py` concurrency & `Action` name collision** ([quint-odin/codegen.py](file:///Users/taco/gits/tacogips/raven/quint-odin/codegen.py#L75), [quint-odin/codegen.py](file:///Users/taco/gits/tacogips/raven/quint-odin/codegen.py#L328)):
+4. **`quint-odin/codegen.py` concurrency & `Action` name collision** ([quint-odin/codegen.py](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/codegen.py#L71-L83), [quint-odin/codegen.py](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/quint-odin/codegen.py#L325-L328)):
    - Writes typechecker output to fixed `.raven/{base}.typechecked.json`, which races if two manifests sharing a spec basename run concurrently.
    - Reserves `Expected`, `Rec_N`, `Tuple_N`, but not `Action`: a Quint spec with `typedef Action = ...` and manifest `action: {"vars": [...]}` emits `Action` twice.
    - *Action*: Use a per-invocation temp file under `.raven/` and reject user typedef `Action` when `action` uses `vars`.
-5. **Broken documentation link & `verify` scope note** ([README.md](file:///Users/taco/gits/tacogips/raven/README.md#L352), [cli/main.odin](file:///Users/taco/gits/tacogips/raven/cli/main.odin#L48-L62)):
+5. **Broken documentation link & `verify` scope note** ([README.md](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/README.md), [cli/main.odin](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/cli/main.odin#L48-L62)):
    - `README.md:352` links to `impl-plans/integration.md` (does not exist; update to `impl-plans/evidence.md`).
    - `roadmap.md:321` specifies wiring Stage 1–9 gates into both `mise run verify` and `mise run test`, whereas `cli/main.odin` keeps `verify` at Stage 1 only (reconcile the doc or expand `verify`).
 
@@ -204,7 +206,7 @@ When a loop inside a `State_Update` procedure mutates `s` solely via `bump(s.arr
 2. **Missing bridge audit negative tests**:
    - `tests/adversarial/bridge` and `tests/lean_negative` do not test `@[export] unsafe def` or a `Main.lean` importing an `@[implemented_by]`/`.olean` helper via `LEAN_PATH`.
    - *Action*: Add both negative fixtures to `tests/stage4_lean_abi.py` and `tests/adversarial/bridge/run.py`.
-3. **Template source-drift check omits `.lean` files** ([tests/template_checkout.py](file:///Users/taco/gits/tacogips/raven/tests/template_checkout.py#L15)):
+3. **Template source-drift check omits `.lean` files** ([tests/template_checkout.py](https://github.com/tacogips/raven/blob/111b500e84aa6629661d85524299625d313fa2a8/tests/template_checkout.py#L15)):
    - `check_sources` checks only `{".py", ".odin", ".c"}`, so drift in `lean-odin/Audit.lean` between Raven and `ign-template/odin-v1` is not caught by `check_sources`.
    - *Action*: Include `".lean"` in the checked suffix set.
 4. **No single clean end-to-end `mise run test` record in `impl-plans/evidence.md`**:
@@ -216,7 +218,7 @@ When a loop inside a `State_Update` procedure mutates `s` solely via `bump(s.arr
 
 ## 4. Verification Evidence (This Review)
 
-All commands ran in the foreground from `/Users/taco/gits/tacogips/raven` with zero edits to implementation files.
+All commands ran in the foreground from the repository root with zero edits to implementation files.
 
 | Check | Exit | Complete Log / Output | Key Result |
 |---|---:|---|---|

@@ -16,6 +16,13 @@
   documents.
 - Supported targets are Linux (amd64, arm64) and macOS arm64. Run checks on macOS
   arm64 only and compile for the others.
+- Raven is a developer tool on one user's machine. Solve what happens in ordinary
+  use: normal runs, wrong input, Ctrl-C, a failing or missing tool, two runs at
+  once. Do not add code for processes suspended or killed at a chosen instant,
+  blocked output pipes, hostile file changes during a run, or similar cases.
+- The simplest change that solves the finding wins. A package normally adds at
+  most 300 lines outside tests. If a finding needs new supervision, journals,
+  locks or recovery steps beyond that, leave it out and report it as `later`.
 - Prefer removing code to adding it. A new command or option needs at least two
   projects that would use it. Existing calls keep working, or the message says
   what to use instead.
@@ -25,3 +32,8 @@
 - Report only what you verified. Every finding names file and line and has
   evidence: a reproduction, a measurement or the exact code.
 - No commit, push or tag. English, no emojis.
+- The first final review reports everything it finds. Every later one checks only
+  whether the open points are solved and whether the last fix broke something.
+  Points that need unusual input, such as different Unicode forms, other letter
+  case or paths that leave and re-enter the checkout, go to `later` in the plan
+  and never need a revision. If their fix takes more than a few lines, drop it.

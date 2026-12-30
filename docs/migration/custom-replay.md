@@ -170,3 +170,29 @@ The sealed SHA gate is `mise run test:project-verify`. Keep complete
 foreground logs under `.raven` and record the SHA, final exit status and
 full log path for each check. An incomplete log cannot establish a pass.
 The full suite runs centrally after merge.
+
+## Consume a simulation directly
+
+A custom decoder or test can consume a generated corpus without a Raven
+replay build. Keep the existing simulation operands and append the consumer
+program followed by its arguments.
+
+```sh
+raven quint simulate specs/receipt.qnt safe 10 30 42 \
+  --after-simulate python3 'tools/check receipts.py' 'receipt fixture'
+```
+
+Raven prints the usual `ITF directory` announcement, verifies that the
+directory and complete numbered ITF inventory belong to the run, and waits
+for the consumer. The consumer receives the absolute path in
+`RAVEN_TRACE_DIR`. An invalid inventory skips the consumer and fails the
+simulation. A consumer failure returns its exit status.
+
+Standalone simulations retain their traces. Inside `raven builds run`, both
+forms of simulation use its run directory. The outer command retains that
+directory on failure and removes it on success unless
+`RAVEN_KEEP_TEST_SCRATCH=1`. Set `RAVEN_QUINT_KEEP_ALL=1` to put
+simulation traces in the persistent output directory instead. Use
+`--after-replay` on `raven quint test` when the consumer should follow a Raven
+replay. `raven quint check` takes one specification or uses the default when
+omitted.

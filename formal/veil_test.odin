@@ -456,7 +456,8 @@ veil_discover :: proc(t: ^testing.T) {
 	}
 	QUINT := Want{.Tool, .Quint, "", nil}
 	VEIL := Want{.Tool, .Veil, "", {0}}
-	CHECKER := Want{.Tool, .Checker, "", {0}}
+	TLC := Want{.Tool, .Tlc, "", nil}
+	APALACHE := Want{.Tool, .Apalache, "", nil}
 	SIMULATE := Want{.Model, .None, "simulate 1000x60", {0}}
 	REFUTE := Want{.Refute, .None, "shorter: simulator, then veil", {0}}
 	Case :: struct {
@@ -480,9 +481,9 @@ veil_discover :: proc(t: ^testing.T) {
 		{"explicit Veil", IMPORTED, {{verify = {"safe"}, engine = {true, .Veil, 0, "explicit"}}}, "safe", true,
 			{QUINT, VEIL, SIMULATE, {.Check, .None, "safe: veil: explicit", {1}}}},
 		{"TLC", IMPORTED, {{verify = {"safe"}, refute = {"shorter"}, engine = {true, .Tlc, 0, "compatibility"}}}, "safe", true,
-			{QUINT, CHECKER, SIMULATE, {.Check, .None, "safe: tlc, needs Java: compatibility", {1}}, REFUTE}},
+			{QUINT, TLC, SIMULATE, {.Check, .None, "safe: tlc, needs Java: compatibility", {1}}, REFUTE}},
 		{"Apalache", IMPORTED, {{verify = {"safe"}, engine = {true, .Apalache, 8, "bounded"}}}, "safe", true,
-			{QUINT, CHECKER, SIMULATE, {.Check, .None, "safe: apalache, 8 steps, needs Java: bounded", {1}}}},
+			{QUINT, APALACHE, SIMULATE, {.Check, .None, "safe: apalache, 8 steps, needs Java: bounded", {1}}}},
 	}
 	for c in cases {
 		config: Config

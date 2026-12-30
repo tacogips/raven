@@ -293,12 +293,32 @@ def d7(lab):
     lab.ok(["ir", "build-worker"], project, raven=old)
     out = lab.output(project)
     worker = out / "raven-ir"
-    before = worker.stat()
+    old_sources, = (out / "support").glob("*/ir")
+
+    def worker_identity():
+        info = worker.stat()
+        return info.st_ino, info.st_mtime_ns
+
+    before = worker_identity()
     slots = {name: os.readlink(project / name) for name in (".raven", "_apalache-out")}
     expect(lab.ok(["quint", "test", *COUNTER], project).stdout.startswith("ITF directory .raven/traces."), "old display")
-    lab.ok(["ir", "extract-lean", "pkg", "-o", ".raven/G.lean"], project)
-    after = worker.stat()
-    expect((before.st_ino, before.st_mtime_ns) == (after.st_ino, after.st_mtime_ns), "worker rebuilt")
+
+    # Pin the project to the exact archived worker sources to check reuse across CLI versions.
+    local_sources = project / "ir"
+    local_sources.symlink_to(old_sources, target_is_directory=True)
+    try:
+        lab.ok(["ir", "extract-lean", "pkg", "-o", ".raven/G.lean"], project)
+        expect(worker_identity() == before, "worker rebuilt with unchanged sources")
+    finally:
+        local_sources.unlink()
+
+    # The new embedded worker has different sources and emits a relative label for an absolute operand.
+    lab.ok(["ir", "extract-lean", project / "pkg", "-o", ".raven/G.lean"], project)
+    updated = worker_identity()
+    expect(updated != before, "worker was reused after its sources changed")
+    expect("-- source: pkg" in (out / "G.lean").read_text().splitlines(), "extraction did not use the updated worker")
+    lab.ok(["ir", "check-lean", "pkg", ".raven/G.lean"], project)
+    expect(worker_identity() == updated, "updated worker rebuilt")
     lab.ok(["lean", "olean", ".raven/G.lean"], project)
     expect((out / "G.lean").is_file() and (out / "olean/G.olean").is_file(), "old output location")
     expect({name: os.readlink(project / name) for name in slots} == slots, "old slots changed")

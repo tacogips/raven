@@ -77,12 +77,12 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 				write_text = WARM_MODEL,
 				argv       = arguments("quint", "run", warm, "--backend", "rust", "--invariant", "safe", "--max-samples", "1", "--max-steps", "1", "--seed", "1", "--verbosity", "1"),
 			})
-		case .Checker:
+		case .Tlc, .Apalache:
 			warm := join_path(d, "warm.qnt")
 			append(&steps, Step{
 				write_path = warm,
 				write_text = WARM_MODEL,
-				argv       = arguments(raven, "quint", "verify", warm, "--backend", "tlc", "--invariant", "safe", "--max-steps", "1"),
+				argv       = arguments(raven, "quint", "verify", warm, "--backend", part.path, "--invariant", "safe", "--max-steps", "1"),
 			})
 		case .Veil:
 			append(&steps, Step{argv = arguments(raven, "veil", "install", "--check")})
@@ -110,11 +110,12 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 		append(&steps, Step{argv = argv[:]})
 	case .Model:
 		c := part.config
+		seed := fmt.aprint(c.seed if c.seed != 0 else formal.DEFAULT_SEED)
 		append(&steps, Step{argv = arguments(raven, "quint", "check", part.path)})
 		if part.simulate {
 			random := join_path(d, "random")
 			append(&argv, "quint", "run", part.path, "--main", part.module, "--init", c.init, "--step", c.step, "--invariant", c.invariant,
-				"--max-samples", fmt.aprint(c.samples), "--max-steps", fmt.aprint(c.steps), "--seed", fmt.aprint(c.seed), "--backend", "rust", "--verbosity", "1")
+				"--max-samples", fmt.aprint(c.samples), "--max-steps", fmt.aprint(c.steps), "--seed", seed, "--backend", "rust", "--verbosity", "1")
 			step := Step{}
 			if part.traces {
 				append(&argv, "--n-traces", fmt.aprint(c.traces), "--out-itf", strings.concatenate({random, "/{seq}.itf.json"}))
@@ -129,7 +130,7 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 			if match == "" {match = strings.concatenate({"^(", strings.join(part.runs, "|"), ")$"})}
 			append(&steps, Step{
 				make_dir  = runs,
-				argv      = arguments("quint", "test", part.path, "--main", part.module, "--match", match, "--backend", "rust", "--seed", fmt.aprint(c.seed), "--out-itf", strings.concatenate({runs, "/{test}.itf.json"})),
+				argv      = arguments("quint", "test", part.path, "--main", part.module, "--match", match, "--backend", "rust", "--seed", seed, "--out-itf", strings.concatenate({runs, "/{test}.itf.json"})),
 				count_dir = runs,
 				count     = -1 if c.runs != "" else len(part.runs),
 			})
@@ -145,8 +146,9 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 		append(&steps, Step{argv = argv[:]})
 	case .Refute:
 		c := part.config
-		append(&steps, Step{argv = arguments(raven, "quint", "refute", part.path, part.property,
-			"--main", part.module, "--init", c.init, "--step", c.step)})
+		append(&argv, raven, "quint", "refute", part.path, part.property, "--main", part.module, "--init", c.init, "--step", c.step)
+		if c.seed != 0 {append(&argv, "--seed", fmt.aprint(c.seed))}
+		append(&steps, Step{argv = argv[:]})
 	case .Vectors:
 		if part.lean {
 			olean := join_path(d, "olean")

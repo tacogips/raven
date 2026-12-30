@@ -10,6 +10,11 @@ Engine_Path :: enum {Information, As_Given, Automatic}
 Request :: struct {
 	spec, main, init, step: string,
 	invariants: []string,
+	simulation: Refute_Simulation,
+}
+
+Refute_Simulation :: struct {
+	seed, samples, steps: string,
 }
 
 Choice :: struct {
@@ -107,7 +112,7 @@ choose :: proc(args: []string) -> (choice: Choice, problem: string) {
 
 refute_request :: proc(args: []string) -> (Request, string) {
 	if len(args) < 2 || !strings.has_suffix(args[0], ".qnt") || !quint_name(args[1]) {
-		return {}, "usage: raven quint refute SPEC NAME [--main M] [--init A] [--step A]"
+		return {}, "usage: raven quint refute SPEC NAME [--main M] [--init A] [--step A] [--seed N] [--sim-samples N] [--sim-steps N]"
 	}
 	request, _, problem := parse_request(args, true)
 	return request, problem
@@ -132,8 +137,10 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 			continue
 		}
 		key, value, attached := option_parts(arg)
+		simulation_option := key == "--seed" || key == "--sim-samples" || key == "--sim-steps"
+		verification_option := key == "--invariant" || key == "--invariants" || key == "--max-steps"
 		if key != "--main" && key != "--init" && key != "--step" &&
-		   (refute || (key != "--invariant" && key != "--invariants" && key != "--max-steps")) {
+		   !(simulation_option if refute else verification_option) {
 			return {}, 0, fmt.aprintf("%s is not accepted by refute", key) if refute else
 				fmt.aprintf("%s needs an explicit engine: add --backend veil, tlc or apalache", key)
 		}
@@ -149,6 +156,9 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 		case "--main": target = &request.main
 		case "--init": target = &request.init
 		case "--step": target = &request.step
+		case "--seed": target = &request.simulation.seed
+		case "--sim-samples": target = &request.simulation.samples
+		case "--sim-steps": target = &request.simulation.steps
 		case "--max-steps":
 			n, ok := strconv.parse_int(value, 10)
 			if !ok || n <= 0 || fmt.aprint(n) != value {
@@ -167,7 +177,19 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 		}
 		if target != nil {
 			if target^ != "" {return {}, 0, fmt.aprintf("%s may only be given once", key)}
-			if !quint_name(value) {return {}, 0, fmt.aprintf("%s requires a name: define it in the model", key)}
+			if simulation_option {
+				n, ok := strconv.parse_u64(value, 10)
+				if key == "--seed" {
+					if !ok || fmt.aprint(n) != value {return {}, 0, "--seed requires an unsigned 64-bit decimal integer"}
+				} else {
+					// Quint parses counts as JavaScript numbers and the seed as a string.
+					if !ok || n == 0 || n > (1<<53)-1 || fmt.aprint(n) != value {
+						return {}, 0, fmt.aprintf("%s requires a positive decimal integer up to 9007199254740991", key)
+					}
+				}
+			} else if !quint_name(value) {
+				return {}, 0, fmt.aprintf("%s requires a name: define it in the model", key)
+			}
 			target^ = value
 		}
 	}
@@ -180,5 +202,10 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 		seen[name] = true
 	}
 	request.invariants = names[:]
+	if refute {
+		if request.simulation.seed == "" {request.simulation.seed = "42"}
+		if request.simulation.samples == "" {request.simulation.samples = "20000"}
+		if request.simulation.steps == "" {request.simulation.steps = "60"}
+	}
 	return
 }

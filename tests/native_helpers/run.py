@@ -628,4 +628,7 @@ def main(argv: list) -> int:
 
 
 if __name__ == "__main__":
+    # Fixture creation and child processes share the recording mask. Set it
+    # once at startup, before any fixture or worker thread is created.
+    os.umask(0o022)
     sys.exit(main(sys.argv[1:]))
