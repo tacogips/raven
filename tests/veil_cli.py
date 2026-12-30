@@ -783,6 +783,21 @@ def install_outside_project(area):
     expect(lab.call("veil", "install", env=dict(env, RAVEN_TOOL_QUINT=str(shims / "quint"))), 1, err="mise shim")
 
 
+def install_script_npm(area):
+    lab = Lab(area, ready=False)
+    # The npm of a mise Node finds its files from the path it was started by.
+    node = area / "it's a node" / "bin"
+    node.mkdir(parents=True)
+    npm = node / "npm"
+    npm.write_text('#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = --version ] || exit 9\nexec "$(dirname "$0")/../bin/real"\n')
+    (node / "real").write_text("#!/bin/sh\nexit 0\n")
+    for tool in (npm, node / "real"):
+        tool.chmod(0o755)
+    (node / "npx").symlink_to("npm")
+    env = dict(lab.env, RAVEN_TOOL_NPM=str(npm), RAVEN_TOOL_NPX=str(node / "npx"))
+    expect(lab.call("veil", "install", env=env), 0, "ready ")
+
+
 def install_repair_hint(area):
     lab = Lab(area, ready=False)
     lab.configure(bad_warm=True)
@@ -1023,7 +1038,7 @@ def main():
         for case in (missing_and_settings, unreadable_config, stale_setup, invalid_verify_settings, damaged_installation, lean_build_policy,
                      install_failure, simulator_output, opaque_guard, install_and_clean, clean_during_first_install,
                      interrupted_clean, quint_diagnostics, source_diagnostics, refute_settings, refute, verify, setup_failure,
-                     verify_results, snapshot_boundary, inactive_mise, install_outside_project, install_repair_hint, install_preflight, inventory,
+                     verify_results, snapshot_boundary, inactive_mise, install_outside_project, install_script_npm, install_repair_hint, install_preflight, inventory,
                      cache, clean_proof_cache, lock_entry_types, clean_without_parking_space, ancient_cache_date,
                      limit_respects_shared_runs, interrupted_runs):
             if sys.argv[1:] and case.__name__ not in sys.argv[1:]:

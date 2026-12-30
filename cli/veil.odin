@@ -324,6 +324,12 @@ veil_install_path :: proc(directory: string, system_dirs: []string) -> (string, 
 	return directory, true
 }
 
+veil_write_launcher :: proc(path, target: string) -> bool {
+	quoted, _ := strings.replace_all(target, "'", `'\''`)
+	return os.write_entire_file(path, fmt.aprintf("#!/bin/sh\nexec '%s' \"$@\"\n", quoted)) == nil &&
+	       os.chmod(path, {.Read_User, .Write_User, .Execute_User}) == nil
+}
+
 veil_install_tools :: proc(directory: string) -> ([]string, bool) {
 	tools := make([dynamic]string)
 	append(&tools, "git", "curl", "npm", "npx", "node")
@@ -339,7 +345,19 @@ veil_install_tools :: proc(directory: string) -> ([]string, bool) {
 		targets[i] = target
 	}
 	for name, i in tools {
-		if err := make_link(targets[i], join_path(directory, name)); err.kind != "" {
+		path := join_path(directory, name)
+		when ODIN_OS != .Windows {
+			// A script npm, such as the one mise installs, looks for node next to the path
+			// it was started by, so it is started where it lives and not through a link.
+			if name == "npm" || name == "npx" {
+				if !veil_write_launcher(path, targets[i]) {
+					fail(EXIT_FAILURE, "cannot write Veil tool %s", name)
+					return nil, false
+				}
+				continue
+			}
+		}
+		if err := make_link(targets[i], path); err.kind != "" {
 			fail(EXIT_FAILURE, "cannot link Veil tool %s: %s", name, err.message)
 			return nil, false
 		}
