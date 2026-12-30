@@ -822,7 +822,7 @@ def p18(lab: Lab) -> None:
         write(project / "raven.json", json.dumps({"version": 1, "models": {"model.qnt": entry}}))
         result = recorder.fake_run(["verify", "model.qnt"], project)
         require(result.returncode == 0, shown(result))
-        commands = {args[0]: args for e in calls(project, "quint") if (args := e["args"])[1] == "model.qnt"}
+        commands = {args[0]: args for e in work(project, "quint") if (args := e["args"])[1] == "model.qnt"}
         expected = ["refute", "model.qnt", "never", "--main", "model", "--init", "init", "--step", "step"]
         if seed is not None:
             expected += ["--seed", str(seed)]
@@ -963,9 +963,9 @@ def inventory(result) -> list[str]:
     return lines[:count]
 
 
-def work(project: Path) -> list:
+def work(project: Path, tool: str | None = None) -> list:
     """Tool calls other than the questions that identify a tool for the reuse of passed results."""
-    return [c for c in calls(project) if c["args"] not in (["version"], ["root"], ["--version"], ["--show-sdk-path"])]
+    return [c for c in calls(project, tool) if c["args"] not in (["version"], ["root"], ["--version"], ["--show-sdk-path"])]
 
 
 def receipt_run(lab: Lab, project: Path, operand: str, generated: bool,

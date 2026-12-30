@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -423,11 +424,25 @@ def bounded_import(scratch):
            0, "violated shorter: simulator, 7 states")
 
 
+@contextmanager
+def plain_link(directory):
+    """Veil refuses a home with a space in its path, and the checkout may have one."""
+    with tempfile.TemporaryDirectory(prefix="raven-veil-home-", dir="/tmp") as alias:
+        link = Path(alias) / "home"
+        link.symlink_to(directory, target_is_directory=True)
+        yield link
+
+
 def checker_cache_and_isolation(scratch, source_root):
-    # The damage and cleanup tests operate on an owned filesystem clone.
-    old_home, = (p for p in source_root.glob("quint-0.35.0-*") if p.is_dir())
     root = scratch / "private-install"
     root.mkdir()
+    with plain_link(root) as plain:
+        checker_cache(scratch, source_root, root, plain)
+
+
+def checker_cache(scratch, source_root, root, plain):
+    # The damage and cleanup tests operate on an owned filesystem clone.
+    old_home, = (p for p in source_root.glob("quint-0.35.0-*") if p.is_dir())
     home = root / old_home.name
     clone = ["cp", "-cR"] if sys.platform == "darwin" else ["cp", "--reflink=auto", "-a"]
     expect(command(*clone, old_home, home), 0)
@@ -437,7 +452,7 @@ def checker_cache_and_isolation(scratch, source_root):
     library = workspace / "Quint/Builtins.lean"
     digest = hashlib.sha256(library.read_bytes()).digest()
     trap, marker = tool_traps(scratch, "lake", "elan", "java")
-    env = base_env({"RAVEN_VEIL_HOME": str(root), "QUINT_HOME": str(home),
+    env = base_env({"RAVEN_VEIL_HOME": str(plain), "QUINT_HOME": str(plain / home.name),
                     "PATH": str(trap)+os.pathsep+os.environ["PATH"], "LAKE": str(trap/"lake"),
                     "ELAN_HOME": str(trap), "LEAN_PATH": str(trap)})
     lean_before = command("lean", "--version").stdout
@@ -482,9 +497,10 @@ def checker_cache_and_isolation(scratch, source_root):
 
 def install_only():
     with tempfile.TemporaryDirectory(prefix="veil-fresh-", dir=ROOT / ".raven") as scratch:
-        env = base_env({"RAVEN_VEIL_HOME": scratch})
-        expect(command(RAVEN, "veil", "install", env=env, timeout=3600), 0, "ready ")
-        expect(command(RAVEN, "veil", "install", "--check", env=env), 0, "ready ")
+        with plain_link(scratch) as plain:
+            env = base_env({"RAVEN_VEIL_HOME": str(plain)})
+            expect(command(RAVEN, "veil", "install", env=env, timeout=3600), 0, "ready ")
+            expect(command(RAVEN, "veil", "install", "--check", env=env), 0, "ready ")
 
 
 def main():
@@ -512,6 +528,9 @@ def main():
             java_free_checks(area / "java-free")
             return
         source_root = Path(veil_home())
+        if sys.argv[1:] == ["checker-cache"]:
+            checker_cache_and_isolation(area, source_root)
+            return
         java_free_checks(area / "java-free")
         explicit_veil_isolation(area / "explicit-veil")
         large_models(area)

@@ -40,8 +40,9 @@ P = {"proof proofs/P.lean"}
 EXTRACT = {
     "extraction proofs/E.lean", "extraction specs/e.qnt",
     "vectors proofs/E.lean", "vectors specs/e.qnt",
+    "model specs/e.qnt",  # needs its extraction to be current, so it follows the Odin source too
 }
-ALL_EXTRACT = EXTRACT | {"definitions proofs/E.lean", "model specs/e.qnt"}
+ALL_EXTRACT = EXTRACT | {"definitions proofs/E.lean"}
 
 FAKE_PREFIX = r'''
 from pathlib import Path
@@ -449,7 +450,7 @@ def u15(lab):
         result = lab.run(env={"RAVEN_ODIN_FLAGS": flags})
         expect(result, ran, ALL_EXTRACT-ran)
         if flags.startswith("-extra"):
-            require(result.stdout.count("cannot be reused: ") == 4, shown(result))
+            require(result.stdout.count("cannot be reused: ") == len(EXTRACT), shown(result))
 
 
 def u16(lab):
