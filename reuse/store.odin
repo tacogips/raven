@@ -54,52 +54,72 @@ record_path :: proc(s: Store, key: rule.Digest, allocator: mem.Allocator) -> (st
 }
 
 @(private)
-parse_record :: proc(text: string) -> (rule.Record, i64) {
-	if len(text) > RECORD_LIMIT || len(text) < 69 {return {}, 0}
+parse_record :: proc(text: string) -> (rule.Record, i64, rule.Product) {
+	if len(text) > RECORD_LIMIT || len(text) < 69 {return {}, 0, {}}
 	body, sum := text[:len(text)-69], text[len(text)-69:]
-	if !strings.has_prefix(sum, "sum ") || sum[68] != '\n' {return {}, 0}
+	if !strings.has_prefix(sum, "sum ") || sum[68] != '\n' {return {}, 0, {}}
 	checksum, ok := parse_digest(sum[4:68])
-	if !ok || !rule.same_digest(checksum, content_digest(body)) {return {}, 0}
+	if !ok || !rule.same_digest(checksum, content_digest(body)) {return {}, 0, {}}
 	rest := body
 	header :: "raven-verify-record 1\nresult passed\nkey "
-	if !strings.has_prefix(rest, header) {return {}, 0}
+	if !strings.has_prefix(rest, header) {return {}, 0, {}}
 	rest = rest[len(header):]
 	key_text, key_end := strings.split_iterator(&rest, "\n")
 	key, key_ok := parse_digest(key_text)
-	if !key_end || !key_ok {return {}, 0}
+	if !key_end || !key_ok {return {}, 0, {}}
 	part, part_end := strings.split_iterator(&rest, "\n")
-	if !part_end || !strings.has_prefix(part, "part ") {return {}, 0}
+	if !part_end || !strings.has_prefix(part, "part ") {return {}, 0, {}}
 	for b in transmute([]byte)part {
-		if b < 32 || b == 127 {return {}, 0}
+		if b < 32 || b == 127 {return {}, 0, {}}
 	}
 	at, at_end := strings.split_iterator(&rest, "\n")
-	if !at_end || rest != "" || !strings.has_suffix(body, "\n") || !strings.has_prefix(at, "at ") {return {}, 0}
+	if !at_end || !strings.has_suffix(body, "\n") || !strings.has_prefix(at, "at ") {return {}, 0, {}}
 	at = at[3:]
-	if at == "" {return {}, 0}
+	if at == "" {return {}, 0, {}}
 	for b in transmute([]byte)at {
-		if b < '0' || b > '9' {return {}, 0}
+		if b < '0' || b > '9' {return {}, 0, {}}
 	}
 	seconds, valid := strconv.parse_i64(at, 10)
-	if !valid {return {}, 0}
-	return rule.Record{true, rule.FORMAT, .Passed, key}, seconds
+	if !valid {return {}, 0, {}}
+	product: rule.Product
+	if rest != "" {
+		line, ended := strings.split_iterator(&rest, "\n")
+		if !ended || rest != "" || !strings.has_prefix(line, "program ") {return {}, 0, {}}
+		line = line[len("program "):]
+		wire, separated := strings.split_iterator(&line, " ")
+		digest, digest_ok := parse_digest(wire)
+		if !separated || !digest_ok || line == "" || line[0] == '0' {return {}, 0, {}}
+		for b in transmute([]byte)line {
+			if b < '0' || b > '9' {return {}, 0, {}}
+		}
+		size, size_ok := strconv.parse_u64(line, 10)
+		if !size_ok || size == 0 {return {}, 0, {}}
+		product = {digest, size}
+	}
+	return rule.Record{true, rule.FORMAT, .Passed, key}, seconds, product
 }
 
 store_lookup :: proc(s: Store, key: rule.Digest, allocator: mem.Allocator) -> rule.Record {
-	if s.dir == "" {return {}}
-	path, err := record_path(s, key, allocator)
-	if err != nil {return {}}
-	defer delete(path, allocator)
-	buf: [RECORD_LIMIT]byte
-	n, ok := read_record(path, buf[:], allocator)
-	if !ok {return {}}
-	record, _ := parse_record(string(buf[:n]))
+	record, _ := store_lookup_program(s, key, allocator)
 	return record
 }
 
-store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allocator) -> (Pending, Store_Error) {
+store_lookup_program :: proc(s: Store, key: rule.Digest, allocator: mem.Allocator) -> (rule.Record, rule.Product) {
+	if s.dir == "" {return {}, {}}
+	path, err := record_path(s, key, allocator)
+	if err != nil {return {}, {}}
+	defer delete(path, allocator)
+	buf: [RECORD_LIMIT]byte
+	n, ok := read_record(path, buf[:], allocator)
+	if !ok {return {}, {}}
+	record, _, product := parse_record(string(buf[:n]))
+	return record, product
+}
+
+store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allocator, program: rule.Product = {}) -> (Pending, Store_Error) {
 	if !r.intact || r.format != rule.FORMAT || r.outcome != .Passed || s.dir == "" {return {}, .Io}
 	if err := os.make_directory_all(s.dir); err != nil && !os.is_directory(s.dir) {return {}, .Io}
-	if len(label) > RECORD_LIMIT-256 {return {}, .Io}
+	if len(label) > RECORD_LIMIT-256-(94 if program.size > 0 else 0) {return {}, .Io}
 	clean: [RECORD_LIMIT-256]byte
 	for b, i in transmute([]byte)label {
 		clean[i] = '?' if b < 32 || b == 127 else b
@@ -108,6 +128,11 @@ store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allo
 	encoded: [RECORD_LIMIT]byte
 	body := fmt.bprintf(encoded[:], "raven-verify-record 1\nresult passed\nkey %s\npart %s\nat %d\n",
 		string(wire[:]), string(clean[:len(label)]), time.to_unix_seconds(time.now()))
+	if program.size > 0 {
+		digest := hex_digest(program.digest)
+		line := fmt.bprintf(encoded[len(body):], "program %s %d\n", string(digest[:]), program.size)
+		body = string(encoded[:len(body)+len(line)])
+	}
 	checksum := hex_digest(content_digest(body))
 	suffix := fmt.bprintf(encoded[len(body):], "sum %s\n", string(checksum[:]))
 	final, err := record_path(s, r.key, allocator)
@@ -184,7 +209,7 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 		n, read_ok := read_record(path, buf[:], allocator)
 		at: i64 = -1
 		if read_ok {
-			record, recorded_at := parse_record(string(buf[:n]))
+			record, recorded_at, _ := parse_record(string(buf[:n]))
 			if record.intact && rule.same_digest(record.key, key) {at = recorded_at}
 		}
 		protected := false

@@ -362,7 +362,7 @@ test_dispatch :: proc() {
 		append(&argv, ..bad)
 		r = exec(argv[:])
 		check(r.code == 2 && r.out == "", fmt.tprintf("builds usage error %v exits 2 with empty stdout", bad))
-		check_contains(r.err, "path, prepare, migrate, unlink or run", fmt.tprintf("builds usage error %v lists actions", bad))
+		check_contains(r.err, "path, prepare, migrate, unlink, run or odin", fmt.tprintf("builds usage error %v lists actions", bad))
 		check_contains(r.err, "raven builds --help", fmt.tprintf("builds usage error %v points to help", bad))
 	}
 	run_bad := [][]string{{"builds", "run"}, {"builds", "run", "--"}, {"builds", "run", "--bogus"}, {"builds", "run", "--help", "--", "marker"}, {"builds", "run", "--help", "extra"}, {"builds", "run", "--", ""}}

@@ -54,6 +54,9 @@ odin test replay -out:"$output/replay-tests"
 | `RAVEN_OUTPUT_DIR` | Absolute path Raven gives its children for durable output in the current checkout |
 | `RAVEN_RUN_DIR` | Absolute path of the private directory for a `raven builds run` child |
 | `RAVEN_TRACE_DIR` | Absolute path of the trace corpus for a `quint test --after-replay` child |
+| `RAVEN_COMPILE_SLOTS` | Optional per-user limit on concurrent compilations by participating callers |
+| `RAVEN_COMPILE_SLOT_DIR` | Absolute directory of shared slot locks, default `~/.cache/raven/compile-slots` |
+| `RAVEN_PROGRAM_STORE_MB` | Published program store size in MiB, default 2048 |
 
 With no explicit policy, an existing live link remains pinned when HOME
 changes. A script that changes HOME can capture the output first or set
@@ -98,6 +101,43 @@ steps for existing projects. [Direct output migration](docs/migration/raven-dire
 
 The Lean-specific `RAVEN_LEAN_OUT` and `RAVEN_LEAN_OLEAN` settings
 still override their respective defaults.
+
+## Share compiled programs
+
+```sh
+raven builds odin test tests/layout -o:none -define:SMALL=true -- -tests:layout.wraps -threads:2 -seed:7
+raven builds odin build tools/gen -o:none
+raven builds odin build tools/gen -o:none -out:bin/gen
+```
+
+`test` runs the executable on every call and passes through its streams, signals
+and exit status. Only the compilation is reused. Put test names, the requested
+thread count and the seed after `--`. The runner caps the thread count to the
+number of selected tests. If any requested test is missing, the command fails
+before running a test. An Odin version with an unrecognized runner needs an
+updated patch before accepting these options.
+
+Raven checks source and import bytes, build tags, loaded files and directories,
+collections, foreign and linker inputs, compiler identity, flags and the
+compiler environment. It compiles each time when it cannot determine the inputs
+or the inputs change during compilation. Raven trusts the compiler's bundled
+LLVM and system libraries and frameworks identified by the platform release
+and SDK. A failed compile publishes nothing. Use `--fresh` to compile again.
+Use `--verbose` to see when Raven waits for another compilation and whether it
+compiled or reused the program.
+
+`--slots N` overrides `RAVEN_COMPILE_SLOTS`. Participating callers using the
+same slot directory coordinate across projects. A caller using a limit of N
+uses the first N slots. The store evicts the oldest eligible programs when
+making room, with a default limit of 2 GiB. It protects running tests and
+paths printed within the last hour. A build fails when protected objects
+leave too little space. You can remove `program-store` from the Raven output
+directory when all users of it are idle.
+
+`build` prints the stored executable's absolute path. An executable that needs
+libraries relative to its location, such as one using `@rpath`, can be copied
+with `-out:FILE` to the caller's directory. Use an existing destination
+directory. Raven replaces the copy by rename and prints FILE as given.
 
 ## Set up a project
 

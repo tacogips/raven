@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse"]
+depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse", "test:build-reuse"]
 run = [
   "python -B tests/java_free.py bin/raven verify",
   "python tests/build_paths.py",
@@ -350,3 +350,8 @@ run = "mise run test"
 depends = ["build:cli"]
 description = "Verify pass reuse with Lean, Quint, native replay, input changes and mutants"
 run = "python -B tests/java_free.py python -B tests/verify_reuse.py"
+
+[tasks."test:build-reuse"]
+depends = ["build:cli"]
+description = "Shared compiled programs: decision proof, competing builders with native replay, input changes, slots and mutants"
+run = "python -B tests/java_free.py python -B tests/build_reuse.py"

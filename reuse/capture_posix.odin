@@ -166,3 +166,23 @@ lexical_witness :: proc(path: cstring, spelling, project_root: string) -> rule.D
 	}
 	return finish_hash(&h)
 }
+
+@(private)
+foreign_thin_archive :: proc(path: string, allocator: mem.Allocator) -> bool {
+	cp, err := strings.clone_to_cstring(path, allocator)
+	if err != nil {return true}
+	defer delete(cp, allocator)
+	fd := posix.open(cp, {.NONBLOCK, .CLOEXEC})
+	if fd < 0 {return true}
+	defer posix.close(fd)
+	header: [8]byte
+	n := 0
+	for n < len(header) {
+		count := posix.read(fd, raw_data(header[n:]), uint(len(header)-n))
+		if count < 0 && posix.errno() == .EINTR {continue}
+		if count < 0 {return true}
+		if count == 0 {break}
+		n += int(count)
+	}
+	return string(header[:n]) == "!<thin>\n"
+}

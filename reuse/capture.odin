@@ -46,6 +46,8 @@ Capture :: struct {
 	facts: [dynamic]Fact,
 	seen: map[string]bool,
 	trusted_runtime: []rule.Digest,
+	covered: map[string]bool, // lifetime: cache of resolved file facts, owned by the capture.
+	link: bool,
 }
 
 cache_make :: proc(allocator: mem.Allocator) -> (out: Cache, err: mem.Allocator_Error) {
@@ -70,6 +72,8 @@ capture_destroy :: proc(c: ^Capture) {
 	}
 	delete(c.facts)
 	delete(c.seen)
+	for path in c.covered {delete(path, c.allocator)}
+	delete(c.covered)
 	c^ = {}
 }
 
@@ -348,6 +352,7 @@ add_lean :: proc(c: ^Capture, root, file: string, depth := 0) {
 Odin_Use :: struct {
 	vendor, shared: bool,
 	runtime: string,
+	system: [dynamic]string, // lifetime: slice owned by caller, names by capture cache
 }
 
 // lifetime: digests stay with the caller until add_odin has returned.
@@ -400,6 +405,10 @@ odin_source :: proc(c: ^Capture, operand: string, item: Entry, collections: []fo
 			odin_source(c, path, next, collections, use, depth+1)
 		}
 	case .Regular:
+		if c.link {
+			program_source_words(c, operand, item.text, &use.system, true)
+			if c.failed {return}
+		}
 		refs, err := formal.odin_references(item.text, c.allocator)
 		if err != nil {give_up(c, "out of memory"); return}
 		defer delete(refs.list, c.allocator)
@@ -424,7 +433,9 @@ odin_source :: proc(c: ^Capture, operand: string, item: Entry, collections: []fo
 				dependency := entry_of(c, path)
 				if dependency.kind == .Regular {problem_at(c, path, "expected an Odin package"); return}
 				odin_source(c, path, dependency, collections, use, depth+1)
-			case .Foreign, .Load:
+			case .Foreign:
+				foreign_input(c, path)
+			case .Load:
 				file_fact(c, path, entry_of(c, path))
 			case .Load_Directory:
 				for name in add_directory(c, path, false) {
@@ -438,6 +449,11 @@ odin_source :: proc(c: ^Capture, operand: string, item: Entry, collections: []fo
 
 add_odin :: proc(c: ^Capture, operand: string, collections: []formal.Path_Pair) -> Odin_Use {
 	use: Odin_Use
+	if c.link {
+		names, err := make([dynamic]string, c.allocator)
+		if err != nil {give_up(c, "out of memory"); return {}}
+		use.system = names
+	}
 	item := entry_of(c, operand, true)
 	if item.kind == .Missing {problem_at(c, operand, "Odin source does not exist")}
 	odin_source(c, operand, item, collections, &use, 0)
@@ -449,4 +465,85 @@ capture_files :: proc(c: Capture, report: proc(string)) {
 	for fact in c.facts {
 		if strings.has_prefix(fact.tag, "file:") {report(fact.tag[len("file:"):])}
 	}
+}
+
+// lifetime: names belongs to the caller and borrows the text from the cache.
+program_source_words :: proc(c: ^Capture, path, text: string, names: ^[dynamic]string, reject_timestamp: bool) {
+	words, timestamp, err := formal.program_words(text, c.allocator)
+	if err != nil {give_up(c, "out of memory"); return}
+	defer delete(words, c.allocator)
+	if timestamp && reject_timestamp {problem_at(c, path, "ODIN_COMPILE_TIMESTAMP"); return}
+	if _, push := append(names, ..words); push != nil {give_up(c, "out of memory")}
+}
+
+@(private)
+foreign_input :: proc(c: ^Capture, path: string) {
+	item := entry_of(c, path)
+	if item.kind == .Directory {
+		walk_tree(c, path, item, 0, false)
+		return
+	}
+	if c.link && item.kind == .Regular {
+		if strings.has_suffix(path, ".asm") || strings.has_suffix(path, ".s") || strings.has_suffix(path, ".S") {
+			problem_at(c, path, "assembler source can include other files")
+			return
+		}
+		if foreign_thin_archive(path, c.allocator) {
+			problem_at(c, path, "thin archive names other files")
+			return
+		}
+	}
+	file_fact(c, path, item)
+}
+
+// lifetime: path and the file facts are borrowed for this call.
+capture_covers :: proc(c: ^Capture, path: string) -> bool {
+	if c.covered == nil {
+		resolved, err := make(map[string]bool, len(c.facts), c.allocator)
+		if err != nil {return false}
+		c.covered = resolved
+		for fact in c.facts {
+			if !strings.has_prefix(fact.tag, "file:") {continue}
+			absolute, path_err := os.get_absolute_path(fact.tag[len("file:"):], c.allocator)
+			if path_err != nil {continue}
+			if c.covered[absolute] {
+				delete(absolute, c.allocator)
+				continue
+			}
+			if _, insert_err := map_insert(&c.covered, absolute, true); insert_err != nil {
+				delete(absolute, c.allocator)
+				return false
+			}
+		}
+	}
+	return c.covered[path]
+}
+
+// Scan a tool tree already captured by add_tree. The names borrow the cache's text.
+program_tree_words :: proc(c: ^Capture, path: string, names: ^[dynamic]string, depth := 0) {
+	if c.failed {return}
+	if depth > 128 {problem_at(c, path, "directory nesting or symlink cycle"); return}
+	item := entry_of(c, path, tool = true)
+	switch item.kind {
+	case .Directory:
+		for name in item.names {
+			program_tree_words(c, join(c, path, name), names, depth+1)
+		}
+	case .Regular:
+		if strings.has_suffix(path, ".odin") {
+			source := entry_of(c, path, true, tool = true)
+			program_source_words(c, path, source.text, names, false)
+		}
+	case .Missing, .Unreadable:
+	}
+}
+
+add_link_file :: proc(c: ^Capture, path: string) {
+	if entry_of(c, path).kind != .Regular {problem_at(c, path, "expected a link input"); return}
+	foreign_input(c, path)
+}
+
+add_link_candidate :: proc(c: ^Capture, path: string) {
+	if entry_of(c, path).kind == .Directory {problem_at(c, path, "expected a library file"); return}
+	foreign_input(c, path)
 }

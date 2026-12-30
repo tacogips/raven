@@ -410,7 +410,7 @@ Rule: a test of an old layout keeps its assertions and gets that layout by `rave
 
 | File | Change |
 | --- | --- |
-| `tests/cli/main.odin` | fixtures run `builds prepare`; expected `-out:`, `--out-itf`, `RAVEN_RUNNER_BIN` and probe paths absolute. The usage test keeps "does not create `.raven`". Builds help lists `unlink`, and all six usage errors expect the full action list `path, prepare, migrate, unlink or run` |
+| `tests/cli/main.odin` | fixtures run `builds prepare`; expected `-out:`, `--out-itf`, `RAVEN_RUNNER_BIN` and probe paths absolute. The usage test keeps "does not create `.raven`". Builds help and usage errors include the `odin` action alongside `path, prepare, migrate, unlink` and `run` |
 | `tests/placement_cli.py` | Commands other than `install`, `self-link` and `prepare`: the conflict comes from a real `.raven` under the explicit policy instead of `_apalache-out`; "blocked before any write" stays. `test_raw_verify_prepares_and_forwards`, `test_standalone_verify_...` and `test_verify_reports_...` check `OUT_DIR` and that no slot appears |
 | `tests/builds_run_edges.py`, `tests/retention_faults.py`, `tests/trace_consumer.py`, `tests/runner_isolation.py` | `builds prepare` first; the child environment also has `RAVEN_OUTPUT_DIR`; the cases "link replaced during the run" stay |
 | `tests/runner_isolation_matrix.py`, `tests/simulate_managed.py`, `tests/lean_run.py`, `tests/retention_external.py` | spelling only |

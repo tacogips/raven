@@ -1,0 +1,253 @@
+{
+  "#meta": {
+    "format": "ITF",
+    "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
+    "source": "specs/program_store.qnt",
+    "status": "ok",
+    "description": "Created by Quint on Wed Dec 30 2026 18:27:22 GMT+0900 (Japan Standard Time)",
+    "timestamp": 1798622842767
+  },
+  "vars": [
+    "arg",
+    "entry",
+    "f1",
+    "f2",
+    "h1",
+    "h2",
+    "needless",
+    "o1",
+    "o2",
+    "o3",
+    "op",
+    "owner",
+    "p1",
+    "p2"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "arg": {
+        "#bigint": "0"
+      },
+      "entry": {
+        "#bigint": "0"
+      },
+      "f1": {
+        "#bigint": "0"
+      },
+      "f2": {
+        "#bigint": "0"
+      },
+      "h1": {
+        "#bigint": "0"
+      },
+      "h2": {
+        "#bigint": "0"
+      },
+      "needless": {
+        "#bigint": "0"
+      },
+      "o1": {
+        "#bigint": "0"
+      },
+      "o2": {
+        "#bigint": "0"
+      },
+      "o3": {
+        "#bigint": "0"
+      },
+      "op": "init",
+      "owner": {
+        "#bigint": "0"
+      },
+      "p1": {
+        "#bigint": "0"
+      },
+      "p2": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "arg": {
+        "#bigint": "11"
+      },
+      "entry": {
+        "#bigint": "0"
+      },
+      "f1": {
+        "#bigint": "1"
+      },
+      "f2": {
+        "#bigint": "0"
+      },
+      "h1": {
+        "#bigint": "0"
+      },
+      "h2": {
+        "#bigint": "0"
+      },
+      "needless": {
+        "#bigint": "0"
+      },
+      "o1": {
+        "#bigint": "0"
+      },
+      "o2": {
+        "#bigint": "0"
+      },
+      "o3": {
+        "#bigint": "0"
+      },
+      "op": "want",
+      "owner": {
+        "#bigint": "0"
+      },
+      "p1": {
+        "#bigint": "1"
+      },
+      "p2": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "arg": {
+        "#bigint": "1"
+      },
+      "entry": {
+        "#bigint": "0"
+      },
+      "f1": {
+        "#bigint": "1"
+      },
+      "f2": {
+        "#bigint": "0"
+      },
+      "h1": {
+        "#bigint": "0"
+      },
+      "h2": {
+        "#bigint": "0"
+      },
+      "needless": {
+        "#bigint": "0"
+      },
+      "o1": {
+        "#bigint": "0"
+      },
+      "o2": {
+        "#bigint": "0"
+      },
+      "o3": {
+        "#bigint": "0"
+      },
+      "op": "begin",
+      "owner": {
+        "#bigint": "1"
+      },
+      "p1": {
+        "#bigint": "2"
+      },
+      "p2": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "arg": {
+        "#bigint": "11"
+      },
+      "entry": {
+        "#bigint": "0"
+      },
+      "f1": {
+        "#bigint": "1"
+      },
+      "f2": {
+        "#bigint": "0"
+      },
+      "h1": {
+        "#bigint": "1"
+      },
+      "h2": {
+        "#bigint": "0"
+      },
+      "needless": {
+        "#bigint": "0"
+      },
+      "o1": {
+        "#bigint": "0"
+      },
+      "o2": {
+        "#bigint": "0"
+      },
+      "o3": {
+        "#bigint": "0"
+      },
+      "op": "compile",
+      "owner": {
+        "#bigint": "1"
+      },
+      "p1": {
+        "#bigint": "3"
+      },
+      "p2": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 4
+      },
+      "arg": {
+        "#bigint": "1"
+      },
+      "entry": {
+        "#bigint": "1"
+      },
+      "f1": {
+        "#bigint": "0"
+      },
+      "f2": {
+        "#bigint": "0"
+      },
+      "h1": {
+        "#bigint": "1"
+      },
+      "h2": {
+        "#bigint": "0"
+      },
+      "needless": {
+        "#bigint": "0"
+      },
+      "o1": {
+        "#bigint": "1"
+      },
+      "o2": {
+        "#bigint": "0"
+      },
+      "o3": {
+        "#bigint": "0"
+      },
+      "op": "publish",
+      "owner": {
+        "#bigint": "0"
+      },
+      "p1": {
+        "#bigint": "4"
+      },
+      "p2": {
+        "#bigint": "0"
+      }
+    }
+  ]
+}

@@ -28,19 +28,21 @@ raven builds path       print the configured destination, which can differ from 
 raven builds prepare    set up the output directory for this checkout
 raven builds migrate    move existing output to the destination (stop writers first)
 raven builds run -- PROGRAM [ARG...]   run one program with a private RAVEN_RUN_DIR
+raven builds odin build|test PACKAGE   share compiled Odin programs
 raven home|builds path|prepare|migrate|unlink --project DIR   act on the checkout in DIR
 raven lean audit-file|bindings-file ...   run one audit or binding generation on given files
 raven builds --help     explain the builds actions and run lifecycle
 raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
 raven version`
 
-BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate, unlink or run (see raven builds --help)"
+BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate, unlink, run or odin (see raven builds --help)"
 
 BUILDS_USAGE :: `raven builds path                       print the configured destination
 raven builds prepare                    set up the output directory for this checkout
 raven builds migrate                    move existing output to the destination
 raven builds unlink                     remove managed links and keep output
 raven builds run -- PROGRAM [ARG...]    run PROGRAM with a private RAVEN_RUN_DIR
+raven builds odin build|test PACKAGE    share compiled Odin programs
 raven builds --help | help              print this help
 
 raven home --create creates the active output directory if needed.
@@ -396,6 +398,7 @@ dispatch :: proc(argv: []string) -> int {
 			return 0
 		}
 		if len(args) >= 2 && args[1] == "run" {return cmd_builds_run(args[2:])}
+		if len(args) >= 2 && args[1] == "odin" {return cmd_builds_odin(args[2:])}
 		if len(args) < 2 {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
 		project, ok := project_option(args[2:])
 		if !ok {return fail(EXIT_USAGE, BUILDS_ACTIONS)}

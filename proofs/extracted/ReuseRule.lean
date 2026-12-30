@@ -1,9 +1,10 @@
 -- raven-ir extract-lean (raven-ir/1 lean)
 -- GENERATED from Odin source. Do not edit; regenerate with `raven-ir extract-lean`.
 -- source: reuse/rule
+-- source-file: program.odin sha256=5ba26f5fbb8705e9f919790c53af4199e47fcd495785151ee95475bcf7bd66a2
 -- source-file: rule.odin sha256=dae1f07b2cbb586d2dc6f9d686c5e7d27a18e2c945ba90ea183e852859bd311d
 -- overflow-default: wrap
--- body-sha256: b7fd50137adb1022090ce67a1ef5773325e33ad7f8fe1b113b48e92afc77393c
+-- body-sha256: 11fab3b4bf21456a76db205e97fb72cb886e5c13636ecdaa5ca490a6eafc7a97
 set_option linter.unusedVariables false
 namespace ReuseRule
 
@@ -28,6 +29,12 @@ structure Digest where
   d : UInt64
   deriving Repr, DecidableEq, Inhabited
 
+-- program.odin:6:1
+structure Product where
+  digest : Digest
+  size : UInt64
+  deriving Repr, DecidableEq, Inhabited
+
 -- rule.odin:23:1
 structure Record where
   intact : Bool
@@ -43,6 +50,7 @@ structure Inputs where
   witness : Digest
   deriving Repr, DecidableEq, Inhabited
 
+def HANDED_OUT : UInt64 := (3600 : UInt64)
 def FORMAT : UInt32 := (1 : UInt32)
 
 -- rule.odin:36:1
@@ -52,6 +60,22 @@ def same_digest (x : Digest) (y : Digest) : Bool := Id.run do
 -- rule.odin:40:1
 def may_reuse (fresh : Bool) (now : Inputs) (record : Record) : Bool := Id.run do
   return ((((((!fresh) && now.known) && record.intact) && (decide (record.format = (1 : UInt32)))) && (decide (record.outcome = Outcome.Passed))) && (_root_.ReuseRule.same_digest record.key now.key))
+
+-- program.odin:12:1
+def may_reuse_program (fresh : Bool) (now : Inputs) (record : Record) (named : Product) (found : Product) : Bool := Id.run do
+  return ((((_root_.ReuseRule.may_reuse fresh now record) && (decide (named.size ≠ (0 : UInt64)))) && (decide (named.size = found.size))) && (_root_.ReuseRule.same_digest named.digest found.digest))
+
+-- program.odin:16:1
+def fits (used : UInt64) (size : UInt64) (limit : UInt64) : Bool := Id.run do
+  return ((decide (size ≤ limit)) && (decide (used ≤ (limit - size))))
+
+-- program.odin:23:1
+def handed_out (now : UInt64) (u_at : UInt64) : Bool := Id.run do
+  return ((decide (u_at ≥ now)) || (decide ((now - u_at) < (3600 : UInt64))))
+
+-- program.odin:27:1
+def may_remove (held : Bool) (printed : Bool) (now : UInt64) (u_at : UInt64) : Bool := Id.run do
+  return ((!held) && (!(printed && (_root_.ReuseRule.handed_out now u_at))))
 
 -- rule.odin:46:1
 def may_store (outcome : Outcome) (before : Inputs) (u_after : Inputs) : Bool := Id.run do

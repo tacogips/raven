@@ -17,7 +17,7 @@ Reuse_Choice :: struct {
 	odin_runtime: string,
 }
 
-Reuse_Tool :: enum {Odin, C, Lean, Quint, Evaluator, Veil}
+Reuse_Tool :: enum {Odin, C, Lean, Quint, Evaluator, Veil, Clang}
 
 Reuse_Tool_Info :: struct {
 	loaded: bool,
@@ -82,6 +82,7 @@ reuse_tool_info :: proc(state: ^Verify_Reuse, tool: Reuse_Tool) -> Reuse_Tool_In
 	switch tool {
 	case .Odin: name = "odin"
 	case .C: name = "cc"
+	case .Clang: name = "clang"
 	case .Lean: name = "lean"
 	case .Quint: name = "quint"
 	case .Evaluator:
@@ -98,6 +99,12 @@ reuse_tool_info :: proc(state: ^Verify_Reuse, tool: Reuse_Tool) -> Reuse_Tool_In
 	if name != "" {
 		info.path, _ = resolve_real_tool(name)
 		info.invocation, _ = find_tool(name)
+		if tool == .Clang {
+			if override := os.get_env_alloc("ODIN_CLANG_PATH", context.allocator); override != "" {
+				info.path, _ = os.get_absolute_path(override, context.allocator)
+				info.invocation = info.path
+			}
+		}
 		version_flag := "version" if tool == .Odin else "--version"
 		version, version_ok := reuse_query(info.path, version_flag)
 		if !version_ok {info.problem = fmt.aprintf("cannot identify %s", name)}
@@ -108,7 +115,7 @@ reuse_tool_info :: proc(state: ^Verify_Reuse, tool: Reuse_Tool) -> Reuse_Tool_In
 			if !root_ok || !is_absolute(info.root) {info.problem = "cannot identify Odin root"}
 		}
 		when ODIN_OS == .Darwin {
-			if tool == .C && info.problem == "" {
+			if (tool == .C || tool == .Clang) && info.problem == "" {
 				xcrun, _ := resolve_real_tool("xcrun")
 				sdk, sdk_ok := reuse_query(xcrun, "--show-sdk-path")
 				info.sdk = sdk
@@ -135,13 +142,13 @@ reuse_add_tool :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, tool: Reuse_Tool
 	info := reuse_tool_info(state, tool)
 	if info.problem != "" {reuse.give_up(c, info.problem); return}
 	switch tool {
-	case .Odin, .C, .Lean, .Quint:
+	case .Odin, .C, .Lean, .Quint, .Clang:
 		reuse.add_required_file(c, info.path, tool = true)
 		if info.invocation != "" && info.invocation != info.path {
 			reuse.add_required_file(c, info.invocation, tool = true)
 		}
 		reuse.add_value(c, fmt.aprintf("version.%v", tool), info.version)
-		if tool == .C {reuse.add_value(c, "sdk", info.sdk)}
+		if tool == .C || tool == .Clang {reuse.add_value(c, "sdk", info.sdk)}
 		if tool == .Odin {
 			reuse.add_tree(c, join_path(info.root, "core"), tool = true)
 			reuse.add_tree(c, join_path(info.root, "base"), tool = true)

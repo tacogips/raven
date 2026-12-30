@@ -74,3 +74,18 @@ virtual.arena_init_growing(&a)`, ""},
 	word, err = lean_reads_outside("def x := «IO».println", context.allocator)
 	testing.expect(t, err == nil && word == "quoted identifier")
 }
+
+@(test)
+closure_program_words :: proc(t: ^testing.T) {
+	source := "// \"system:no\" ODIN_COMPILE_TIMESTAMP\nforeign import x {\"system:c\", `system:m`}; text :: \"system:\""
+	words, timestamp, err := program_words(source, context.allocator)
+	defer delete(words, context.allocator)
+	testing.expect(t, err == nil && !timestamp && len(words) == 2)
+	if len(words) == 2 {
+		testing.expect_value(t, words[0], "c")
+		testing.expect_value(t, words[1], "m")
+	}
+	names, has_timestamp, timestamp_err := program_words("value :: ODIN_COMPILE_TIMESTAMP", context.allocator)
+	defer delete(names, context.allocator)
+	testing.expect(t, timestamp_err == nil && has_timestamp && len(names) == 0)
+}

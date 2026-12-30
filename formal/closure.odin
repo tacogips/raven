@@ -193,3 +193,24 @@ lean_source_imports :: proc(text: string, allocator: mem.Allocator) -> ([]string
 	copy(out, paths[:])
 	return out, true, nil
 }
+
+// The returned slice is owned by the allocator. Names borrow text.
+program_words :: proc(text: string, allocator: mem.Allocator) -> (system: []string, timestamp: bool, err: mem.Allocator_Error) {
+	list := tokens(text, .Odin, allocator) or_return
+	defer delete(list)
+	count := 0
+	has_timestamp := false
+	for token in list {
+		if token.quote && len(token.text) > len("system:") && strings.has_prefix(token.text, "system:") {count += 1}
+		if !token.quote && token.text == "ODIN_COMPILE_TIMESTAMP" {has_timestamp = true}
+	}
+	names := make([]string, count, allocator) or_return
+	i := 0
+	for token in list {
+		if token.quote && len(token.text) > len("system:") && strings.has_prefix(token.text, "system:") {
+			names[i] = token.text[len("system:"):]
+			i += 1
+		}
+	}
+	return names, has_timestamp, nil
+}

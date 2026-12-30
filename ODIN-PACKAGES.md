@@ -20,9 +20,11 @@ and schedule of `raven verify`, plus engine selection, Quint IR validation and v
 It imports only core. The CLI owns the Veil processes, installation lock and filesystem cache.
 
 Keep `reuse/rule` free of imports so Raven IR can extract its decisions for Lean.
-The `reuse` package owns dependency captures and the pass store. It imports
-`formal` for source scanning and `reuse/rule` for the decision types. The CLI
-supplies the plan and tools, and native replay drives the same store API.
+The `reuse` package owns dependency captures, pass records, stored programs and
+the locks protecting publication and use. It imports `formal` for source scanning
+and `reuse/rule` for the decision types. The CLI supplies the verification plan,
+selects the compiler, patches the test runner and manages compilation slots.
+Native replay drives the same store API.
 
 The compiler source list for ir includes examples/gate_controller through
 ir/ir_test.odin. Reproduce the project attributes explicitly. This is a
