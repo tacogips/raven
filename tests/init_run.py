@@ -808,10 +808,9 @@ def probe_init_lock(project: Path, marker: str, *, locked: bool) -> None:
 
 
 def ready_init_tree(lab: Lab, project: Path) -> None:
-    require(set(os.listdir(project)) == {".raven", "_apalache-out", "quint-odin"}, "unexpected project entries")
-    storage = project / ".raven"
-    require(set(os.listdir(storage)) == {"_apalache-out"} and not os.listdir(project / "_apalache-out"),
-            "unexpected storage entries")
+    require(os.listdir(project) == ["quint-odin"], "unexpected project entries")
+    storage = computed_output(project, lab.env["RAVEN_BUILD_ROOT"])
+    require(not storage.exists() or not os.listdir(storage), "unexpected storage entries")
     imports = project / "quint-odin"
     require(set(os.listdir(imports)) == {*IMPORT_NAMES, ".raven-support"}, "unexpected import entries")
     for name in IMPORT_NAMES:
@@ -925,7 +924,7 @@ def init_without_guard(lab: Lab) -> None:
         require(help_result.returncode == 0 and help_result.stderr == "" and
                 help_result.stdout.startswith("raven init [--check]\n"), shown(help_result))
         r = lab.run(["init", "--check"], project, timeout=INIT_TIMEOUT)
-        missing = [".raven", "_apalache-out", *(f"quint-odin/{name}" for name in IMPORT_NAMES)]
+        missing = [f"quint-odin/{name}" for name in IMPORT_NAMES]
         expected = "".join(f"missing {name}\n" for name in missing)
         expected += "raven: project setup is not current; run raven init\n"
         require((r.returncode, r.stdout, r.stderr) == (1, "", expected), shown(r))
