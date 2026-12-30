@@ -846,7 +846,8 @@ def inventory(area):
     expect(result, 0, "simulate 1000x60")
     assert "safe: apalache, 8 steps, needs Java: bounded experiment" in result.stdout
     assert "never: simulator, then veil" in result.stdout and "; 1 needs Java" in result.stdout
-    assert not lab.events() and before == snapshot(lab.project)
+    # Identifying a tool for the reuse of passed results is all that --list may ask of it.
+    assert all(e["argv"] == ["--version"] for e in lab.events()) and before == snapshot(lab.project), lab.events()
     lab.configure(simulate="violation")
     expect(lab.call("verify", "model.qnt"), 0)
     checks = [e["argv"] for e in lab.events() if e["argv"][:2] == ["verify", "model.qnt"]]

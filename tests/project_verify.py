@@ -832,7 +832,24 @@ def receipt_cases(project: Path) -> None:
 
 
 def inventory(result) -> list[str]:
-    return [line for line in result.stdout.splitlines() if not line.startswith(("raven verify:", "note:"))]
+    """The lines before the count line. The decisions after it must name the same parts in the same order."""
+    lines = result.stdout.splitlines()
+    count, = [i for i, line in enumerate(lines) if line.startswith("raven verify: ") and line.endswith(" unresolved")]
+    kinds = [line.split()[0] for line in lines[:count] if line.split()[0] not in ("skipped", "unresolved")]
+    decisions = lines[count+1:count+1+len(kinds)]
+    require([line.split()[:3] for line in decisions] == [["would", "run", kind] for kind in kinds]
+            and all(line.endswith(": --fresh") for line in decisions), shown(result))
+    rest = lines[count+1+len(kinds):]
+    if result.returncode == 0:
+        require(rest[:1] == [f"raven verify: {len(kinds)} would run, 0 would be reused"], shown(result))
+        rest = rest[1:]
+    require(all(line.startswith(("raven verify:", "note:")) for line in rest), shown(result))
+    return lines[:count]
+
+
+def work(project: Path) -> list:
+    """Tool calls other than the questions that identify a tool for the reuse of passed results."""
+    return [c for c in calls(project) if c["args"] not in (["version"], ["root"], ["--version"], ["--show-sdk-path"])]
 
 
 def receipt_run(lab: Lab, project: Path, operand: str, generated: bool,
@@ -885,7 +902,7 @@ def p16(lab: Lab) -> None:
         f"replay       {RECEIPT_REPLAY} (2 checked-in traces)",
         "skipped      cases/skip.itf.json: deliberately invalid trace",
     ] and "4 parts, 1 skipped, 0 unresolved" in r.stdout, shown(r))
-    require(not calls(project) and not any((project / name).exists() for name in (
+    require(not work(project) and not any((project / name).exists() for name in (
         RECEIPT_MARKER, ".raven", "_apalache-out", "../list-builds"
     )), "verify --list ran a tool or wrote build storage")
 
@@ -937,13 +954,13 @@ def receipt_registration(lab: Lab) -> None:
     write(project / nearby, model("nearby"))
     r = lab.fake_run(["verify", "--list"], project)
     require(r.returncode == 0 and inventory(r) == [f"model        {nearby} (simulate 1000x60)"]
-            and not calls(project), shown(r))
+            and not work(project), shown(r))
     write(project / runner / "unmapped.itf.json", RECEIPT_ITF)
     r = lab.fake_run(["verify", "--list"], project)
     require(r.returncode == 1 and inventory(r) == [
         f"model        {nearby} (simulate 1000x60)",
         f"unresolved   {runner}: traces that no replay program is known for; say it under traces in raven.json",
-    ] and not calls(project), shown(r))
+    ] and not work(project), shown(r))
 
     for entry in ({}, {"flags": [RECEIPT_DEFINE]}, {"models": []}):
         project = receipt_project(lab, "p17 empty opt-in", source)
@@ -1024,7 +1041,7 @@ def receipt_registration(lab: Lab) -> None:
     for entry, expected in (({}, [model_row, skip]), (config["replays"], plan)):
         write(project / "raven.json", json.dumps(config | {"replays": entry}))
         r = lab.fake_run(["verify", "--list"], project)
-        require(r.returncode == 0 and inventory(r) == expected and not calls(project), shown(r))
+        require(r.returncode == 0 and inventory(r) == expected and not work(project), shown(r))
 
     project = receipt_project(lab, "p17 implicit import", RUNNER + f"// {machine}\n")
     write(project / "lib/decoder.odin", RUNNER.replace("package main", "package decoder"))
@@ -1032,7 +1049,7 @@ def receipt_registration(lab: Lab) -> None:
     for entry in ({}, {runner: {"flags": [RECEIPT_DEFINE]}}, config["replays"]):
         write(project / "raven.json", json.dumps(config | {"replays": entry}))
         r = lab.fake_run(["verify", "--list"], project)
-        require(r.returncode == 0 and inventory(r) == [*plan, library_skip] and not calls(project), shown(r))
+        require(r.returncode == 0 and inventory(r) == [*plan, library_skip] and not work(project), shown(r))
 
 
 def receipt_selection(lab: Lab) -> None:
@@ -1070,7 +1087,7 @@ def receipt_selection(lab: Lab) -> None:
             description = "2 checked-in traces" if len(checked) == 2 else "1 checked-in trace"
             expected.append(f"replay       {package} ({description})")
         r = lab.fake_run(["verify", "--list", operand], project)
-        require(r.returncode == 0 and inventory(r) == expected and not calls(project), shown(r))
+        require(r.returncode == 0 and inventory(r) == expected and not work(project), shown(r))
 
         r = lab.fake_run(["verify", "--jobs", "1", operand], project, extra={
             "RAVEN_ODIN_FLAGS": env_define, "RAVEN_KEEP_TEST_SCRATCH": "1",

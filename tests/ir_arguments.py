@@ -135,8 +135,9 @@ with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
             assert result.returncode == compiler.returncode and not result.stdout, (result.returncode, result.stderr)
             assert b'raven:spec' in result.stderr, result.stderr
 
-# A fresh worker can be read under a conflicting placement, but writers and bad
-# invocations must leave both the worker and placement untouched.
+# A fresh worker can be read under a conflicting placement. An extraction writes
+# only the file it was asked for, so it runs too; a command that needs the output
+# directory is refused. All of them leave the worker and placement untouched.
 with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
     conflict_env = env.copy()
     conflict_env['RAVEN_BUILD_ROOT'] = str(Path(directory) / 'different-policy')
@@ -146,11 +147,17 @@ with tempfile.TemporaryDirectory(dir=root / '.raven') as directory:
     read = subprocess.run([str(cli), 'ir', 'check', '--fragment=advanced', source],
                           cwd=root, env=conflict_env, capture_output=True)
     assert read.returncode == 0, (read.returncode, read.stderr)
-    output = Path(directory) / 'blocked.qnt'
+    output = Path(directory) / 'extracted.qnt'
     write = subprocess.run([str(cli), 'ir', 'extract-quint', '--fragment=advanced',
                             source, '-o', str(output)], cwd=root, env=conflict_env,
                            capture_output=True)
-    assert write.returncode == 1 and not output.exists(), (write.returncode, write.stderr)
+    assert write.returncode == 0, (write.returncode, write.stderr)
+    assert [p.name for p in Path(directory).iterdir()] == [output.name]
+    managed = subprocess.run([str(cli), 'builds', 'run', '--', 'true'], cwd=root,
+                             env=conflict_env, capture_output=True)
+    assert managed.returncode == 1 and b'conflicts with expected output' in managed.stderr, (
+        managed.returncode, managed.stderr)
+    assert not Path(conflict_env['RAVEN_BUILD_ROOT']).exists()
     bad = subprocess.run([str(cli), 'ir', 'check', '--quint-bound', '--fragment=2', source],
                          cwd=root, env=conflict_env, capture_output=True)
     assert bad.returncode == 2 and b'--quint-bound needs PROC=K' in bad.stderr
