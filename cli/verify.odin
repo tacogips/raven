@@ -9,10 +9,11 @@ import "core:strconv"
 import "core:strings"
 import "../formal"
 
-VERIFY_USAGE :: `raven verify [--list] [--jobs N] [PATH...]   run the formal work of a project
+VERIFY_USAGE :: `raven verify [--list] [--fresh] [--jobs N] [PATH...]   run the formal work of a project
 raven verify --starter                      run the four starter steps
 Without raven.json and without arguments the starter steps run; "raven verify ." checks the
 project. PATH selects files or directories below the root. --list only prints what would run.
+--fresh runs every part. RAVEN_VERIFY_FRESH=1 does the same.
 --jobs N runs at most N parts at a time (1 to 64, default: cores, at most 4).
 Exit 0 all passed; 1 a part failed or was blocked, something is unresolved or nothing was found;
 2 usage or an invalid raven.json.
@@ -34,6 +35,7 @@ Part_Result :: struct {
 	code:    int,
 	seconds: f64,
 	log:     string,
+	reused:  bool,
 }
 
 verify_starter :: proc() -> int {
@@ -224,7 +226,7 @@ clean_run :: proc(plan: formal.Plan, dir: string, results: []Part_Result) -> boo
 	}
 	ok := true
 	for r, i in results {
-		if r.state != .Passed || needed[i] {continue}
+		if r.reused || r.state != .Passed || needed[i] {continue}
 		path := part_directory(dir, plan, i)
 		if os.is_directory(path) && os.remove_all(path) != nil {
 			fail(EXIT_FAILURE, "cannot remove %s", path)
@@ -234,25 +236,38 @@ clean_run :: proc(plan: formal.Plan, dir: string, results: []Part_Result) -> boo
 	return ok
 }
 
-run_project :: proc(project: Project, selection: []string, jobs: int) -> int {
+run_project :: proc(project: Project, selection: []string, jobs: int, fresh: bool) -> int {
 	plan := project.plan
 	if listed_count(plan) == 0 {
+		fmt.println("raven verify: 0 ran, 0 reused")
 		return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection))
 	}
 	out, setup_code := use_output()
 	if setup_code != 0 {return setup_code}
-	for p in plan.parts {
-		if p.kind == .Proof || p.kind == .Definitions || p.kind == .Bindings || (p.kind == .Vectors && p.lean) {
-			if code := use_mise_lean(); code != 0 {return code}
-			break
+	if code := verify_environment(plan); code != 0 {return code}
+	state := make_verify_reuse(plan, out, fresh)
+	dir := ""
+	results: []Part_Result
+	if reuse_announcements(&state) {
+		var_err: os.Error
+		dir, var_err = os.make_directory_temp(out.dir, "verify.", context.allocator)
+		if var_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), var_err)}
+		completed: bool
+		results, completed = run_plan(plan, dir, jobs, &state)
+		if !completed {reuse_finish(&state); return EXIT_FAILURE}
+	} else {
+		results = make([]Part_Result, len(plan.parts))
+		for _, i in results {
+			results[i] = Part_Result{state = .Passed, reused = plan.parts[i].kind != .Tool}
 		}
 	}
-	dir, dir_err := os.make_directory_temp(out.dir, "verify.", context.allocator)
-	if dir_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), dir_err)}
-	results, completed := run_plan(plan, dir, jobs)
-	if !completed {return EXIT_FAILURE}
+	ran, reused := 0, 0
 	passed, failed, blocked := 0, 0, 0
 	for r, i in results {
+		if plan.parts[i].kind != .Tool {
+			if r.reused {reused += 1}
+			else if r.state == .Passed || r.state == .Failed {ran += 1}
+		}
 		switch r.state {
 		case .Passed:
 			if plan.parts[i].kind != .Tool {passed += 1}
@@ -264,6 +279,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int) -> int {
 		}
 	}
 	fmt.printfln("raven verify: %d passed, %d failed, %d blocked, %d unresolved, %d skipped", passed, failed, blocked, len(plan.unresolved), len(plan.skipped))
+	fmt.printfln("raven verify: %d ran, %d reused", ran, reused)
 	print_note(plan)
 	for r, i in results {
 		p := plan.parts[i]
@@ -279,7 +295,8 @@ run_project :: proc(project: Project, selection: []string, jobs: int) -> int {
 			fmt.printfln("blocked %s: needs %s", part_label(plan, i), strings.join(needs[:], ", "))
 		}
 	}
-	cleaned := clean_run(plan, dir, results)
+	reuse_finish(&state)
+	cleaned := dir == "" || clean_run(plan, dir, results)
 	if failed > 0 || blocked > 0 || len(plan.unresolved) > 0 || !cleaned {return EXIT_FAILURE}
 	return 0
 }
@@ -289,7 +306,7 @@ default_jobs :: proc() -> int {
 }
 
 cmd_verify :: proc(args: []string) -> int {
-	list, starter := false, false
+	list, starter, fresh := false, false, false
 	jobs := 0
 	operands := make([dynamic]string)
 	for i := 0; i < len(args); i += 1 {
@@ -301,6 +318,8 @@ cmd_verify :: proc(args: []string) -> int {
 			starter = true
 		case "--list":
 			list = true
+		case "--fresh":
+			fresh = true
 		case "--jobs":
 			if i + 1 >= len(args) || !is_positive_int(args[i + 1]) {
 				fmt.eprintln(VERIFY_USAGE)
@@ -362,10 +381,17 @@ cmd_verify :: proc(args: []string) -> int {
 	}
 	suffix := fmt.aprintf("; %d needs Java", java) if java > 0 else ""
 	fmt.printfln("raven verify: %s, %d skipped, %d unresolved%s", plural(count, "part"), len(project.plan.skipped), len(project.plan.unresolved), suffix)
+	value := os.get_env_alloc("RAVEN_VERIFY_FRESH", context.allocator)
+	fresh = fresh || (value != "" && value != "0")
 	if list {
+		if env_code := verify_environment(project.plan); env_code != 0 {return env_code}
+		attempt: Attempt
+		out, _ := find_output(&attempt, ".")
+		state := make_verify_reuse(project.plan, out, fresh)
+		reuse_list(&state)
 		print_note(project.plan)
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}
 		return EXIT_FAILURE if len(project.plan.unresolved) > 0 else 0
 	}
-	return run_project(project, selection[:], default_jobs() if jobs == 0 else jobs)
+	return run_project(project, selection[:], default_jobs() if jobs == 0 else jobs, fresh)
 }

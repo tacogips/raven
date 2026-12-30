@@ -32,6 +32,8 @@ Run :: struct {
 	running:  [dynamic]Running,
 	raven:    string,
 	odin_env: []string,
+	// lifetime: run_project owns reuse_state until the runner returns.
+	reuse_state: ^Verify_Reuse,
 }
 
 @(private = "file")
@@ -203,9 +205,10 @@ report :: proc(r: ^Run, part: int, passed: bool) {
 @(private = "file")
 finish_part :: proc(r: ^Run, p: Running, code: int) {
 	passed := code == 0
-	r.results[p.part] = Part_Result{.Passed if passed else .Failed, code, time.duration_seconds(time.tick_since(p.start)), p.log}
+	r.results[p.part] = Part_Result{state = .Passed if passed else .Failed, code = code, seconds = time.duration_seconds(time.tick_since(p.start)), log = p.log}
 	formal.schedule_finish(&r.schedule, p.part, passed)
 	report(r, p.part, passed)
+	verify_after_part(r.reuse_state, p.part, code)
 }
 
 // Starts parts while the schedule allows it.
@@ -230,7 +233,7 @@ fill :: proc(r: ^Run) {
 }
 
 // The results in plan order; blocked parts have no log. ok is false after a lost child.
-run_plan :: proc(plan: formal.Plan, dir: string, jobs: int) -> (results: []Part_Result, ok: bool) {
+run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify_Reuse) -> (results: []Part_Result, ok: bool) {
 	exe, exe_err := os.get_executable_path(context.allocator)
 	if exe_err != nil {
 		fail(EXIT_FAILURE, "cannot locate the running binary: %v", exe_err)
@@ -254,9 +257,15 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int) -> (results: []Part_
 		schedule = schedule,
 		running  = make([dynamic]Running),
 		raven    = exe,
-		odin_env = split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)),
+		odin_env = reuse_state.odin_env,
+		reuse_state = reuse_state,
 	}
-	for name in VERIFY_REMOVED_ENV {os.unset_env(name)}
+	for runs, i in reuse_state.run_parts {
+		if !runs {
+			formal.schedule_preset(&r.schedule, i)
+			r.results[i] = Part_Result{state = .Passed, reused = plan.parts[i].kind != .Tool}
+		}
+	}
 	fill(&r)
 	for !formal.schedule_settled(r.schedule) {
 		if len(r.running) == 0 {
@@ -299,4 +308,10 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int) -> (results: []Part_
 		if state == .Blocked {r.results[i] = Part_Result{state = .Blocked}}
 	}
 	return r.results, true
+}
+
+verify_system :: proc() -> string {
+	info: posix.utsname
+	if posix.uname(&info) != 0 {return ""}
+	return fmt.aprintf("%s %s", cstring(&info.sysname[0]), cstring(&info.release[0]))
 }

@@ -19,6 +19,11 @@ Keep formal apart from cli for the same reason: it holds the scanners, the disco
 and schedule of `raven verify`, plus engine selection, Quint IR validation and verdict decoding.
 It imports only core. The CLI owns the Veil processes, installation lock and filesystem cache.
 
+Keep `reuse/rule` free of imports so Raven IR can extract its decisions for Lean.
+The `reuse` package owns dependency captures and the pass store. It imports
+`formal` for source scanning and `reuse/rule` for the decision types. The CLI
+supplies the plan and tools, and native replay drives the same store API.
+
 The compiler source list for ir includes examples/gate_controller through
 ir/ir_test.odin. Reproduce the project attributes explicitly. This is a
 test dependency. Check direct imports before changing the kernel.
@@ -31,4 +36,6 @@ mise exec -- python "$deps" replay --require counter --require quint-odin --forb
 mise exec -- python "$deps" quint-odin --forbid ir --forbid cli
 mise exec -- python "$deps" support --forbid cli --forbid ir --forbid quint-odin
 mise exec -- python "$deps" formal --forbid cli --forbid ir --forbid quint-odin --forbid support
+mise exec -- python "$deps" reuse/rule --forbid cli --forbid formal
+mise exec -- python "$deps" reuse --require formal --require reuse/rule --forbid cli --forbid ir --forbid quint-odin --forbid support
 ```

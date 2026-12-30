@@ -52,6 +52,8 @@ Model_Config :: struct {
 }
 
 Replay_Config :: struct {
+	inputs_declared: bool,
+	runtime: []string,
 	path:   string,
 	models: []string,
 	flags:  []string,
@@ -108,6 +110,8 @@ Tool :: enum {
 }
 
 Part :: struct {
+	inputs_declared: bool,
+	runtime: []string,
 	kind:         Part_Kind,
 	path:         string,   // what the inventory names
 	detail:       string,   // text in parentheses, "" for none
@@ -234,6 +238,8 @@ Lean_Info :: struct {
 
 @(private)
 Replay_Info :: struct {
+	inputs_declared: bool,
+	runtime: []string,
 	dir:     string,
 	models:  []string,
 	flags:   []string,

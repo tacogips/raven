@@ -116,11 +116,13 @@ quint_source_imports :: proc(text: string, allocator: mem.Allocator) -> (imports
 	list := tokens(text, .Quint, allocator) or_return
 	defer delete(list)
 	paths := make([dynamic]string, allocator) or_return
-	defer if err != nil {delete(paths)}
+	defer delete(paths)
 	for i := 1; i < len(list); i += 1 {
 		if is_word(list[i-1], "from") && list[i].quote {append(&paths, list[i].text) or_return}
 	}
-	return paths[:], nil
+	result := make([]string, len(paths), allocator) or_return
+	copy(result, paths[:])
+	return result, nil
 }
 
 Quint_Module :: struct {

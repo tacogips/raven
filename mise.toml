@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil"]
+depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse"]
 run = [
   "python -B tests/java_free.py bin/raven verify",
   "python tests/build_paths.py",
@@ -145,7 +145,7 @@ run = 'bin/raven-lean prove "$usage_file"'
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
 [tasks."build:raven"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
+sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -o:none -out:cli/raven-boot",
@@ -336,9 +336,17 @@ odin check replay -vet
 python "$deps" quint-odin --forbid ir --forbid cli
 python "$deps" support --forbid cli --forbid ir --forbid quint-odin
 python "$deps" formal --forbid cli --forbid ir --forbid quint-odin --forbid support
+python "$deps" reuse/rule --forbid cli --forbid formal
+python "$deps" reuse --require formal --require reuse/rule --forbid cli --forbid ir --forbid quint-odin --forbid support
 '''
 
 [tasks."test:release"]
 description = "Run the whole suite as the release check: unoptimized and -o:speed builds"
-env = { ODIN_CHECK_RELEASE = "1" }
+env = { ODIN_CHECK_RELEASE = "1", RAVEN_VERIFY_FRESH = "1" }
 run = "mise run test"
+
+
+[tasks."test:verify-reuse"]
+depends = ["build:cli"]
+description = "Verify pass reuse with Lean, Quint, native replay, input changes and mutants"
+run = "python -B tests/java_free.py python -B tests/verify_reuse.py"

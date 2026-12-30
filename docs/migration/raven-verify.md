@@ -71,7 +71,7 @@ None of the four surveyed projects passes an operand.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | at least one part ran, every part passed, nothing is unresolved |
+| 0 | at least one part passed, including reused passes, and nothing failed or is unresolved |
 | 1 | a part failed or was blocked, something is unresolved, or nothing was found |
 | 2 | usage, a missing selected path, or an invalid `raven.json`; nothing ran |
 | other | the code of `raven builds prepare`, unchanged |
@@ -80,8 +80,8 @@ stdout holds the inventory, the progress lines, the counts and the failure list;
 errors. Progress is in the order of completion, everything else in plan order. `(2.9 s)` is the only part of the text that
 depends on time, and the random directory name the only other varying text. Blocked parts are listed as
 `blocked KIND PATH: needs KIND PATH`. Nothing found: `raven: nothing to verify under SELECTION`.
-`--list` prints the inventory, writes nothing (not even storage links), starts only `git`, and exits 1 when something is unresolved
-or nothing was found. If models were only simulated, the counts are followed by
+`--list` prints the inventory and pass reuse decisions without writing storage links or records.
+It may query tool versions and exits 1 when something is unresolved or nothing was found. If models were only simulated, the counts are followed by
 `note: N models were simulated only; "verify" in raven.json adds a model checker`.
 
 ## 3. Discovery
@@ -591,6 +591,9 @@ None: no window, GPU, text or input code. Seen duplicated between Emaki and Bukk
 - `raven.json` in this repository and in the projects: step 4.
 
 ## 15. Implementation notes
+
+[Pass reuse](raven-verify-reuse.md) extends project verification with content keys, a per-checkout
+pass store, and the `--fresh` mode used by release checks and hosted CI.
 
 Differences from the text above:
 

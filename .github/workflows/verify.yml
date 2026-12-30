@@ -20,4 +20,5 @@ jobs:
       # Every Stage 1-9 positive, negative, staleness and mutation gate, plus the advanced and self suites.
       - run: mise run test
         env:
+          RAVEN_VERIFY_FRESH: "1"
           RAVEN_VEIL_HOME: ${{ runner.temp }}/raven-veil

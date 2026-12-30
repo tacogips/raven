@@ -1034,7 +1034,7 @@ test_bootstrap :: proc() {
 	copy_tree(fmt.aprintf("%s/cli", root), fmt.aprintf("%s/cli", tree))
 	copy_tree(fmt.aprintf("%s/ir", root), fmt.aprintf("%s/ir", tree))
 	// The binary embeds these.
-	for name in ([]string{"support", "formal", "quint-odin", "lean-odin", "tests/parity_native/spec"}) {
+	for name in ([]string{"support", "formal", "reuse", "quint-odin", "lean-odin", "tests/parity_native/spec"}) {
 		copy_tree(fmt.aprintf("%s/%s", root, name), fmt.aprintf("%s/%s", tree, name))
 	}
 	// ir/ir_test.odin imports the gate controller example, so the compiler parses it too.

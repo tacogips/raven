@@ -100,7 +100,7 @@ invariant fine = n >= 0""")
     (project / "raven.json").write_text(json.dumps({"version": 1, "models": {
         "m.qnt": {"verify": ["fine"], "refute": ["safe"]},
     }}))
-    project_env = dict(env, RAVEN_BUILD_ROOT=str(scratch / "builds"))
+    project_env = dict(env, RAVEN_VERIFY_FRESH="1", RAVEN_BUILD_ROOT=str(scratch / "builds"))
     expect(command(RAVEN, "verify", ".", cwd=project, env=project_env), 0,
            "raven verify: 3 passed, 0 failed, 0 blocked, 0 unresolved")
     assert not marker.exists(), "a migrated check started Java"

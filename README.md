@@ -141,6 +141,19 @@ summary gives a log path per failure and the command that renews a stale file. E
 passed, 1 failed, blocked, unresolved or nothing found, 2 usage or an invalid `raven.json`.
 It builds without optimization. Project mode needs POSIX.
 
+Raven reuses passes when a part’s source, transitive inputs, options, relevant
+environment and tool identities match a stored pass. The summary reports how
+many parts ran and how many were reused. Use `--list` to see which parts would
+run and why. Use `--fresh` or `RAVEN_VERIFY_FRESH=1` to run every part. Release
+checks and hosted CI use fresh runs. You can safely delete `verify-store/v1`
+from the checkout’s Raven output directory.
+
+Setup, Java model checks and parts with uncertain inputs run every time. For a
+replay that reads files, set `replays.PATH.inputs` to the files or directories
+it reads, relative to the project. Use `[]` if it only reads its traces. Raven
+trusts Lean, Veil and system library identities. Use a fresh run after editing
+installed libraries in place without changing their identities.
+
 Without `raven.json` and without arguments the four starter steps run as before
 (`raven verify --starter` runs them in any project). `raven init --verify` writes a
 `raven.json` with each open question as a `skip` entry whose reason you fill in:
@@ -150,7 +163,7 @@ Without `raven.json` and without arguments the four starter steps run as before
   "version": 1,
   "odin_flags": ["-collection:lib=odin/lib"],
   "models": {"odin/s3/upload.qnt": {"invariant": "inv_all", "steps": 40, "verify": ["inv_all", "inv_order"], "refute": ["neverRetried"]}},
-  "replays": {"odin/ui/replay": {"models": ["odin/ui/table.qnt"], "flags": ["-define:SMALL=true"]}},
+  "replays": {"odin/ui/replay": {"models": ["odin/ui/table.qnt"], "flags": ["-define:SMALL=true"], "inputs": ["odin/ui/fixtures"]}},
   "traces": {"tests/regression": "odin/ui/replay"},
   "lean": {"tests/oracle/Oracle.lean": {"root": "odin/ui/proofs"}},
   "bindings": {"tests/vectors/bindings.odin": {"lean": "odin/ui/proofs/Verified.lean"}},
@@ -316,6 +329,8 @@ worktree outside .raven. Do not stop running agents or change their files.
    - Checks that put Lean's whole bin folder on PATH make native builds use
      Lean's linker, which may not read the current macOS SDK. Expose only lean
      and lake.
+   - If `.raven` or the output directory is cached between CI jobs, set
+     `RAVEN_VERIFY_FRESH=1` there.
 
 3. Check the models
    - Rule must hold: `raven quint verify SPEC --invariant NAME` (Veil).
@@ -337,7 +352,11 @@ worktree outside .raven. Do not stop running agents or change their files.
    - While coding: odin check and the tests of the changed package.
    - Part finished: only the models and proofs of that part.
    - Review: read the logs; repeat only what is missing, failed or outdated.
-   - Same inputs, options and Raven commit already passed: reuse the result.
+   - Run `raven verify`. It reuses each pass whose inputs did not change and
+     reports how many parts ran and how many were reused. Never edit or copy its store.
+   - A line “cannot be reused” names the reason. If a replay reads files, list them
+     under `replays.PATH.inputs` in `raven.json`. Write `[]` only after reading its code.
+   - Release checks and hosted CI use `raven verify --fresh` or `RAVEN_VERIFY_FRESH=1`.
    - Complete test suite: once, before the merge.
 
 6. Finish

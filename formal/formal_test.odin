@@ -284,6 +284,7 @@ Exhaustive :: struct {
 	want:     [4]State,
 	jobs:     int,
 	ends:     int,
+	preset:   int,
 	ok:       bool,
 }
 
@@ -297,6 +298,7 @@ explore :: proc(x: ^Exhaustive, s: Schedule) {
 	for {
 		part, ok := schedule_next(&cur)
 		if !ok {break}
+		if x.preset & (1 << uint(part)) != 0 || schedule_preset(&cur, part) {x.ok = false}
 		for need in x.after[part] {
 			if cur.states[need] != .Passed {x.ok = false}
 		}
@@ -324,6 +326,16 @@ explore :: proc(x: ^Exhaustive, s: Schedule) {
 
 @(test)
 f6_schedule_exhaustive :: proc(t: ^testing.T) {
+	check_schedule_graphs(t, false)
+}
+
+@(test)
+schedule_preset_exhaustive :: proc(t: ^testing.T) {
+	check_schedule_graphs(t, true)
+}
+
+@(private = "file")
+check_schedule_graphs :: proc(t: ^testing.T, with_presets: bool) {
 	edges := [6][2]int{{0, 1}, {0, 2}, {1, 2}, {0, 3}, {1, 3}, {2, 3}}
 	for graph in 0 ..< 64 {
 		storage: [4][4]int
@@ -339,24 +351,35 @@ f6_schedule_exhaustive :: proc(t: ^testing.T) {
 			after[part] = storage[part][:n]
 		}
 		for outcomes in 0 ..< 16 {
-			// The oracle: from graph and outcomes alone.
-			want: [4]State
-			for part in 0 ..< 4 {
-				state := State.Passed if outcomes & (1 << uint(part)) != 0 else State.Failed
-				for need in after[part] {
-					if want[need] != .Passed {state = .Blocked}
+			for preset in 0 ..< (16 if with_presets else 1) {
+				// The oracle: from graph and outcomes alone.
+				want: [4]State
+				for part in 0 ..< 4 {
+					state := State.Passed if outcomes & (1 << uint(part)) != 0 else State.Failed
+					if preset & (1 << uint(part)) != 0 {state = .Passed}
+					else {
+						for need in after[part] {
+							if want[need] != .Passed {state = .Blocked}
+						}
+					}
+					want[part] = state
 				}
-				want[part] = state
-			}
-			for jobs in 1 ..= 4 {
-				x := Exhaustive{after = after[:], outcomes = outcomes, want = want, jobs = jobs, ok = true}
-				s, made := schedule_make(after[:], jobs, context.allocator)
-				testing.expect(t, made)
-				explore(&x, s)
-				schedule_destroy(&s, context.allocator)
-				if !x.ok || x.ends == 0 {
-					testing.expectf(t, false, "graph %d outcomes %d jobs %d", graph, outcomes, jobs)
-					return
+				for jobs in 1 ..= 4 {
+					x := Exhaustive{after = after[:], outcomes = outcomes, want = want, jobs = jobs, ok = true, preset = preset}
+					s, made := schedule_make(after[:], jobs, context.allocator)
+					testing.expect(t, made)
+					for part in 0..<4 {
+						if preset & (1 << uint(part)) != 0 {
+							testing.expect(t, schedule_preset(&s, part))
+							testing.expect(t, !schedule_preset(&s, part))
+						}
+					}
+					explore(&x, s)
+					schedule_destroy(&s, context.allocator)
+					if !x.ok || x.ends == 0 {
+						testing.expectf(t, false, "graph %d outcomes %d jobs %d", graph, outcomes, jobs)
+						return
+					}
 				}
 			}
 		}
@@ -384,6 +407,7 @@ f7_schedule_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, !schedule_finish(&s, 2, true))
 	part, started := schedule_next(&s)
 	testing.expect(t, started && part == 0)
+	testing.expect(t, !schedule_preset(&s, 1))
 	_, second := schedule_next(&s)
 	testing.expect(t, !second)
 	testing.expect(t, schedule_finish(&s, 0, false))

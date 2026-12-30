@@ -128,7 +128,12 @@ replay_directories :: proc(w: ^Work) -> mem.Allocator_Error {
 		info.traces = make([dynamic]string, w.allocator) or_return
 		flags := make([dynamic]string, w.allocator) or_return
 		append(&flags, ..w.config.odin_flags) or_return
-		if config >= 0 {append(&flags, ..w.config.replays[config].flags) or_return}
+		if config >= 0 {
+			entry := w.config.replays[config]
+			append(&flags, ..entry.flags) or_return
+			info.inputs_declared = entry.inputs_declared
+			info.runtime = clone_strings(entry.runtime, w.allocator) or_return
+		}
 		info.flags = flags[:]
 		models, _ := replay_models(w, dir, config) or_return
 		info.models = models
@@ -223,7 +228,7 @@ replay_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 			if m < 0 || w.models[m].parts[0] < 0 {continue}
 			at := w.models[m].parts[0]
 			w.parts[at].traces = true
-			part := Part{kind = .Replay, path = r.dir, source = model, detail = model}
+			part := Part{kind = .Replay, path = r.dir, source = model, detail = model, inputs_declared = r.inputs_declared, runtime = r.runtime}
 			add_part(w, part, {r.dir, model}, {r.build, at}) or_return
 		}
 		if len(r.traces) > 0 {
@@ -236,6 +241,8 @@ replay_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 				kind   = .Replay,
 				path   = r.dir,
 				files  = r.traces[:],
+				inputs_declared = r.inputs_declared,
+				runtime = r.runtime,
 				detail = cat(w.allocator, count, " checked-in trace" if len(r.traces) == 1 else " checked-in traces") or_return,
 			}
 			add_part(w, part, inputs[:], {r.build}) or_return

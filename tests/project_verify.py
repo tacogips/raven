@@ -107,6 +107,9 @@ if name == "odin":
             os.chmod(out, 0o755)
     sys.exit(0)
 if name == "quint":
+    if args == ["--version"]:
+        print("fake-quint 1")
+        sys.exit(0)
     if "--out-itf" in args:
         pattern = args[args.index("--out-itf") + 1]
         trace = cfg.get("trace", {"vars": ["x"], "states": [{"x": {"#bigint": "1"}}]})
@@ -121,6 +124,9 @@ if name == "quint":
                 json.dump(trace, f)
     sys.exit(0)
 if name == "lean":
+    if args == ["--version"]:
+        print("fake-lean 1")
+        sys.exit(0)
     if args[:1] == ["--run"]:
         with open(args[-1], "w") as f:
             json.dump({"declarations": 1, "theorems": 1, "problems": [], "exports": []}, f)
@@ -157,6 +163,7 @@ class Lab:
         home = scratch / "home"
         home.mkdir(exist_ok=True)
         base.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "config"), RAVEN_BUILD_ROOT=str(scratch / "builds"), RAVEN_TOOL_LEAN=self.tools["lean"], GIT_CONFIG_GLOBAL=os.devnull)
+        base["RAVEN_VERIFY_FRESH"] = "1"
         self.env = base
         fakes = scratch / "fakes"
         fakes.mkdir(exist_ok=True)
@@ -596,8 +603,19 @@ def p10(lab: Lab) -> None:
     cfg = {"fail": {"proofs/Bad.lean": 5}}
     for operand, parts in (("specs/a.qnt", ["build", "model", "replay"]), ("r", ["build", "model", "model", "replay", "replay", "replay"])):
         r = lab.fake_run(["verify", "--list", operand], project, cfg)
-        kinds = [line.split()[0] for line in r.stdout.splitlines() if not line.startswith(("raven", "note"))]
-        require(r.returncode == 0 and kinds == parts, f"{operand}: {kinds}\n{shown(r)}")
+        lines = r.stdout.splitlines()
+        counts = [i for i, line in enumerate(lines)
+                  if line.startswith("raven verify: ") and line.endswith(" unresolved")]
+        require(r.returncode == 0 and len(counts) == 1, shown(r))
+        count = counts[0]
+        require([line.split()[0] for line in lines[:count]] == parts, shown(r))
+        labels = (["build r", "model specs/a.qnt", "replay r"] if operand == "specs/a.qnt" else
+                  ["build r", "model specs/a.qnt", "model specs/b.qnt",
+                   "replay r (specs/a.qnt)", "replay r (specs/b.qnt)", "replay r (1 checked-in trace)"])
+        expected = [f"would run    {label}: --fresh" for label in labels]
+        expected.append(f"raven verify: {len(parts)} would run, 0 would be reused")
+        require(lines[count+1:count+1+len(expected)] == expected and
+                all(line.startswith("note:") for line in lines[count+1+len(expected):]), shown(r))
         r = lab.fake_run(["verify", operand], project, cfg)
         require(r.returncode == 0 and not any("Bad.lean" in " ".join(c["args"]) for c in calls(project)), shown(r))
 
@@ -657,6 +675,7 @@ def p16(lab: Lab) -> None:
         link = Path(directory) / "fixture"
         link.symlink_to(lab.scratch, target_is_directory=True)
         veil = VeilLab(link / "p16", binary=lab.raven)
+        veil.env["RAVEN_VERIFY_FRESH"] = "1"
         write(veil.project / "model.qnt", model("model", "  val other = false\n"))
         write(veil.project / "raven.json", json.dumps({"version": 1, "models": {
             "model.qnt": {"verify": ["safe", "other"]},
@@ -732,7 +751,7 @@ def replay() -> int:
 
 # ------------------------------------------------------------------ mutation controls
 
-PACKAGES = ["cli", "formal", "support", "ir", "quint-odin", "lean-odin", "tests/parity_native/spec", "tests/verify_schedule"]
+PACKAGES = ["cli", "formal", "reuse", "support", "ir", "quint-odin", "lean-odin", "tests/parity_native/spec", "tests/verify_schedule"]
 
 
 def mutant_tree(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
@@ -776,12 +795,13 @@ def caught(case, lab: Lab, what: str) -> None:
     raise Failed(f"the mutant passes {what}")
 
 
-def schedule_mutant(lab: Lab, name: str, old: str, new: str) -> None:
+def schedule_mutant(lab: Lab, name: str, old: str, new: str) -> Path:
     tree = mutant_tree(lab, name, "formal/schedule.odin", old, new)
     r = unit_tests(lab, tree, "formal.f6_schedule_exhaustive")
     require(r.returncode != 0 and "f6_schedule_exhaustive" in r.stdout + r.stderr, shown(r))
     r = model_replay(lab, tree)
     require(r.returncode != 0 and ("model" in r.stderr or "step" in r.stderr.lower()), shown(r))
+    return tree
 
 
 def m1(lab: Lab) -> None:
@@ -789,7 +809,8 @@ def m1(lab: Lab) -> None:
 
 
 def m2(lab: Lab) -> None:
-    schedule_mutant(lab, "m2", "if s.running >= s.jobs {return 0, false}", "if false {return 0, false}")
+    tree = schedule_mutant(lab, "m2", "if s.running >= s.jobs {return 0, false}", "if false {return 0, false}")
+    caught(p6, binary(lab, tree), "P6")
 
 
 def m3(lab: Lab) -> None:

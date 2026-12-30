@@ -269,6 +269,13 @@ read_verify_config :: proc() -> (config: formal.Config, found: bool, code: int) 
 						replay.models = paths[:]
 					case "flags":
 						replay.flags = strings_of(&r, at, m.value)
+					case "inputs":
+						at_inputs := fmt.aprintf("%s.inputs", at)
+						names := strings_of(&r, at_inputs, m.value)
+						paths := make([]string, len(names))
+						for name, i in names {paths[i] = path_of(&r, at_inputs, name, .Any)}
+						replay.inputs_declared = true
+						replay.runtime = paths
 					case:
 						complain(&r, at, fmt.aprintf("unknown key %q", m.key))
 					}

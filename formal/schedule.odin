@@ -18,6 +18,7 @@ Schedule :: struct {
 	jobs:    int,
 	running: int,
 	first_waiting: int,
+	started: bool,
 }
 
 // ok is false for jobs < 1, an index in after that is not smaller than its part, or no memory.
@@ -38,8 +39,16 @@ schedule_destroy :: proc(s: ^Schedule, allocator: mem.Allocator) {
 	s^ = {}
 }
 
+// Preset a waiting part before the schedule starts.
+schedule_preset :: proc(s: ^Schedule, part: int) -> bool {
+	if s.started || part < 0 || part >= len(s.states) || s.states[part] != .Waiting {return false}
+	s.states[part] = .Passed
+	return true
+}
+
 // The first waiting part whose needs all passed, now Running; ok is false when none may start.
 schedule_next :: proc(s: ^Schedule) -> (part: int, ok: bool) {
+	s.started = true
 	if s.running >= s.jobs {return 0, false}
 	for s.first_waiting < len(s.states) && s.states[s.first_waiting] != .Waiting {
 		s.first_waiting += 1

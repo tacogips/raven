@@ -819,7 +819,7 @@ def bootstrap(lab: Lab) -> None:
     tree = lab.scratch / "bootstrap" / "clean tree"
     tree.mkdir(parents=True)
     # The binary embeds support, quint-odin, lean-odin and raven:spec.
-    for name in ("cli", "ir", "support", "formal", "quint-odin", "lean-odin", "tests/parity_native/spec"):
+    for name in ("cli", "ir", "support", "formal", "reuse", "quint-odin", "lean-odin", "tests/parity_native/spec"):
         shutil.copytree(ROOT / name, tree / name)
     # ir/ir_test.odin imports the gate controller example.
     shutil.copytree(ROOT / "examples/gate_controller", tree / "examples/gate_controller")

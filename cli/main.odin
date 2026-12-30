@@ -21,7 +21,7 @@ ROOT_USAGE :: `raven verify | quint --help | lean --help | ir --help
 raven install [DIR]     copy this binary to DIR/raven (default bin) and link the aliases there
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
 raven init [--check]    prepare a project: output storage and the quint-odin imports
-raven verify [--list] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
+raven verify [--list] [--fresh] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
 raven veil install [--check] | clean [--all]   manage the pinned Veil toolchain and cache
 raven home [--create]   print the active output directory (follows the .raven link)
 raven builds path       print the configured destination, which can differ from home
