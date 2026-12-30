@@ -476,9 +476,9 @@ MUTANTS = {
            'if slot.kind == .Missing {return Output{path_join(project, ".raven"), apalache, false, slot}, true}\n'
            '\treturn Output{dir, apalache, slot.kind != .Missing, slot}, true',
            d2_mutation, ".raven"),
-    "X2": ("quint", 'append(&extra, strings.concatenate({"OUT_DIR=", out.apalache}))',
+    "X2": ("check", 'append(&extra, strings.concatenate({"OUT_DIR=", out.apalache}))',
            '_ = out.apalache', d3, "_apalache-out"),
-    "X3": ("quint", 'append(&extra, strings.concatenate({"TMPDIR=", temp if temp != "" else "/tmp"}))',
+    "X3": ("check", 'append(&extra, strings.concatenate({"TMPDIR=", temp if temp != "" else "/tmp"}))',
            '_ = temp', d3, "'tmp'"),
     "X4": ("output", 'if !ok || !create_output(&x, system_fs_ops(), chosen) {return {}, output_setup_failed(x.err)}',
            'if inherited := os.get_env_alloc(OUTPUT_ENV, context.allocator); inherited != "" {chosen.dir = inherited}\n\tif !ok || !create_output(&x, system_fs_ops(), chosen) {return {}, output_setup_failed(x.err)}',
