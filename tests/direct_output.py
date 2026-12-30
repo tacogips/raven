@@ -312,7 +312,7 @@ def d8(lab):
     env = {k: v for k, v in lab.env.items() if k != "RAVEN_BUILD_ROOT"}
     tool = lab.tool("quint", "import os; from pathlib import Path; Path(os.environ['OUT_DIR'], 'marker').touch()")
     env["RAVEN_TOOL_QUINT"] = tool
-    lab.ok(["quint", "verify", "spec.qnt"], project, env)
+    lab.ok(["quint", "verify", "spec.qnt", "--backend", "apalache"], project, env)
     expect((paired / "marker").exists() and not list(local.iterdir()), "old paired directory ignored")
     lab.ok(["builds", "migrate"], project, env)
     expect(local.is_symlink() and paired.is_symlink() and (paired / "marker").exists(), "migration failed")
