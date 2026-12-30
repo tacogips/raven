@@ -345,34 +345,62 @@ cmd_lean :: proc(args: []string) -> int {
 		fmt.eprintfln("No such Lean file: %s", file)
 		return EXIT_USAGE
 	}
+	source := lean_source(file)
+	if command == "olean" || command == "prove" || command == "audit" {
+		return cmd_lean_modules(command, source)
+	}
+	package_dir := rest[1] if len(rest) > 1 && rest[1] != "" else "src"
+	return cmd_lean_native(command, source, package_dir, check_bindings)
+}
 
+// lifetime: the command arena owns every string.
+Lean_Source :: struct {
+	file, canonical, run_root: string,
+	canonical_ok, in_run, in_output, explicit_src, explicit_out: bool,
+	location: Output,
+}
+
+lean_source :: proc(file: string) -> Lean_Source {
 	run_root := managed_run_root()
 	canonical, canonical_ok := lean_real_path(file)
 	in_run := run_root != "" && canonical_ok && lean_inside(canonical, run_root)
-	managed := in_run && (command == "olean" || command == "prove" || command == "audit")
 	x: Attempt
 	location, found := find_output(&x, ".")
 	in_output := found && !in_run && canonical_ok && lean_inside(canonical, location.dir)
 	explicit_src := os.get_env_alloc("RAVEN_LEAN_SRC", context.allocator) != ""
 	explicit_out := os.get_env_alloc("RAVEN_LEAN_OLEAN", context.allocator) != ""
-	if run_root != "" && !in_run && !explicit_src && (command == "olean" || command == "prove" || command == "audit") {
+	return Lean_Source{file, canonical, run_root, canonical_ok, in_run, in_output, explicit_src, explicit_out, location}
+}
+
+lean_escapes_run :: proc(s: Lean_Source) -> bool {
+	run_root, in_run, explicit_src := s.run_root, s.in_run, s.explicit_src
+	file, canonical, in_output, location := s.file, s.canonical, s.in_output, s.location
+	if run_root != "" && !in_run && !explicit_src {
 		if in_output {
 			relative := canonical[len(join_path(location.dir, "")):]
 			slash := strings.index_byte(relative, '/')
 			top := relative[:slash] if slash >= 0 else relative
-			if is_run_name(top) {return fail(EXIT_USAGE, "Lean source escapes managed run: %s", file)}
+			if is_run_name(top) {return true}
 		}
 		ancestor := dirname(absolute(file))
 		for {
 			resolved, err := os.get_absolute_path(ancestor, context.allocator)
 			if err == nil && (resolved == run_root || lean_inside(resolved, run_root)) {
-				return fail(EXIT_USAGE, "Lean source escapes managed run: %s", file)
+				return true
 			}
 			parent := dirname(ancestor)
 			if parent == ancestor {break}
 			ancestor = parent
 		}
 	}
+	return false
+}
+
+cmd_lean_modules :: proc(command: string, source: Lean_Source) -> int {
+	file, canonical, run_root := source.file, source.canonical, source.run_root
+	managed, in_output, location := source.in_run, source.in_output, source.location
+	explicit_src, explicit_out := source.explicit_src, source.explicit_out
+	if lean_escapes_run(source) {return fail(EXIT_USAGE, "Lean source escapes managed run: %s", file)}
 	// Lean resolves symlinks before checking that the source lies under --root.
 	default_root := "."
 	if command == "olean" && in_output {default_root = location.dir; file = canonical}
@@ -386,13 +414,13 @@ cmd_lean :: proc(args: []string) -> int {
 	module_rel := ""
 	if command == "olean" {
 		root, root_ok := lean_real_path(ctx.src_root)
-		source, file_ok := lean_real_path(file)
+		resolved, file_ok := lean_real_path(file)
 		prefix := join_path(root, "")
-		if !root_ok || !file_ok || !strings.has_prefix(source, prefix) || !strings.has_suffix(source, ".lean") {
+		if !root_ok || !file_ok || !strings.has_prefix(resolved, prefix) || !strings.has_suffix(resolved, ".lean") {
 			fmt.eprintfln("%s is not under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
 			return EXIT_USAGE
 		}
-		module_rel = strings.trim_prefix(source, prefix)
+		module_rel = strings.trim_prefix(resolved, prefix)
 		if !valid_module_path(strings.trim_suffix(module_rel, ".lean")) {
 			return fail(EXIT_USAGE, "%s is not a valid module under RAVEN_LEAN_SRC=%s", file, ctx.src_root)
 		}
@@ -404,51 +432,48 @@ cmd_lean :: proc(args: []string) -> int {
 		}
 	}
 	if managed && !explicit_out && !lean_output_safe(ctx.olean_dir, "") {return fail(EXIT_USAGE, "unsafe managed Lean output")}
-	private_modules := command == "prove" || command == "audit" || command == "olean"
-	if private_modules {
-		if code := link_for_operands(os.get_env_alloc("RAVEN_LEAN_OLEAN", context.allocator)); code != 0 {return code}
-		out, result := use_output()
-		if result != 0 {return result}
-		if !explicit_out && !managed {ctx.olean_dir = join_path(out.dir, "olean")}
-		if code := use_mise_lean(); code != 0 {return code}
-	}
-	output := ctx.olean_dir
-	if private_modules {
-		if !mkdir_p(output) {
-			return fail(EXIT_FAILURE, "cannot create %s", output)
-		}
-		scratch, err := os.make_directory_temp(output, "verify.", context.allocator)
-		if err != nil {
-			return fail(EXIT_FAILURE, "cannot create a private Lean directory: %v", err)
-		}
-		ctx.olean_dir = scratch
-	}
-	defer if private_modules {
-		os.remove_all(ctx.olean_dir)
-	}
-	if private_modules {set_lean_path(ctx.olean_dir)}
+	if code := link_for_operands(os.get_env_alloc("RAVEN_LEAN_OLEAN", context.allocator)); code != 0 {return code}
+	out, result := use_output()
+	if result != 0 {return result}
+	if !explicit_out && !managed {ctx.olean_dir = join_path(out.dir, "olean")}
+	if code := use_mise_lean(); code != 0 {return code}
 
-	switch command {
-	case "olean":
+	output := ctx.olean_dir
+	if !mkdir_p(output) {
+		return fail(EXIT_FAILURE, "cannot create %s", output)
+	}
+	scratch, err := os.make_directory_temp(output, "verify.", context.allocator)
+	if err != nil {
+		return fail(EXIT_FAILURE, "cannot create a private Lean directory: %v", err)
+	}
+	defer os.remove_all(scratch)
+	ctx.olean_dir = scratch
+	set_lean_path(ctx.olean_dir)
+
+	if command == "olean" {
 		if code := lean_build_module(&ctx, module_rel); code != 0 {
 			return code
 		}
 		return publish_oleans(output, ctx.olean_dir, managed && !explicit_out)
-	case "prove", "audit":
-		// Proof checking accepts any readable Lean file (as in Stage 1).
-		if code := lean_build_imports(&ctx, file); code != 0 {
+	}
+	// Proof checking accepts any readable Lean file (as in Stage 1).
+	if code := lean_build_imports(&ctx, file); code != 0 {
+		return code
+	}
+	if command == "prove" {
+		compile_args := []string{"lean", "-DwarningAsError=true", file}
+		if managed && !explicit_src {compile_args = {"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", run_root), canonical}}
+		if code := run(compile_args); code != 0 {
 			return code
 		}
-		if command == "prove" {
-			compile_args := []string{"lean", "-DwarningAsError=true", file}
-			if managed && !explicit_src {compile_args = {"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", run_root), canonical}}
-			if code := run(compile_args); code != 0 {
-				return code
-			}
-		}
-		return audit_file("axioms", file, "")
 	}
+	return audit_file("axioms", file, "")
+}
 
+cmd_lean_native :: proc(command: string, source: Lean_Source, package_dir: string, check_bindings: bool) -> int {
+	file, canonical, canonical_ok := source.file, source.canonical, source.canonical_ok
+	in_output, location := source.in_output, source.location
+	olean_dir := absolute(env_or("RAVEN_LEAN_OLEAN", join_path(location.dir, "olean")))
 	// build / run / bindings: generated bindings and libraries need a well-formed module path.
 	module := strings.trim_prefix(file, "./")
 	if in_output {
@@ -493,12 +518,10 @@ cmd_lean :: proc(args: []string) -> int {
 	if setup_code != 0 {return setup_code}
 	if code := use_mise_lean(); code != 0 {return code}
 	out := env_or("RAVEN_LEAN_OUT", storage.dir)
-	if !explicit_out {ctx.olean_dir = join_path(storage.dir, "olean")}
-	set_lean_path(ctx.olean_dir)
+	if !source.explicit_out {olean_dir = join_path(storage.dir, "olean")}
+	set_lean_path(olean_dir)
 	checked_in := env_or("RAVEN_LEAN_BINDINGS", "lean-odin/lean.odin")
-	if !mkdir_p(out) {
-		return fail(EXIT_FAILURE, "cannot create %s", out)
-	}
+	if !mkdir_p(out) {return fail(EXIT_FAILURE, "cannot create %s", out)}
 	c_file := join_path(out, fmt.aprintf("%s.c", lib))
 	exports := join_path(out, fmt.aprintf("%s.exports.json", lib))
 	bindings := join_path(out, fmt.aprintf("%s.odin", lib))
@@ -581,6 +604,24 @@ cmd_lean :: proc(args: []string) -> int {
 		return 1
 	}
 
+	init_name, init_ok := lean_initializer(c_text)
+	if !init_ok {return fail(EXIT_FAILURE, "Cannot find the module initializer in %s", c_file)}
+	if code := lean_link_library(lib, init_name, private_c, runtime_c, library); code != 0 {return code}
+	// The quotes are part of the linker flag text: odin hands it to the system linker command.
+	linker := fmt.aprintf("-extra-linker-flags:-L\"%s\" -Wl,-rpath,\"%s\"", out_abs, out_abs)
+	if code := run({"odin", "build", package_dir, fmt.aprintf("-out:%s", bin), linker}); code != 0 {
+		return code
+	}
+	if command == "run" {
+		bin_abs, err := os.get_absolute_path(bin, context.allocator)
+		if err != nil {return EXIT_FAILURE}
+		return run({bin_abs}, allow_tool_override = false)
+	}
+	return 0
+}
+
+// lifetime: the returned initializer name borrows c_text.
+lean_initializer :: proc(c_text: string) -> (string, bool) {
 	// The module initializer must be unique in the generated C.
 	init_name := ""
 	matches := 0
@@ -606,10 +647,11 @@ cmd_lean :: proc(args: []string) -> int {
 			matches += 1
 		}
 	}
-	if matches != 1 {
-		return fail(EXIT_FAILURE, "Cannot find the module initializer in %s", c_file)
-	}
+	if matches != 1 {return "", false}
+	return init_name, true
+}
 
+lean_link_library :: proc(lib, init_name, private_c, runtime_c, library: string) -> int {
 	prefix_out, prefix_code := run_capture({"lean", "--print-prefix"})
 	prefix := strings.trim_space(prefix_out)
 	if prefix_code != 0 || prefix == "" {
@@ -638,20 +680,5 @@ cmd_lean :: proc(args: []string) -> int {
 		append(&cc, "-Wl,-Bsymbolic")
 	}
 	append(&cc, "-o", library)
-	if code := run(cc[:]); code != 0 {
-		return code
-	}
-
-	package_dir := rest[1] if len(rest) > 1 && rest[1] != "" else "src"
-	// The quotes are part of the linker flag text: odin hands it to the system linker command.
-	linker := fmt.aprintf("-extra-linker-flags:-L\"%s\" -Wl,-rpath,\"%s\"", out_abs, out_abs)
-	if code := run({"odin", "build", package_dir, fmt.aprintf("-out:%s", bin), linker}); code != 0 {
-		return code
-	}
-	if command == "run" {
-		bin_abs, err := os.get_absolute_path(bin, context.allocator)
-		if err != nil {return EXIT_FAILURE}
-		return run({bin_abs}, allow_tool_override = false)
-	}
-	return 0
+	return run(cc[:])
 }

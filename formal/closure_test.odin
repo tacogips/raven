@@ -85,6 +85,11 @@ closure_program_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, words[0], "c")
 		testing.expect_value(t, words[1], "m")
 	}
+	for text in ([]string{"package sample", `// "system:no"`}) {
+		names, has_timestamp, scan_err := program_words(text, context.allocator)
+		defer delete(names, context.allocator)
+		testing.expect(t, scan_err == nil && !has_timestamp && len(names) == 0)
+	}
 	names, has_timestamp, timestamp_err := program_words("value :: ODIN_COMPILE_TIMESTAMP", context.allocator)
 	defer delete(names, context.allocator)
 	testing.expect(t, timestamp_err == nil && has_timestamp && len(names) == 0)

@@ -49,11 +49,10 @@ checkout_dir :: proc(x: ^Attempt, project, root: string) -> (result: string, ok:
 	sha2.update(&hasher, transmute([]byte)resolved)
 	digest: [sha2.DIGEST_SIZE_256]byte
 	sha2.final(&hasher, digest[:])
-	hex := strings.builder_make()
-	for b in digest[:8] {fmt.sbprintf(&hex, "%02x", b)}
+	hex := hex_text(digest[:8])
 	expanded := expand_user(x, py_path(root)) or_return
 	base := resolve_path(x, expanded, false) or_return
-	return path_join(base, strings.concatenate({short, "-", strings.to_string(hex)})), true
+	return path_join(base, strings.concatenate({short, "-", hex})), true
 }
 
 Policy :: struct {

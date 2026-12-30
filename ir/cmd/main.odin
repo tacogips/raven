@@ -86,26 +86,17 @@ main :: proc() {
         }
         os.exit(status)
     case "dump":
-        m := load(paths[0], opts)
-        if m == nil {
-            os.exit(1)
-        }
+        m := must_load(paths[0], opts)
         write_stdout(ir.module_to_json(m))
     case "obligations":
-        m := load(paths[0], opts)
-        if m == nil {
-            os.exit(1)
-        }
+        m := must_load(paths[0], opts)
         for ob in ir.collect_obligations(m) {
             write_stdout(fmt.tprintfln("%s: %v %s (%s)", ir.fmt_span(ob.span), ob.kind, ob.proc_name, ir.type_string(ob.type)))
         }
     case "bounds":
         // Every dynamic loop and recursive procedure without an explicit finite bound.
         // A backend that cannot prove termination itself (Quint) must refuse these.
-        m := load(paths[0], opts)
-        if m == nil {
-            os.exit(1)
-        }
+        m := must_load(paths[0], opts)
         gaps := ir.find_bound_gaps(m)
         for g in gaps {
             what := "loop" if g.is_loop else "recursive procedure"
@@ -123,44 +114,13 @@ main :: proc() {
         if !ok {
             os.exit(1)
         }
-        data, err := os.read_entire_file_from_path(paths[1], context.allocator)
-        if err != nil {
-            fmt.eprintfln("%s: cannot read the extraction", paths[1])
-            os.exit(1)
-        }
-        // The provenance label is outside the body hash. Source content is
-        // covered by the source-file hashes, so freshness ignores the label.
-        existing := with_source_label(string(data), fresh)
-        switch ir.check_quint_text(existing, fresh) {
-        case .Ok:
-            write_stdout(fmt.tprintfln("ok %s is the extraction of %s", paths[1], paths[0]))
-        case .Malformed:
-            fmt.eprintfln("%s: not a raven-ir Quint extraction (header missing)", paths[1])
-            os.exit(1)
-        case .Edited:
-            fmt.eprintfln("%s: edited by hand (the body does not match its recorded hash); regenerate with raven-ir extract-quint", paths[1])
-            os.exit(1)
-        case .Stale:
-            fmt.eprintfln("%s: stale; %s no longer produces this text (run raven-ir extract-quint)", paths[1], paths[0])
-            have_lines := strings.split_lines(existing)
-            want_lines := strings.split_lines(fresh)
-            for i in 0 ..< min(len(have_lines), len(want_lines)) {
-                if have_lines[i] != want_lines[i] {
-                    fmt.eprintfln("  first difference at line %d:\n    file:  %s\n    fresh: %s", i + 1, have_lines[i], want_lines[i])
-                    break
-                }
-            }
-            os.exit(1)
-        }
+        check_extraction(QUINT_CHECK, paths[0], paths[1], fresh)
     case "quint-vectors":
         // vectors call the extraction, so a module the extractor refuses gets no vectors
         if _, extractable := extract(paths[0], opts, module_name); !extractable {
             os.exit(1)
         }
-        m := load(paths[0], opts)
-        if m == nil {
-            os.exit(1)
-        }
+        m := must_load(paths[0], opts)
         if unknown, bounds_ok := ir.apply_quint_bounds(m, quint_bounds[:]); !bounds_ok {
             fmt.eprintfln("--quint-bound: '%s' is not a procedure of %s", unknown, paths[0])
             os.exit(2)
@@ -183,43 +143,13 @@ main :: proc() {
         if !ok {
             os.exit(1)
         }
-        data, err := os.read_entire_file_from_path(paths[1], context.allocator)
-        if err != nil {
-            fmt.eprintfln("%s: cannot read the extraction", paths[1])
-            os.exit(1)
-        }
-        // As in check-quint, freshness ignores the provenance label.
-        existing := with_source_label(string(data), fresh, "--")
-        switch ir.check_lean_text(existing, fresh) {
-        case .Ok:
-            write_stdout(fmt.tprintfln("ok %s is the Lean extraction of %s", paths[1], paths[0]))
-        case .Malformed:
-            fmt.eprintfln("%s: not a raven-ir Lean extraction (header missing)", paths[1])
-            os.exit(1)
-        case .Edited:
-            fmt.eprintfln("%s: edited by hand (the body does not match its recorded hash); regenerate with raven-ir extract-lean", paths[1])
-            os.exit(1)
-        case .Stale:
-            fmt.eprintfln("%s: stale; %s no longer produces this text (run raven-ir extract-lean)", paths[1], paths[0])
-            have_lines := strings.split_lines(existing)
-            want_lines := strings.split_lines(fresh)
-            for i in 0 ..< min(len(have_lines), len(want_lines)) {
-                if have_lines[i] != want_lines[i] {
-                    fmt.eprintfln("  first difference at line %d:\n    file:  %s\n    fresh: %s", i + 1, have_lines[i], want_lines[i])
-                    break
-                }
-            }
-            os.exit(1)
-        }
+        check_extraction(LEAN_CHECK, paths[0], paths[1], fresh)
     case "lean-vectors":
         // vectors call the extraction, so a module the extractor refuses gets no vectors
         if _, extractable := extract_lean_text(paths[0], opts, module_name); !extractable {
             os.exit(1)
         }
-        m := load(paths[0], opts)
-        if m == nil {
-            os.exit(1)
-        }
+        m := must_load(paths[0], opts)
         namespace := module_name if module_name != "" else ir.lean_module_name(m.package_name)
         native := native_begin(m)
         text, ok := ir.lean_vectors(m, namespace, import_name if import_name != "" else fmt.aprintf("proofs.extracted.%s", namespace), seed, count, check_invariants = check_invariants, vec_native = native)
@@ -234,6 +164,66 @@ main :: proc() {
     }
 }
 
+// What differs between the two freshness checks.
+Extraction_Check :: struct {
+    comment, ok_text, language, command: string,
+    check: proc(existing, fresh_text: string) -> ir.Quint_Check,
+}
+
+QUINT_CHECK := Extraction_Check{"//", "the extraction", "Quint", "extract-quint", ir.check_quint_text}
+LEAN_CHECK := Extraction_Check{"--", "the Lean extraction", "Lean", "extract-lean", ir.check_lean_text}
+
+check_extraction :: proc(kind: Extraction_Check, source, path, fresh: string) {
+    data, err := os.read_entire_file_from_path(path, context.allocator)
+    if err != nil {
+        fmt.eprintfln("%s: cannot read the extraction", path)
+        os.exit(1)
+    }
+    // The provenance label is outside the body hash. Source content is
+    // covered by the source-file hashes, so freshness ignores the label.
+    existing := with_source_label(string(data), fresh, kind.comment)
+    switch kind.check(existing, fresh) {
+    case .Ok:
+        write_stdout(fmt.tprintfln("ok %s is %s of %s", path, kind.ok_text, source))
+    case .Malformed:
+        fmt.eprintfln("%s: not a raven-ir %s extraction (header missing)", path, kind.language)
+        os.exit(1)
+    case .Edited:
+        fmt.eprintfln("%s: edited by hand (the body does not match its recorded hash); regenerate with raven-ir %s", path, kind.command)
+        os.exit(1)
+    case .Stale:
+        fmt.eprintfln("%s: stale; %s no longer produces this text (run raven-ir %s)", path, source, kind.command)
+        have_lines := strings.split_lines(existing)
+        want_lines := strings.split_lines(fresh)
+        for i in 0 ..< min(len(have_lines), len(want_lines)) {
+            if have_lines[i] != want_lines[i] {
+                fmt.eprintfln("  first difference at line %d:\n    file:  %s\n    fresh: %s", i + 1, have_lines[i], want_lines[i])
+                break
+            }
+        }
+        os.exit(1)
+    }
+}
+
+// lifetime: the worker owns the module until the command exits.
+must_load :: proc(path: string, opts: ir.Options) -> ^ir.Module {
+    m := load(path, opts)
+    if m == nil {
+        os.exit(1)
+    }
+    return m
+}
+
+print_diagnostics :: proc(path: string, diags: []ir.Diagnostic) {
+    for d in diags {
+        shown := d
+        if shown.span.file != "" {
+            shown.span.file = fmt.tprintf("%s/%s", normalize_label(path), d.span.file) if os.is_directory(path) else path
+        }
+        fmt.eprintln(ir.format_diagnostic(shown))
+    }
+}
+
 // Extraction of PATH as Lean text; diagnostics go to stderr.
 extract_lean_text :: proc(path: string, opts: ir.Options, module_name: string) -> (string, bool) {
     label, operand := extraction_source(path)
@@ -243,23 +233,11 @@ extract_lean_text :: proc(path: string, opts: ir.Options, module_name: string) -
     }
     text, diags, ok := ir.extract_lean(m, ir.Lean_Options{module_name = module_name, source_label = label, check_invariants = check_invariants})
     if !ok {
-        for d in diags {
-            shown := d
-            if shown.span.file != "" {
-                shown.span.file = fmt.tprintf("%s/%s", normalize_label(path), d.span.file) if os.is_directory(path) else path
-            }
-            fmt.eprintln(ir.format_diagnostic(shown))
-        }
+        print_diagnostics(path, diags)
         fmt.eprintfln("%s: cannot extract Lean (%d error(s))", path, len(diags))
         return "", false
     }
-    for d in diags { // warnings of a successful extraction
-        shown := d
-        if shown.span.file != "" {
-            shown.span.file = fmt.tprintf("%s/%s", normalize_label(path), d.span.file) if os.is_directory(path) else path
-        }
-        fmt.eprintln(ir.format_diagnostic(shown))
-    }
+    print_diagnostics(path, diags) // warnings of a successful extraction
     return text, true
 }
 
@@ -372,13 +350,7 @@ extract :: proc(path: string, opts: ir.Options, module_name: string) -> (string,
     }
     text, diags, ok := ir.extract_quint(m, ir.Quint_Options{module_name = module_name, source_label = label, check_invariants = check_invariants, cli_bounds = quint_bounds[:]})
     if !ok {
-        for d in diags {
-            shown := d
-            if shown.span.file != "" {
-                shown.span.file = fmt.tprintf("%s/%s", normalize_label(path), d.span.file) if os.is_directory(path) else path
-            }
-            fmt.eprintln(ir.format_diagnostic(shown))
-        }
+        print_diagnostics(path, diags)
         fmt.eprintfln("%s: cannot extract Quint (%d error(s))", path, len(diags))
         return "", false
     }

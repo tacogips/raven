@@ -75,19 +75,8 @@ run_steps :: proc(steps: []Step) -> (failed: bool, output: string) {
 
 // lean chooses between the two extraction commands; args are the operands after --all.
 cmd_renew :: proc(kind: formal.Part_Kind, lean: bool, args: []string) -> int {
-	selection := make([dynamic]string)
-	all := false
-	for operand in args {
-		if strings.has_prefix(operand, "-") {return fail(EXIT_USAGE, "unknown option %s", operand)}
-		clean, code := selection_operand(operand)
-		if code != 0 {return code}
-		if clean == "." {
-			all = true
-			continue
-		}
-		append(&selection, clean)
-	}
-	if all {clear(&selection)}
+	selection, selection_code := read_selection(args, true)
+	if selection_code != 0 {return selection_code}
 	project, code := load_project(selection[:])
 	if code != 0 {return code}
 	parts := make([dynamic]formal.Part)

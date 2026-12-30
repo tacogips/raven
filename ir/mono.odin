@@ -427,16 +427,6 @@ validate_generic_proc :: proc(c: ^Ctx, e: ^Entry) {
     e.failed = !ok
 }
 
-generic_is_state_update :: proc(e: ^Entry) -> bool {
-    for g in e.gparams {
-        if g.kind == .Value {
-            _, is_ptr := ast.unparen_expr(g.type_expr).derived_expr.(^ast.Pointer_Type)
-            return is_ptr
-        }
-    }
-    return false
-}
-
 // ---------------------------------------------------------------- substitution and unification
 
 bind_item :: proc(c: ^Ctx, sub: ^Subst, name: string, arg: Mono_Arg, at: Source_Span) -> bool {

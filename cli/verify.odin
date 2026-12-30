@@ -118,6 +118,24 @@ selection_operand :: proc(operand: string) -> (clean: string, code: int) {
 	return clean, 0
 }
 
+// The command arena owns the returned selection.
+read_selection :: proc(operands: []string, refuse_options: bool) -> ([dynamic]string, int) {
+	selection := make([dynamic]string)
+	all := false
+	for operand in operands {
+		if refuse_options && strings.has_prefix(operand, "-") {return nil, fail(EXIT_USAGE, "unknown option %s", operand)}
+		clean, code := selection_operand(operand)
+		if code != 0 {return nil, code}
+		if clean == "." {
+			all = true
+			continue
+		}
+		append(&selection, clean)
+	}
+	if all {clear(&selection)}
+	return selection, 0
+}
+
 Project :: struct {
 	plan:    formal.Plan,
 	outside: []formal.Finding,
@@ -359,18 +377,8 @@ cmd_verify :: proc(args: []string) -> int {
 	when ODIN_OS == .Windows {
 		return fail(EXIT_FAILURE, "private verification runs require POSIX directory handles")
 	}
-	selection := make([dynamic]string)
-	all := false
-	for operand in operands {
-		clean, code := selection_operand(operand)
-		if code != 0 {return code}
-		if clean == "." {
-			all = true
-			continue
-		}
-		append(&selection, clean)
-	}
-	if all {clear(&selection)}
+	selection, selection_code := read_selection(operands[:], false)
+	if selection_code != 0 {return selection_code}
 	project, code := load_project(selection[:])
 	if code != 0 {return code}
 	print_inventory(project)

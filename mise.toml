@@ -43,7 +43,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["verify:packages", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse", "test:build-reuse"]
+depends = ["verify:packages", "verify:tidy", "test:ir-allocation", "test:native-helpers", "build:cli", "verify:init", "test:project-verify", "test:direct-output", "test:veil", "test:verify-reuse", "test:build-reuse"]
 run = [
   "python -B tests/java_free.py bin/raven verify",
   "python tests/build_paths.py",
@@ -152,6 +152,14 @@ outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -o:none -out:cli/raven-boot",
   "cli/raven-boot install bin",
+]
+
+[tasks."build:tool"]
+description = "Build raven as projects use it (-o:size) and install it with its aliases in DIR (an absolute path)"
+usage = 'arg "<dir>" help="Directory that receives raven and its aliases"'
+run = [
+  "odin build cli -o:size -out:cli/raven-boot",
+  'cli/raven-boot install "$usage_dir"',
 ]
 
 [tasks."builds:prepare"]
@@ -341,6 +349,13 @@ python "$deps" formal --forbid cli --forbid ir --forbid quint-odin --forbid supp
 python "$deps" reuse/rule --forbid cli --forbid formal
 python "$deps" reuse --require formal --require reuse/rule --forbid cli --forbid ir --forbid quint-odin --forbid support
 '''
+
+[tasks."verify:tidy"]
+description = "Every production procedure is named somewhere else (scripts/verify_tidy.py)"
+run = [
+  "python -B scripts/verify_tidy.py --self-test",
+  "python -B scripts/verify_tidy.py",
+]
 
 [tasks."test:release"]
 description = "Run the whole suite as the release check: unoptimized and -o:speed builds"

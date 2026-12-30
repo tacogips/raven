@@ -24,7 +24,7 @@ import sys
 import tempfile
 import traceback
 
-from init_run import computed_output
+from init_run import Failed, computed_output, real_tool, require, shown, write
 from _port_base_common import veil_home
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,22 +33,6 @@ TIMEOUT = 1800
 WORKERS = 2
 MODEL = "specs/verify_schedule.qnt"
 ATTRIBUTE = "-custom-attribute:raven_checked,raven_wrap"
-
-
-class Failed(Exception):
-    pass
-
-
-def require(condition, what: str) -> None:
-    if not condition:
-        raise Failed(what)
-
-
-def real_tool(name: str) -> str:
-    found = subprocess.run(["mise", "which", name], cwd=ROOT, capture_output=True, text=True, timeout=TIMEOUT)
-    path = found.stdout.strip() if found.returncode == 0 else shutil.which(name)
-    require(bool(path), f"cannot find {name}")
-    return path
 
 
 # A stand-in for odin, quint and lean: it records its arguments and behaves as $FAKE_CFG says.
@@ -211,15 +195,6 @@ def calls(project: Path, tool: str | None = None) -> list:
     log = project.parent / "fake.log"
     entries = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     return [e for e in entries if tool is None or e["tool"] == tool]
-
-
-def shown(r) -> str:
-    return f"exit {r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
-
-
-def write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text)
 
 
 def files(project: Path, entries: dict) -> None:

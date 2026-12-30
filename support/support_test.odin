@@ -377,3 +377,10 @@ test_u9_publish_allocation_failure :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, succeeded)
 }
+
+@(test)
+test_hex_into :: proc(t: ^testing.T) {
+	out: [8]byte
+	hex_into(out[:], {0x00, 0x0f, 0xa0, 0xff})
+	testing.expect_value(t, string(out[:]), "000fa0ff")
+}

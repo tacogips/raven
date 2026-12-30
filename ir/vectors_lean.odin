@@ -14,14 +14,6 @@ import "core:fmt"
 import "core:mem"
 import "core:strings"
 
-lean_val_name :: proc(name: string) -> string {
-    return lval(name)
-}
-
-lean_type_name :: proc(name: string) -> string {
-    return ltype_name(name)
-}
-
 @(private = "file")
 lean_value :: proc(sb: ^strings.Builder, ns: string, m: ^Module, t: Type, v: Value) {
     switch t.kind {

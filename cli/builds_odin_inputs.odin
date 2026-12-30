@@ -241,8 +241,7 @@ odin_build_capture :: proc(state: ^Verify_Reuse, opts: Odin_Build, odin: Reuse_T
 		for tree in ([]string{"vendor", "shared"}) {
 			if (tree == "vendor" && !used.vendor) || (tree == "shared" && !used.shared) {continue}
 			path := join_path(odin.root, tree)
-			reuse.add_tree(&c, path, tool = true)
-			reuse.program_tree_words(&c, path, &link.libraries)
+			reuse.add_tree_words(&c, path, &link.libraries)
 		}
 		odin_library_inputs(&c, &link, libraries)
 	}

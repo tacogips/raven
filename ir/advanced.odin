@@ -817,34 +817,8 @@ collect_calls_in :: proc(stmts: []^Stmt, allocator := context.allocator) -> []Ca
     return out[:]
 }
 
-// The slice parameter `e` is (a view of), or -1.
-slice_param_root :: proc(p: ^Proc_Decl, e: ^Expr) -> int {
-    if e == nil {
-        return -1 // a borrowed argument position of a Borrow_Call
-    }
-    x := e
-    for {
-        #partial switch n in x.node {
-        case Slice_Expr:
-            x = n.base
-        case Field_Read:
-            x = n.base // `hs[0].arr[:]` views storage inside an element of `hs`
-        case Index_Read:
-            x = n.base
-        case Local_Ref:
-            l := p.locals[n.id]
-            if l.type.kind == .Slice && l.is_param {
-                return n.id
-            }
-            return -1
-        case:
-            return -1
-        }
-    }
-}
-
 // The local a (view of a) place expression is rooted at, or -1.
-@(private = "file")
+@(private)
 view_root_local :: proc(e: ^Expr) -> int {
     x := e
     for x != nil {

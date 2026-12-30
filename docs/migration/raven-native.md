@@ -1,5 +1,7 @@
 # Step 2: the Python helpers in Odin
 
+Steps 3 and 4 are covered in [verification](raven-verify.md), [Veil](raven-veil.md) and [output without the `.raven` link](raven-direct-output.md). The current task definitions are in `mise.toml`.
+
 Status: steps 1 and 2 implemented and joined (see the status section before section 13). Base commit `32b596f656173dc72175adc26c713a25de70b11a` (called BASE below).
 
 The owner's goal is that model, proof, bindings, replay and freshness checks need the

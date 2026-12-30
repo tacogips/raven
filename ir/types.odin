@@ -820,9 +820,3 @@ struct_field_index :: proc(s: ^Struct_Decl, name: string) -> int {
     }
     return -1
 }
-
-// Number of integer widths and enum members etc. are not needed elsewhere;
-// span formatting lives here so every consumer prints positions identically.
-span_string :: proc(s: Source_Span, allocator := context.temp_allocator) -> string {
-    return fmt_span(s, allocator)
-}

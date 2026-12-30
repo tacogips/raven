@@ -1,6 +1,6 @@
 # Raven without Python, mise tasks and links
 
-Status: steps 1 and 2 implemented; steps 3 and 4 open. Base commit of step 1 `32b596f`. This document plans four steps.
+Steps 1 through 4 are implemented. See [verification](raven-verify.md), [Veil](raven-veil.md) and [output without the `.raven` link](raven-direct-output.md). Base commit of step 1 `32b596f`. This document plans four steps.
 Step 2 and the joined behaviour are described in [raven-native.md](raven-native.md), section 14.
 
 Goal: the `raven` command alone runs every model check, proof, binding, replay

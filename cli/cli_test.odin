@@ -3,6 +3,7 @@ package main
 import irargs "../ir/args"
 
 import "core:fmt"
+import "core:mem/virtual"
 import "core:os"
 import "core:testing"
 
@@ -222,4 +223,36 @@ test_quint_verify_args :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	testing.expect_value(t, endpoint_test_calls, 1)
 	endpoint_test_fail = false
+}
+
+@(test)
+test_hex_text :: proc(t: ^testing.T) {
+	// The helper's builder is owned by the command arena.
+	arena: virtual.Arena
+	if !testing.expect(t, virtual.arena_init_growing(&arena) == nil) {return}
+	defer virtual.arena_destroy(&arena)
+	context.allocator = virtual.arena_allocator(&arena)
+	testing.expect_value(t, hex_text({0x00, 0x0f, 0xa0, 0xff}), "000fa0ff")
+}
+
+@(test)
+test_lean_initializer :: proc(t: ^testing.T) {
+	first :: "LEAN_EXPORT lean_object* initialize_X(uint8_t builtin);"
+	second :: "LEAN_EXPORT lean_object* initialize_Y(uint8_t builtin);"
+	cases := []struct {text, name: string}{
+		{"", ""},
+		{first + "\n" + second, ""},
+		{first, "initialize_X"},
+		{"LEAN_EXPORT lean_object* initialize_X(int builtin);", ""},
+		{"LEAN_EXPORT lean_object* initialize_X-Y(uint8_t builtin);", ""},
+	}
+	arena: virtual.Arena
+	if !testing.expect(t, virtual.arena_init_growing(&arena) == nil) {return}
+	defer virtual.arena_destroy(&arena)
+	context.allocator = virtual.arena_allocator(&arena)
+	for item in cases {
+		name, ok := lean_initializer(item.text)
+		testing.expect_value(t, ok, item.name != "")
+		testing.expect_value(t, name, item.name)
+	}
 }

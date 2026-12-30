@@ -15,6 +15,19 @@ Raven uses Quint's Rust simulator and the pinned Veil model checker. Use
 `mise run verify` for the starter counter model, replay and native proof integration.
 `mise run test` also checks failure handling. The native Odin CLI and its three aliases live in ignored `bin/` on the mise PATH. Prefix commands with `mise exec --` outside an activated shell.
 
+### Build Raven for a project
+
+Build once for each pinned revision of the Raven submodule and install the binary and its aliases:
+
+```sh
+odin build vendor/raven/cli -o:size -out:vendor/raven/cli/raven-boot
+vendor/raven/cli/raven-boot install bin
+```
+
+Raven runs often and is built once for each pin. In the migration measurements, `-o:size` made
+`raven builds odin` more than twice as fast as `-o:none` and kept bounds checks. In a Raven
+checkout, use `mise run build:tool DIR` with an absolute installation directory.
+
 ## Build output
 
 Raven writes verification output directly to a per-checkout directory. The default
@@ -396,7 +409,7 @@ worktree outside .raven. Do not stop running agents or change their files.
    they cover. Run only what is missing.
 
 2. Update
-   - Move the submodule to origin/main and rebuild Raven.
+   - Move the submodule to origin/main and rebuild Raven with `-o:size`.
    - Veil is installed once per machine. Do not set RAVEN_VEIL_HOME in the
      project, and do not install, clean or move Veil. `raven veil install
      --check` must report "ready"; otherwise stop and report.

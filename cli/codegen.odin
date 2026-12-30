@@ -146,11 +146,8 @@ codegen_render :: proc(in_: Codegen_Input, cwd: string) -> (files: [2]Output_Fil
 	return files, "", true
 }
 
-codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (files: [2]Output_File, ok: bool) {
-	m := in_.manifest
-	manifest := m.value.(Json_Dict)
-	g.action, _ = json_get(manifest, "action")
-
+// The command arena owns the fingerprint text.
+codegen_fingerprint :: proc(in_: Codegen_Input) -> string {
 	digest_input := make([dynamic]byte, 0, len(in_.spec_bytes) + 1 + len(in_.manifest_bytes))
 	append(&digest_input, ..in_.spec_bytes)
 	append(&digest_input, 0)
@@ -160,14 +157,11 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 	sha2.update(&hasher, digest_input[:])
 	digest: [sha2.DIGEST_SIZE_256]byte
 	sha2.final(&hasher, digest[:])
-	hex := strings.builder_make()
-	for b in digest {fmt.sbprintf(&hex, "%02x", b)}
-	fingerprint := strings.to_string(hex)
+	return hex_text(digest[:])
+}
 
-	modules_value := dict_need(g, in_.ir, "modules", "the typechecked IR") or_return
-	modules, is_list := modules_value.(Json_List)
-	if !is_list {return files, wrong_shape(g, "the module list")}
-	mod: Json_Data
+// lifetime: the caller owns g and the IR data borrowed by the returned module.
+codegen_module :: proc(g: ^Generator, manifest: Json_Dict, modules: Json_List, spec: string) -> (mod: Json_Data, ok: bool) {
 	wanted, has_wanted := json_get(manifest, "module")
 	if has_wanted && json_truthy(wanted) {
 		for candidate in modules {
@@ -181,13 +175,18 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 		mod = modules[0]
 	}
 	if mod == nil || !json_truthy(mod) {
-		return files, die(g, "module not found or ambiguous in ", m.spec)
+		return nil, die(g, "module not found or ambiguous in ", spec)
 	}
+	return mod, true
+}
 
-	variables := make([dynamic]Variable)
+// lifetime: the caller owns g and the IR data borrowed by the variables.
+// The command arena owns the returned array.
+codegen_variables :: proc(g: ^Generator, mod: Json_Data, modules: Json_List) -> (variables: [dynamic]Variable, ok: bool) {
+	building := make([dynamic]Variable)
 	declarations := dict_need(g, mod, "declarations", "a module") or_return
 	list, list_ok := declarations.(Json_List)
-	if !list_ok {return files, wrong_shape(g, "the declarations")}
+	if !list_ok {return nil, wrong_shape(g, "the declarations")}
 	for d in list {
 		kind, _ := dict_get(g, d, "kind", "a declaration") or_return
 		kind_text, _ := kind.(string)
@@ -202,40 +201,113 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 			name := dict_need(g, d, "name", "a variable") or_return
 			checked := ident(g, name, "variable") or_return
 			annotation, _ := dict_get(g, d, "typeAnnotation", "a variable") or_return
-			append(&variables, Variable{checked, annotation})
+			append(&building, Variable{checked, annotation})
 		}
-		// `import m as q from ...`: the types of m are visible as q::T
 		if kind_text == "import" {
-			qualified, found := dict_get(g, d, "qualifiedName", "an import") or_return
-			if found && json_truthy(qualified) {
-				prefix := text_of(g, qualified, "an import") or_return
-				proto, _ := dict_get(g, d, "protoName", "an import") or_return
-				imported: Json_Data
-				for candidate in modules {
-					name, _ := dict_get(g, candidate, "name", "a module") or_return
-					if json_equal(name, proto) {
-						imported = candidate
-						break
-					}
-				}
-				if imported == nil || !json_truthy(imported) {
-					shown := text_of(g, proto, "an import") or_return
-					return files, die(g, "imported module ", shown, " is not part of the typechecked IR")
-				}
-				inner := dict_need(g, imported, "declarations", "a module") or_return
-				inner_list, inner_ok := inner.(Json_List)
-				if !inner_ok {return files, wrong_shape(g, "the declarations")}
-				for td in inner_list {
-					td_kind, _ := dict_get(g, td, "kind", "a declaration") or_return
-					if s, is_string := td_kind.(string); !is_string || s != "typedef" {continue}
-					type, has_type := dict_get(g, td, "type", "a typedef") or_return
-					if !has_type || !json_truthy(type) {continue}
-					name := need_string(g, td, "name", "a typedef") or_return
-					g.typedefs[strings.concatenate({prefix, "::", name})] = type
-				}
-			}
+			codegen_import_types(g, d, modules) or_return
 		}
 	}
+	return building, true
+}
+
+// Import aliases expose the module’s types under the qualified prefix.
+// lifetime: the caller owns g and the IR data recorded in it.
+codegen_import_types :: proc(g: ^Generator, declaration: Json_Data, modules: Json_List) -> (ok: bool) {
+	qualified, found := dict_get(g, declaration, "qualifiedName", "an import") or_return
+	if found && json_truthy(qualified) {
+		prefix := text_of(g, qualified, "an import") or_return
+		proto, _ := dict_get(g, declaration, "protoName", "an import") or_return
+		imported: Json_Data
+		for candidate in modules {
+			name, _ := dict_get(g, candidate, "name", "a module") or_return
+			if json_equal(name, proto) {
+				imported = candidate
+				break
+			}
+		}
+		if imported == nil || !json_truthy(imported) {
+			shown := text_of(g, proto, "an import") or_return
+			return die(g, "imported module ", shown, " is not part of the typechecked IR")
+		}
+		inner := dict_need(g, imported, "declarations", "a module") or_return
+		inner_list, inner_ok := inner.(Json_List)
+		if !inner_ok {return wrong_shape(g, "the declarations")}
+		for td in inner_list {
+			td_kind, _ := dict_get(g, td, "kind", "a declaration") or_return
+			if s, is_string := td_kind.(string); !is_string || s != "typedef" {continue}
+			type, has_type := dict_get(g, td, "type", "a typedef") or_return
+			if !has_type || !json_truthy(type) {continue}
+			name := need_string(g, td, "name", "a typedef") or_return
+			g.typedefs[strings.concatenate({prefix, "::", name})] = type
+		}
+	}
+	return true
+}
+
+// lifetime: the caller owns g and chosen. The command arena owns both returned strings.
+codegen_action :: proc(g: ^Generator, variables: []Variable, chosen: ^map[string]bool) -> (declaration, decode: string, ok: bool) {
+	action, action_is_dict := g.action.(Json_Dict)
+	single, has_var := json_get(action, "var")
+	several, has_vars := json_get(action, "vars")
+	several_list, vars_is_list := several.(Json_List)
+	switch {
+	case action_is_dict && has_var && json_truthy(single):
+		v, found := variables_find(variables, single)
+		if !found {
+			shown := text_of(g, single, "action") or_return
+			return "", "", die(g, "action var ", shown, " is not declared")
+		}
+		chosen^[v.name] = true
+		r := info(g, v.type, "Action") or_return
+		kind := kind_of(g, v.type) or_return
+		is_sum := false
+		if kind == "const" {
+			name := need_string(g, v.type, "name", "a type name") or_return
+			if td, known := g.typedefs[name]; known {
+				td_kind := kind_of(g, td) or_return
+				is_sum = td_kind == "sum"
+			}
+		}
+		if !is_sum {return "", "", die(g, "action var ", v.name, " must have a named sum type")}
+		if r.otype != "Action" {declaration = strings.concatenate({"Action :: ", r.otype})}
+		decode = strings.concatenate({"    return ", r.dec, "(q.field_value(row, ", json_quote(v.name), "), a)"})
+	case action_is_dict && has_vars && vars_is_list:
+		fields := make([dynamic]Exp_Field)
+		for n in several_list {
+			v, found := variables_find(variables, n)
+			if !found {
+				shown := text_of(g, n, "action") or_return
+				return "", "", die(g, "action var ", shown, " is not declared")
+			}
+			if v.name in chosen^ {continue}
+			chosen^[v.name] = true
+			child := info(g, v.type, strings.concatenate({"Action.", v.name})) or_return
+			append(&fields, Exp_Field{v.name, child})
+		}
+		declaration = record_decl("Action", fields[:])
+		parts := make([dynamic]string)
+		append(&parts, "    r: Action")
+		if len(fields) > 0 {append(&parts, value_blocks(fields[:], "\n"))}
+		append(&parts, "    return r, nil")
+		decode = strings.join(parts[:], "\n")
+	case:
+		return "", "", die(g, "manifest \"action\" must be {\"var\": name} or {\"vars\": [names]}")
+	}
+	return declaration, decode, true
+}
+
+codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (files: [2]Output_File, ok: bool) {
+	m := in_.manifest
+	manifest := m.value.(Json_Dict)
+	g.action, _ = json_get(manifest, "action")
+
+	fingerprint := codegen_fingerprint(in_)
+
+	modules_value := dict_need(g, in_.ir, "modules", "the typechecked IR") or_return
+	modules, is_list := modules_value.(Json_List)
+	if !is_list {return files, wrong_shape(g, "the module list")}
+	mod := codegen_module(g, manifest, modules, m.spec) or_return
+	variables := codegen_variables(g, mod, modules) or_return
 	mod_name, _ := dict_get(g, mod, "name", "a module") or_return
 	if len(variables) == 0 {
 		shown := text_of(g, mod_name, "a module name") or_return
@@ -255,54 +327,7 @@ codegen_generate :: proc(g: ^Generator, in_: Codegen_Input, cwd: string) -> (fil
 	for v, i in variables {all_names[i] = v.name}
 
 	chosen := make(map[string]bool)
-	action_decl, action_decode: string
-	action, action_is_dict := g.action.(Json_Dict)
-	single, has_var := json_get(action, "var")
-	several, has_vars := json_get(action, "vars")
-	several_list, vars_is_list := several.(Json_List)
-	switch {
-	case action_is_dict && has_var && json_truthy(single):
-		v, found := variables_find(variables[:], single)
-		if !found {
-			shown := text_of(g, single, "action") or_return
-			return files, die(g, "action var ", shown, " is not declared")
-		}
-		chosen[v.name] = true
-		r := info(g, v.type, "Action") or_return
-		kind := kind_of(g, v.type) or_return
-		is_sum := false
-		if kind == "const" {
-			name := need_string(g, v.type, "name", "a type name") or_return
-			if td, known := g.typedefs[name]; known {
-				td_kind := kind_of(g, td) or_return
-				is_sum = td_kind == "sum"
-			}
-		}
-		if !is_sum {return files, die(g, "action var ", v.name, " must have a named sum type")}
-		if r.otype != "Action" {action_decl = strings.concatenate({"Action :: ", r.otype})}
-		action_decode = strings.concatenate({"    return ", r.dec, "(q.field_value(row, ", json_quote(v.name), "), a)"})
-	case action_is_dict && has_vars && vars_is_list:
-		fields := make([dynamic]Exp_Field)
-		for n in several_list {
-			v, found := variables_find(variables[:], n)
-			if !found {
-				shown := text_of(g, n, "action") or_return
-				return files, die(g, "action var ", shown, " is not declared")
-			}
-			if v.name in chosen {continue}
-			chosen[v.name] = true
-			child := info(g, v.type, strings.concatenate({"Action.", v.name})) or_return
-			append(&fields, Exp_Field{v.name, child})
-		}
-		action_decl = record_decl("Action", fields[:])
-		parts := make([dynamic]string)
-		append(&parts, "    r: Action")
-		if len(fields) > 0 {append(&parts, value_blocks(fields[:], "\n"))}
-		append(&parts, "    return r, nil")
-		action_decode = strings.join(parts[:], "\n")
-	case:
-		return files, die(g, "manifest \"action\" must be {\"var\": name} or {\"vars\": [names]}")
-	}
+	action_decl, action_decode := codegen_action(g, variables[:], &chosen) or_return
 
 	expected := make([dynamic]Variable)
 	for v in variables {

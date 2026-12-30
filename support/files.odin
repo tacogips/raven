@@ -54,11 +54,8 @@ tree_hash :: proc(files: []File) -> (h: Hash) {
 
 // The name of a published tool tree: the first 16 hex digits of its hash.
 tree_name :: proc(files: []File) -> (name: [16]byte) {
-	digits := "0123456789abcdef"
 	hash := tree_hash(files)
-	for i in 0 ..< 8 {
-		name[2 * i], name[2 * i + 1] = digits[hash[i] >> 4], digits[hash[i] & 15]
-	}
+	hex_into(name[:], hash[:8])
 	return
 }
 

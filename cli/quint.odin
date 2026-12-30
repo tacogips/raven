@@ -138,19 +138,13 @@ cmd_quint :: proc(args: []string) -> int {
 			}
 		}
 	}
-	// `${1:-default}`: a missing or empty argument selects the default.
-	arg_or :: proc(rest: []string, i: int, def: string) -> string {
-		return rest[i] if i < len(rest) && rest[i] != "" else def
-	}
-	spec := arg_or(rest, 0, "specs/counter.qnt")
-
 	switch cmd {
 	case "", "help", "--help":
 		fmt.println(QUINT_USAGE)
 		return 0
 	case "check":
 		if len(rest) > 1 {return fail(EXIT_USAGE, "quint check accepts at most one specification")}
-		return run({"quint", "typecheck", spec})
+		return run({"quint", "typecheck", quint_operand(rest, 0, "specs/counter.qnt")})
 	case "verify":
 		return cmd_quint_verify(rest)
 	case "refute":
@@ -159,49 +153,9 @@ cmd_quint :: proc(args: []string) -> int {
 		if cmd == "codegen" && len(rest) > 0 && rest[0] == "--all" {
 			return cmd_renew(.Codegen, false, rest[1:])
 		}
-		if len(rest) == 0 {
-			fmt.eprintln(QUINT_USAGE)
-			return EXIT_USAGE
-		}
-		mode := "generate" if cmd == "codegen" else "check"
-		os.unset_env("RAVEN_PREPARE_CALLBACK")
-		for manifest in rest {
-			if code := cmd_codegen(mode, manifest); code != 0 {
-				return code
-			}
-		}
-		return 0
+		return quint_codegen_command(cmd == "check-codegen", rest)
 	case "shrink":
-		if len(rest) < 2 {
-			fmt.eprintln(QUINT_USAGE)
-			return EXIT_USAGE
-		}
-		shrink_usage :: "usage: shrink.py TRACE NEW_FILE [--runner BIN]"
-		positionals := 0
-		explicit := false
-		runner := ""
-		for i := 0; i < len(rest); i += 1 {
-			if rest[i] == "--runner" {
-				i += 1
-				if i >= len(rest) {fmt.eprintln(shrink_usage); return EXIT_USAGE}
-				runner = rest[i]
-				explicit = true
-			} else {
-				positionals += 1
-			}
-		}
-		if positionals != 2 || (explicit && runner == "") {
-			fmt.eprintln(shrink_usage if explicit else QUINT_USAGE)
-			return EXIT_USAGE
-		}
-		if explicit {
-			operands := make([dynamic]string)
-			for i := 0; i < len(rest); i += 1 {
-				if rest[i] == "--runner" {i += 1} else {append(&operands, rest[i])}
-			}
-			return cmd_shrink(operands[0], operands[1], runner)
-		}
-		return run_with_runner(rest, true)
+		return quint_shrink_command(rest)
 	case "replay":
 		if len(rest) == 0 {
 			fmt.eprintln(QUINT_USAGE)
@@ -213,11 +167,83 @@ cmd_quint :: proc(args: []string) -> int {
 		fmt.eprintln(QUINT_USAGE)
 		return EXIT_USAGE
 	}
+	return quint_traces_command(cmd, rest, consumer)
+}
 
-	invariant := arg_or(rest, 1, "safe")
-	count_s := arg_or(rest, 2, "10")
-	steps_s := arg_or(rest, 3, "30")
-	seed := arg_or(rest, 4, "42")
+// `${1:-default}`: a missing or empty argument selects the default.
+quint_operand :: proc(args: []string, i: int, fallback: string) -> string {
+	return args[i] if i < len(args) && args[i] != "" else fallback
+}
+
+quint_codegen_command :: proc(check: bool, manifests: []string) -> int {
+	if len(manifests) == 0 {
+		fmt.eprintln(QUINT_USAGE)
+		return EXIT_USAGE
+	}
+	mode := "generate" if !check else "check"
+	os.unset_env("RAVEN_PREPARE_CALLBACK")
+	for manifest in manifests {
+		if code := cmd_codegen(mode, manifest); code != 0 {
+			return code
+		}
+	}
+	return 0
+}
+
+quint_shrink_command :: proc(args: []string) -> int {
+	if len(args) < 2 {
+		fmt.eprintln(QUINT_USAGE)
+		return EXIT_USAGE
+	}
+	shrink_usage :: "usage: shrink.py TRACE NEW_FILE [--runner BIN]"
+	positionals := 0
+	explicit := false
+	runner := ""
+	for i := 0; i < len(args); i += 1 {
+		if args[i] == "--runner" {
+			i += 1
+			if i >= len(args) {fmt.eprintln(shrink_usage); return EXIT_USAGE}
+			runner = args[i]
+			explicit = true
+		} else {
+			positionals += 1
+		}
+	}
+	if positionals != 2 || (explicit && runner == "") {
+		fmt.eprintln(shrink_usage if explicit else QUINT_USAGE)
+		return EXIT_USAGE
+	}
+	if explicit {
+		operands := make([dynamic]string)
+		for i := 0; i < len(args); i += 1 {
+			if args[i] == "--runner" {i += 1} else {append(&operands, args[i])}
+		}
+		return cmd_shrink(operands[0], operands[1], runner)
+	}
+	return run_with_runner(args, true)
+}
+
+// The command arena owns the returned file names and array.
+trace_files :: proc(dir: string) -> ([dynamic]string, int) {
+	infos, read_err := os.read_directory_by_path(dir, -1, context.allocator)
+	if read_err != nil {
+		return nil, fail(EXIT_FAILURE, "cannot read %s: %v", dir, read_err)
+	}
+	files := make([dynamic]string)
+	for info in infos {
+		if strings.has_suffix(info.name, ".itf.json") {
+			append(&files, fmt.aprintf("%s/%s", dir, info.name))
+		}
+	}
+	return files, 0
+}
+
+quint_traces_command :: proc(cmd: string, args, consumer: []string) -> int {
+	spec := quint_operand(args, 0, "specs/counter.qnt")
+	invariant := quint_operand(args, 1, "safe")
+	count_s := quint_operand(args, 2, "10")
+	steps_s := quint_operand(args, 3, "30")
+	seed := quint_operand(args, 4, "42")
 	if !is_positive_int(count_s) || !is_positive_int(steps_s) {
 		return fail(EXIT_USAGE, "traces and steps must be positive integers (got %q, %q)", count_s, steps_s)
 	}
@@ -278,16 +304,8 @@ cmd_quint :: proc(args: []string) -> int {
 	if code != 0 {
 		return code
 	}
-	infos, read_err := os.read_directory_by_path(dir, -1, context.allocator)
-	if read_err != nil {
-		return fail(EXIT_FAILURE, "cannot read %s: %v", dir, read_err)
-	}
-	files := make([dynamic]string)
-	for info in infos {
-		if strings.has_suffix(info.name, ".itf.json") {
-			append(&files, fmt.aprintf("%s/%s", dir, info.name))
-		}
-	}
+	files, files_code := trace_files(dir)
+	if files_code != 0 {return files_code}
 	if len(files) != count {
 		fmt.eprintln("Incomplete trace set")
 		return 1

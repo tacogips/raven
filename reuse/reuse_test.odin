@@ -139,3 +139,57 @@ store_allocation_failure :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, failed > 0 && completed)
 }
+
+@(test)
+tree_words :: proc(t: ^testing.T) {
+	when ODIN_OS == .Windows {return}
+	arena: virtual.Arena
+	if !testing.expect(t, virtual.arena_init_growing(&arena) == nil) {return}
+	defer virtual.arena_destroy(&arena)
+	a := virtual.arena_allocator(&arena)
+	dir, dir_err := os.make_directory_temp(".raven", "tree-words.", a)
+	if !testing.expect(t, dir_err == nil) {return}
+	defer os.remove_all(dir)
+	sub := fmt.aprintf("%s/sub", dir, allocator = a)
+	source := fmt.aprintf("%s/a.odin", dir, allocator = a)
+	other := fmt.aprintf("%s/b.odin", sub, allocator = a)
+	ignored := fmt.aprintf("%s/c.txt", dir, allocator = a)
+	if !testing.expect(t, os.make_directory(sub) == nil) {return}
+	if !testing.expect(t, os.write_entire_file(source, `foreign import x "system:zed"`) == nil) {return}
+	if !testing.expect(t, os.write_entire_file(other, "package sub") == nil) {return}
+	if !testing.expect(t, os.write_entire_file(ignored, `"system:no"`) == nil) {return}
+
+	// lifetime: the test arena owns all the caches and the names that borrow them.
+	want: rule.Inputs
+	for pass in 0..<4 {
+		cache, cache_err := cache_make(a)
+		if !testing.expect(t, cache_err == nil) {return}
+		cap, cap_err := capture_make(&cache, a)
+		if !testing.expect(t, cap_err == nil) {return}
+		defer capture_destroy(&cap)
+		names: [dynamic]string
+		names.allocator = a
+		switch pass {
+		case 0:
+			add_tree(&cap, dir, tool = true)
+			program_tree_words(&cap, dir, &names)
+		case 1:
+			add_tree_words(&cap, dir, &names)
+		case 2:
+			program_tree_words(&cap, dir, &names)
+			if !testing.expect(t, os.write_entire_file(source, `foreign import x "system:new"`) == nil) {return}
+			add_tree(&cap, dir, tool = true)
+		case 3:
+			missing := fmt.aprintf("%s/missing", dir, allocator = a)
+			add_tree_words(&cap, missing, &names)
+			testing.expect(t, !capture_end(&cap).known)
+			testing.expect_value(t, cap.reason, fmt.aprintf("%s: input does not exist", missing, allocator = a))
+			continue
+		}
+		got := capture_end(&cap)
+		testing.expect(t, got.known)
+		testing.expect_value(t, len(names), 1)
+		if len(names) == 1 {testing.expect_value(t, names[0], "zed")}
+		if pass == 0 {want = got} else {testing.expect_value(t, got, want)}
+	}
+}

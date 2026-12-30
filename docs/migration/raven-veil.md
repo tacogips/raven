@@ -1,6 +1,6 @@
 # Step 4: Rust and Veil check models, Java only on request
 
-Status: implemented in the worktree. Base commit `ff5530a`. Quint is pinned at 0.35.0, which pins Veil 2.0 (commit `57447722`), Lean 4.35.0 and elan 4.2.4.
+Status: implemented. Base commit `ff5530a`. Quint is pinned at 0.35.0, which pins Veil 2.0 (commit `57447722`), Lean 4.35.0 and elan 4.2.4.
 Related: [raven-verify.md](raven-verify.md), [raven-init.md](raven-init.md).
 
 Goal: a project says what it expects of a model. What must hold is checked by Veil in every reachable state. What must be possible is searched with Quint's Rust simulator first.

@@ -296,3 +296,10 @@ encode_error :: proc(text: string) -> Text_Error {
 	}
 	return {}
 }
+
+// The command arena owns the returned hex text.
+hex_text :: proc(bytes: []byte) -> string {
+	text := strings.builder_make()
+	for b in bytes {fmt.sbprintf(&text, "%02x", b)}
+	return strings.to_string(text)
+}

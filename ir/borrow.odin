@@ -1217,27 +1217,6 @@ write_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
     }
 }
 
-// The local a (slice of a) place expression is rooted at, or -1.
-@(private = "file")
-expr_root_local :: proc(e: ^Expr) -> int {
-    x := e
-    for x != nil {
-        #partial switch n in x.node {
-        case Local_Ref:
-            return n.id
-        case Field_Read:
-            x = n.base
-        case Index_Read:
-            x = n.base
-        case Slice_Expr:
-            x = n.base
-        case:
-            return -1
-        }
-    }
-    return -1
-}
-
 // A slice argument the callee writes through is a write of the local it views.
 @(private = "file")
 mark_slice_writes :: proc(bc: ^Bctx, callee_name: string, args: []^Expr) {
@@ -1249,7 +1228,7 @@ mark_slice_writes :: proc(bc: ^Bctx, callee_name: string, args: []^Expr) {
         if a == nil || a.type.kind != .Slice || i >= callee.param_count || !callee.locals[i].mutates {
             continue
         }
-        if root := expr_root_local(a); root >= 0 {
+        if root := view_root_local(a); root >= 0 {
             bc.assigned[root] = true
         }
     }

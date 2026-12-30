@@ -519,21 +519,28 @@ capture_covers :: proc(c: ^Capture, path: string) -> bool {
 	return c.covered[path]
 }
 
-// Scan a tool tree already captured by add_tree. The names borrow the cache's text.
+// Adds a tool tree and collects the system library names of its Odin files. Each file is read once.
+// lifetime: names belongs to the caller and borrows the text from the cache.
+add_tree_words :: proc(c: ^Capture, path: string, names: ^[dynamic]string) {
+	program_tree_words(c, path, names)
+	add_tree(c, path, tool = true)
+}
+
+// lifetime: names belongs to the caller and borrows the text from the cache.
+@(private)
 program_tree_words :: proc(c: ^Capture, path: string, names: ^[dynamic]string, depth := 0) {
 	if c.failed {return}
+	is_source := strings.has_suffix(path, ".odin")
+	item := entry_of(c, path, is_source, tool = true)
+	if c.failed {return}
 	if depth > 128 {problem_at(c, path, "directory nesting or symlink cycle"); return}
-	item := entry_of(c, path, tool = true)
 	switch item.kind {
 	case .Directory:
 		for name in item.names {
 			program_tree_words(c, join(c, path, name), names, depth+1)
 		}
 	case .Regular:
-		if strings.has_suffix(path, ".odin") {
-			source := entry_of(c, path, true, tool = true)
-			program_source_words(c, path, source.text, names, false)
-		}
+		if is_source {program_source_words(c, path, item.text, names, false)}
 	case .Missing, .Unreadable:
 	}
 }

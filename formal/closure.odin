@@ -196,6 +196,8 @@ lean_source_imports :: proc(text: string, allocator: mem.Allocator) -> ([]string
 
 // The returned slice is owned by the allocator. Names borrow text.
 program_words :: proc(text: string, allocator: mem.Allocator) -> (system: []string, timestamp: bool, err: mem.Allocator_Error) {
+	// Tokens borrow text, so a text without these words has none of them.
+	if !strings.contains(text, "system:") && !strings.contains(text, "ODIN_COMPILE_TIMESTAMP") {return nil, false, nil}
 	list := tokens(text, .Odin, allocator) or_return
 	defer delete(list)
 	count := 0

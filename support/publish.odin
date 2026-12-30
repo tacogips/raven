@@ -185,6 +185,23 @@ entry_less :: proc(a, b: Entry) -> bool {
 	return false
 }
 
+// lifetime: the caller owns out, with room for two digits per byte.
+@(private)
+hex_into :: proc(out, bytes: []byte) {
+	digits := "0123456789abcdef"
+	for b, i in bytes {
+		out[2 * i], out[2 * i + 1] = digits[b >> 4], digits[b & 15]
+	}
+}
+
+// lifetime: the caller owns the 16-byte suffix.
+@(private)
+random_name :: proc(out: []byte) {
+	random := u64be(rand.uint64())
+	bytes := transmute([8]byte)random
+	hex_into(out, bytes[:])
+}
+
 // Sorts entries in place and renders them; duplicates are written once.
 @(private)
 manifest_text :: proc(writing: bool, entries: []Entry, allocator: mem.Allocator) -> (text: []byte, err: Error) {
@@ -193,13 +210,10 @@ manifest_text :: proc(writing: bool, entries: []Entry, allocator: mem.Allocator)
 	if make_err != nil {return nil, .Out_Of_Memory}
 	if _, e := append(&out, "raven-support 1\nstate "); e != nil {return nil, .Out_Of_Memory}
 	if _, e := append(&out, "writing\n" if writing else "ready\n"); e != nil {return nil, .Out_Of_Memory}
-	digits := "0123456789abcdef"
-	for entry, i in entries {
+	for &entry, i in entries {
 		if i > 0 && entry == entries[i - 1] {continue}
 		hex: [65]byte
-		for b, k in entry.hash {
-			hex[2 * k], hex[2 * k + 1] = digits[b >> 4], digits[b & 15]
-		}
+		hex_into(hex[:64], entry.hash[:])
 		hex[64] = ' '
 		if _, e := append(&out, string(hex[:])); e != nil {return nil, .Out_Of_Memory}
 		if _, e := append(&out, entry.name); e != nil {return nil, .Out_Of_Memory}
@@ -327,13 +341,9 @@ write_new :: proc(path: string, data: []byte) -> (Error, os.Error) {
 // Replaces dir/name with data through a temporary file in dir.
 @(private)
 replace :: proc(dir, name: string, data: []byte) -> (Error, os.Error) {
-	digits := "0123456789abcdef"
-	random := rand.uint64()
 	temp: [len(TEMP_PREFIX) + 16]byte
 	copy(temp[:], TEMP_PREFIX)
-	for i in 0 ..< 16 {
-		temp[len(TEMP_PREFIX) + i] = digits[(random >> uint(60 - 4 * i)) & 15]
-	}
+	random_name(temp[len(TEMP_PREFIX):])
 	arena: [8192]byte
 	a: mem.Arena
 	mem.arena_init(&a, arena[:])
@@ -601,7 +611,6 @@ extra_sources :: proc(dir, prefix: string, files: []File, allocator: mem.Allocat
 // exists: os.make_directory_temp leaves the directory behind when its last allocation fails.
 @(private)
 make_temp_directory :: proc(parent: string, allocator: mem.Allocator) -> (path: string, err: Error) {
-	digits := "0123456789abcdef"
 	PREFIX :: ".new."
 	name: [len(PREFIX) + 16]byte
 	copy(name[:], PREFIX)
@@ -610,10 +619,7 @@ make_temp_directory :: proc(parent: string, allocator: mem.Allocator) -> (path: 
 	// full is a fresh allocation: its last 16 bytes are filled in for each attempt.
 	suffix := transmute([]byte)full[len(full) - 16:]
 	for _ in 0 ..< 100 {
-		random := rand.uint64()
-		for i in 0 ..< 16 {
-			suffix[i] = digits[(random >> uint(60 - 4 * i)) & 15]
-		}
+		random_name(suffix)
 		make_err := os.make_directory(full)
 		if make_err == nil {return full, .None}
 		if e, ok := make_err.(os.General_Error); !ok || e != .Exist {return "", os_error(make_err, .Write_Failed)}
