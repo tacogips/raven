@@ -6,6 +6,13 @@ It extends [Reusing passed parts](raven-verify-reuse.md), whose words (part, key
 Two parts. **A**: `raven verify` reuses more passes without a declaration in raven.json. **B**: `mise run test` starts its
 commands as tasks, so that mise runs them side by side, and no longer does some work twice.
 
+The follow-up [verification time slice](raven-time.md) extends this design. The ordinary
+Odin replay scanner recognizes a bounded set of local scopes and resolves
+selected names through their import paths. Test files remain inputs to replay
+builds. Lean bindings use the compilation-only input rules. Vectors retain
+runtime input checks. Replays with undeclared runtime inputs receive a JSON
+example that preserves their existing replay options.
+
 ## 1. Verified gap
 
 "Run" means observed for this design, "read" means taken from the source.

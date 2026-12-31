@@ -129,7 +129,10 @@ faults and detected six mutated implementations in 1,212.61 seconds.
   backend, 254 calls trapped and 121 faults were model-only. Native
   in-domain values matched 930 Lean and 894 Quint calls. All eight source
   mutants were detected. This run predates the stricter tamper diagnostics
-  and the later slice writeback fix.
+  and the later slice writeback fix. The [verification time follow-up](raven-time.md)
+  checked the same 2,574 vectors in the ordinary runner, rejected five tampered
+  expectations and verified all eight source anchors. The standalone parity
+  driver took 140 seconds on the loaded measurement machine.
 * The isolated `borrow_effects` regression compared 312 vectors including
   28 faults per backend. Reading the old parameter after a slice update
   failed six Quint groups before the frame lookup fix. Both backends now

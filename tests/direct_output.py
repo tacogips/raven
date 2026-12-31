@@ -11,6 +11,9 @@ import shutil
 import stat
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tarfile
 import tempfile
 import time
@@ -511,6 +514,23 @@ MUTANTS = {
 }
 
 
+def run_mutants(scratch):
+    build_lab = DirectLab(scratch / "build", RAVEN)
+    baseline = cli_mutant(build_lab, "unchanged", "cli/output.odin", 'OUTPUT_ENV :: "RAVEN_OUTPUT_DIR"',
+                          'OUTPUT_ENV :: "RAVEN_OUTPUT_DIR"')
+    for name, (_, _, _, case, _) in MUTANTS.items():
+        case(DirectLab(scratch / f"{name} baseline", baseline))
+    for name, (file, old, new, case, reason) in MUTANTS.items():
+        mutant = cli_mutant(build_lab, name, f"cli/{file}.odin", old, new)
+        try:
+            case(DirectLab(scratch / name, mutant))
+        except Rejected as error:
+            expect(reason in str(error), f"{name} failed for another reason: {error}")
+        else:
+            raise Rejected(f"{name} survived")
+        print(f"{name}: rejected ({reason})", flush=True)
+
+
 def main():
     home = subprocess.run([RAVEN, "home", "--create"], cwd=ROOT, capture_output=True, text=True,
                           check=True, timeout=TIMEOUT).stdout.strip()
@@ -518,20 +538,7 @@ def main():
         scratch = Path(directory)
         started = time.monotonic()
         if sys.argv[1:] == ["--mutants"]:
-            build_lab = DirectLab(scratch / "build", RAVEN)
-            baseline = cli_mutant(build_lab, "unchanged", "cli/output.odin", 'OUTPUT_ENV :: "RAVEN_OUTPUT_DIR"',
-                                  'OUTPUT_ENV :: "RAVEN_OUTPUT_DIR"')
-            for name, (_, _, _, case, _) in MUTANTS.items():
-                case(DirectLab(scratch / f"{name} baseline", baseline))
-            for name, (file, old, new, case, reason) in MUTANTS.items():
-                mutant = cli_mutant(build_lab, name, f"cli/{file}.odin", old, new)
-                try:
-                    case(DirectLab(scratch / name, mutant))
-                except Rejected as error:
-                    expect(reason in str(error), f"{name} failed for another reason: {error}")
-                else:
-                    raise Rejected(f"{name} survived")
-                print(f"{name}: rejected ({reason})", flush=True)
+            run_mutants(scratch)
         else:
             cases = {"D1": lambda lab: d1_d2(lab, True), "D2": lambda lab: d1_d2(lab, False)}
             cases.update({f"D{i}": globals()[f"d{i}"] for i in range(3, 16)})
@@ -561,10 +568,14 @@ def main():
                 if name not in real:
                     report(exercise(name))
             if failures:
-                print(f"Elapsed {time.monotonic() - started:.1f}s", flush=True)
-                raise Rejected("failed cases: " + ", ".join(failures))
-        print(f"Elapsed {time.monotonic() - started:.1f}s", flush=True)
+                return 1
+            if not sys.argv[1:]:
+                gate("test:direct-output", len(requested),
+                     [Anchor(name, f"cli/{file}.odin", old) for name, (file, old, *_) in MUTANTS.items()],
+                     lambda: run_mutants(scratch), root=ROOT)
+        print(f"direct output: passed in {time.monotonic() - started:.1f}s", flush=True)
+        return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

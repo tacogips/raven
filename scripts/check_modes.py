@@ -12,13 +12,24 @@ import os
 import sys
 
 VARIABLE = "ODIN_CHECK_RELEASE"
+CONTROLS_VARIABLE = "ODIN_CHECK_CONTROLS"
 
 
 def release(env=None):
-    value = (os.environ if env is None else env).get(VARIABLE, "")
+    return _enabled(VARIABLE, env)
+
+
+def _enabled(variable, env):
+    value = (os.environ if env is None else env).get(variable, "")
     if value not in ("", "1"):
-        raise ValueError(f"{VARIABLE} must be 1, empty or unset, not {value!r}")
+        raise ValueError(f"{variable} must be 1, empty or unset, not {value!r}")
     return value == "1"
+
+
+def controls(env=None):
+    requested = _enabled(CONTROLS_VARIABLE, env)
+    released = release(env)
+    return requested or released
 
 
 def select(first, speed, env=None):
@@ -52,8 +63,10 @@ def main(argv):
             line = binary_mode()
         elif argv == ["describe"]:
             line = describe()
+        elif argv == ["controls"]:
+            line = str(int(controls()))
         else:
-            raise ValueError("usage: check_modes.py modes | select FIRST SPEED | extra | binary | describe")
+            raise ValueError("usage: check_modes.py modes | select FIRST SPEED | extra | binary | describe | controls")
     except ValueError as error:
         print(error, file=sys.stderr)
         return 2

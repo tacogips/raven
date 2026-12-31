@@ -12,6 +12,9 @@ import re
 import shutil
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tempfile
 import time
 
@@ -704,17 +707,14 @@ def native_mutant(directory, odin, traces, env, mutant):
     print(f"{name} rejected", flush=True)
 
 
+INPUT_EDITS = {'M5': ('reuse/odin_walk.odin', 'odin_source(c, path, dependency, walk, depth+1)', '// Mutant: do not follow imported packages.'), 'M7': ('specs/verify_reuse.qnt', ' and changed(r) == 0', ''), 'M8': ('cli/verify_reuse.odin', 'reuse.add_value(c, fmt.aprintf("odin-flag.%d", i), word)', '_ = word\n\t\t\t_ = i')}
+
+
 def input_mutant(directory, odin, env, name):
     tree = mutation_tree(directory, name, ("cli", "ir", "support", "formal", "reuse", "quint-odin",
                                            "lean-odin", "tests/parity_native/spec", "tests/verify_reuse/closure"))
-    if name == "M5":
-        replace(tree / "reuse/odin_walk.odin",
-                "odin_source(c, path, dependency, walk, depth+1)",
-                "// Mutant: do not follow imported packages.")
-    else:
-        replace(tree / "cli/verify_reuse.odin",
-                'reuse.add_value(c, fmt.aprintf("odin-flag.%d", i), word)',
-                "_ = word\n\t\t\t_ = i")
+    path, old, new = INPUT_EDITS[name]
+    replace(tree / path, old, new)
     mutant = native_build(directory, odin, tree / "cli", name+"-raven")
     command([mutant, "install", tree / "bin"], tree, env, directory)
     lab = Lab(directory / (name+"-project"), tree / "bin/raven")
@@ -739,19 +739,21 @@ def input_mutant(directory, odin, env, name):
 def model_mutant(directory, env):
     spec = directory / SPEC.name
     shutil.copy(SPEC, spec)
-    replace(spec, " and changed(r) == 0", "")
+    replace(spec, *INPUT_EDITS["M7"][1:])
     result = command([RAVEN, "quint", "verify", spec, "--invariant", "safe"], ROOT, env, directory, 1)
     require("violated safe: veil," in result.stdout, shown(result))
     print("M7 rejected", flush=True)
 
 
-def mutations(directory, odin, replay_info):
+def mutations(directory, odin, replay_info, selected=None):
     traces, env = replay_info
     with ThreadPoolExecutor(max_workers=3) as pool:
         pending = [pool.submit(native_mutant, directory, odin, traces, env, mutant)
-                   for mutant in NATIVE_MUTANTS]
-        pending.extend(pool.submit(input_mutant, directory, odin, env, name) for name in ("M5", "M8"))
-        pending.append(pool.submit(model_mutant, directory, env))
+                   for mutant in NATIVE_MUTANTS if selected is None or mutant[0] in selected]
+        pending.extend(pool.submit(input_mutant, directory, odin, env, name)
+                       for name in ("M5", "M8") if selected is None or name in selected)
+        if selected is None or "M7" in selected:
+            pending.append(pool.submit(model_mutant, directory, env))
         for result in pending:
             result.result()
 
@@ -781,6 +783,13 @@ def main():
     if args.cases == ["model"]:
         run_model(directory, odin)
         return
+    source_names = {entry[0] for entry in NATIVE_MUTANTS} | INPUT_EDITS.keys()
+    requested = set(word.upper() for word in args.cases)
+    if requested and (requested == {"MUTANTS"} or requested <= source_names):
+        if not args.shared_baseline:
+            unit_and_proof(directory, odin)
+        mutations(directory, odin, run_model(directory, odin), None if requested == {"MUTANTS"} else requested)
+        return
     if args.cases:
         selected = [case for case in CASES if case.__name__ in args.cases]
         require(len(selected) == len(args.cases), f"unknown case: {args.cases}")
@@ -801,7 +810,10 @@ def main():
         for pending in (*baseline, *checks, real, witness):
             pending.result()
         replay_info = replay.result()
-    mutations(directory, odin, replay_info)
+    anchors = [Anchor(name, path, old) for name, path, old, *_ in NATIVE_MUTANTS]
+    anchors += [Anchor(name, path, old) for name, (path, old, _) in INPUT_EDITS.items()]
+    gate("test:verify-reuse", len(CASES) + 3, anchors,
+         lambda: mutations(directory, odin, replay_info), root=ROOT)
 
 
 if __name__ == "__main__":

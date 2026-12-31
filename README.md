@@ -192,7 +192,7 @@ formal file ends as a part, as `skipped` with a reason or as `unresolved`; an un
 file or an empty result is a failure. Independent parts run at most `--jobs` at a time, each
 with a private directory named `verify.*` in the output directory. A failure stops only what needs it, and the
 summary gives a log path per failure and the command that renews a stale file. Exit 0 all
-passed, 1 failed, blocked, unresolved or nothing found, 2 usage or an invalid `raven.json`.
+passed, 1 failed, blocked, unresolved, over an enforced time limit or nothing found, 2 usage or an invalid `raven.json`.
 It builds without optimization. Project mode needs POSIX.
 
 Raven reuses passes when a part’s source, transitive inputs, options, relevant
@@ -215,24 +215,38 @@ classify also prevent automatic reuse. Mark test helpers `@(private="file")`
 when they belong to one file. Programs built with `odin test` retain their
 runtime input checks.
 
-Lean proofs and definitions can contain interpolated terms and refer to
+Lean proofs, definitions and bindings can contain interpolated terms and refer to
 `IO` when their import closure cannot run code during compilation.
 Raven checks the terms inside each interpolated string for external access.
-Bindings and vectors still require Lean sources without `IO` references.
+Lean vectors run compiled code and still require sources without runtime input references.
 
 Setup, Java model checks and parts with uncertain inputs run every time. For a
 replay that reads files, set `replays.PATH.inputs` to the files or directories
-it reads, relative to the project. Use `[]` if it only reads its traces. Raven
-trusts Lean, Veil and system library identities. Use a fresh run after editing
+it reads, relative to the project. Use `[]` if it only reads its traces. When
+a replay needs this declaration, Raven prints JSON with its existing model and flag settings.
+Raven trusts Lean, Veil and system library identities. Use a fresh run after editing
 installed libraries in place without changing their identities.
+
+At the end of a project run, Raven reports parts that exceed the default
+300-second limit. Both elapsed time after slot acquisition and processor time
+must exceed the limit for a part to count as slow. Parts that exceed only the
+elapsed limit are reported as waiting. Reused results and tool setup are
+excluded. A project opts into failing on slow parts by adding `"time": {}`.
+Set `time.limit` to a whole number of seconds from 1 through 300 to tighten the
+default. For an exception, use the part's printed label as the key under
+`time.parts` and give it a higher limit and a non-blank reason. A label without
+its parenthesized detail applies to parts with the same kind and path. Raven
+reports a reason as stale below half the project limit. Use `--fresh` to
+measure a previously stored pass. An enforced overrun removes that pass.
 
 Without `raven.json` and without arguments the four starter steps run as before
 (`raven verify --starter` runs them in any project). `raven init --verify` writes a
-`raven.json` with each open question as a `skip` entry whose reason you fill in:
+`raven.json` with time limits enabled and each open question as a `skip` entry whose reason you fill in.
 
 ```json
 {
   "version": 1,
+  "time": {"parts": {"model odin/s3/upload.qnt": {"limit": 480, "reason": "All retry states are required."}}},
   "odin_flags": ["-collection:lib=odin/lib"],
   "models": {"odin/s3/upload.qnt": {"invariant": "inv_all", "steps": 40, "verify": ["inv_all", "inv_order"], "refute": ["neverRetried"]}},
   "replays": {"odin/ui/replay": {"models": ["odin/ui/table.qnt"], "flags": ["-define:SMALL=true"], "inputs": ["odin/ui/fixtures"]}},

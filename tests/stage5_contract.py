@@ -17,6 +17,7 @@ from _port_base_common import (
     main,
     raven,
     read_text,
+    verify_state_count,
 )
 
 QUINT = raven("raven-quint")
@@ -56,7 +57,7 @@ def run() -> None:
         if SKIP_MODEL_CHECK:
             print("SKIPPED Veil and refute (RAVEN_PY_SKIP_MODEL_CHECK=1)", flush=True)
         else:
-            h.run([QUINT, "verify", "specs/rate_limiter.qnt", "--invariant", "safe"])
+            verify_state_count(h, [QUINT, "verify", "specs/rate_limiter.qnt", "--invariant", "safe"], "specs/rate_limiter.qnt", ["safe"], 1156)
             Path(h.path("refute.qnt")).write_text(REFUTE, encoding="utf-8")
             h.run([QUINT, "refute", h.path("refute.qnt"), "never_rejects", "--main", "refute"])
 

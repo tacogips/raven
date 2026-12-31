@@ -1,10 +1,15 @@
 package formal
 
 import "core:mem"
+import "core:slice"
 import "core:strings"
 
 Builtin_Call :: struct {
 	callee, variable: string,
+}
+
+Selected_Name :: struct {
+	path, member: string,
 }
 
 // The allocator owns the containers. All source words borrow the scanned text.
@@ -12,7 +17,8 @@ Program_File :: struct {
 	start, word: string,
 	names: []string,
 	calls: []Builtin_Call,
-	plain, selected: map[string]bool,
+	plain: map[string]bool,
+	selected: []Selected_Name,
 	second, second_word: string,
 }
 
@@ -24,7 +30,7 @@ program_file_destroy :: proc(f: ^Program_File, allocator: mem.Allocator) {
 	delete(f.names, allocator)
 	delete(f.calls, allocator)
 	delete(f.plain)
-	delete(f.selected)
+	delete(f.selected, allocator)
 	f^ = {}
 }
 
@@ -136,10 +142,13 @@ scan_program :: proc(path, text: string, allocator: mem.Allocator) -> (out: Prog
 	defer delete(all_names)
 	calls := make([dynamic]Builtin_Call, allocator) or_return
 	defer delete(calls)
-	imports := make([dynamic]string, allocator) or_return
+	imports := make([dynamic]Path_Pair, allocator) or_return
 	defer delete(imports)
 	result.plain = make(map[string]bool, 16, allocator) or_return
-	result.selected = make(map[string]bool, 16, allocator) or_return
+	selected := make([dynamic]Selected_Name, allocator) or_return
+	defer delete(selected)
+	locals := local_occurrences(list[:], text, allocator) or_return
+	defer delete(locals, allocator)
 
 	depth := 0
 	hidden, nested_declarations := false, false
@@ -154,8 +163,8 @@ scan_program :: proc(path, text: string, allocator: mem.Allocator) -> (out: Prog
 				hidden = false
 			case is_word(t, "import"):
 				hidden = false
-				alias, _ := import_path(list[:], i)
-				if alias != "" {append(&imports, alias) or_return}
+				alias, imported_path := import_path(list[:], i)
+				if alias != "" {append(&imports, Path_Pair{alias, imported_path}) or_return}
 			case declaration(list[:], i):
 				if first := declaration_first(list[:], i, text); first >= 0 {
 					for j := first; j < i; j += 2 {
@@ -179,13 +188,17 @@ scan_program :: proc(path, text: string, allocator: mem.Allocator) -> (out: Prog
 		if i+1 < len(list) {next = list[i+1]}
 		after_dot := is_word(prev, ".")
 		if identifier(t) {
-			if !after_dot {
+			if !after_dot && !locals[i] {
 				map_insert(&result.plain, t.text, true) or_return
-			} else if i >= 2 && identifier(list[i-2]) && contains(imports[:], list[i-2].text) &&
+			} else if after_dot && i >= 2 && identifier(list[i-2]) &&
 			          (i < 3 || !is_word(list[i-3], ".")) {
-				map_insert(&result.selected, t.text, true) or_return
+				for imported in imports {
+					if imported.path != list[i-2].text {continue}
+					member := Selected_Name{imported.value, t.text}
+					if !slice.contains(selected[:], member) {append(&selected, member) or_return}
+				}
 			}
-			if result.second == "" && contains(imports[:], t.text) && !is_word(next, ".") &&
+			if result.second == "" && imported_alias(imports[:], t.text) && !is_word(next, ".") &&
 			   package_alias_operand(list[:], i) {
 				result.second, result.second_word = "gives package", t.text
 			}
@@ -266,13 +279,30 @@ scan_program :: proc(path, text: string, allocator: mem.Allocator) -> (out: Prog
 	result.names = clone_strings(names[:], allocator) or_return
 	result.calls = make([]Builtin_Call, len(calls), allocator) or_return
 	copy(result.calls, calls[:])
+	result.selected = make([]Selected_Name, len(selected), allocator) or_return
+	copy(result.selected, selected[:])
 	published = true
 	return result, nil
 }
 
-names_test_file :: proc(live, test: Program_File, same_directory: bool) -> string {
+@(private)
+imported_alias :: proc(imports: []Path_Pair, name: string) -> bool {
+	for imported in imports {
+		if imported.path == name {return true}
+	}
+	return false
+}
+
+names_test_file :: proc(live, test: Program_File) -> string {
 	for name in test.names {
-		if (same_directory && live.plain[name]) || (!same_directory && live.selected[name]) {return name}
+		if live.plain[name] {return name}
+	}
+	return ""
+}
+
+selects_test_file :: proc(live, test: Program_File, path: string) -> string {
+	for selected in live.selected {
+		if selected.path == path && contains(test.names, selected.member) {return selected.member}
 	}
 	return ""
 }

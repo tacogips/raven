@@ -177,6 +177,7 @@ class Lab:
         self.env = {k:v for k,v in os.environ.items() if not k.startswith("RAVEN_")}
         self.env.update(RAVEN_VEIL_HOME=str(self.root), RAVEN_TOOL_QUINT=str(fake),
                         FAKE_CONFIG=str(self.fake_config), RAVEN_BUILD_ROOT=str(area / "builds"),
+                        RAVEN_VERIFY_SLOT_DIR=str(area / "verify-slots"),
                         XDG_CONFIG_HOME=str(area / "config"), QUINT_HOME=str(area / "foreign-quint"),
                         ELAN_HOME=str(area / "foreign-elan"), LAKE="/bad/lake", LEAN_PATH="/bad/lib",
                         QUINT_LEAN_DIR="/bad/lean", MISE_ENV="bad")

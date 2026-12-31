@@ -21,6 +21,10 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tempfile
 import traceback
 
@@ -536,7 +540,7 @@ def p5(lab: Lab) -> None:
     r = lab.fake_run(["init", "--verify"], project)
     require(r.returncode == 0 and r.stdout.startswith("created raven.json\nopen m/two.qnt: "), shown(r))
     written = (project / "raven.json").read_text()
-    require(json.loads(written) == {"version": 1, "skip": {"m/two.qnt": ""}}, written)
+    require(json.loads(written) == {"version": 1, "time": {}, "skip": {"m/two.qnt": ""}}, written)
     for _ in range(2):
         r = lab.fake_run(["init", "--verify"], project)
         require(r.returncode == 0 and r.stdout == "kept raven.json\n" and (project / "raven.json").read_text() == written, shown(r))
@@ -1488,29 +1492,40 @@ def schedule_mutant(lab: Lab, name: str, old: str, new: str) -> Path:
     return tree
 
 
+SOURCE_EDITS = {
+    'M1': ('formal/schedule.odin', 'if s.states[need] == .Failed || s.states[need] == .Blocked {', 'if s.states[need] == .Failed {'),
+    'M2': ('formal/schedule.odin', 'if s.running >= s.jobs {return 0, false}', 'if false {return 0, false}'),
+    'M3': ('formal/discover.odin', 'plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator, required) or_return', 'plan.unresolved = nil'),
+    'M4': ('cli/lean.odin', 'if same_bindings_text(checked_in, out, basename(bindings), generated) {return 0}', 'if true {return 0}'),
+    'M5': ('cli/verify.odin', 'if failed > 0 || blocked > 0 || ', 'if results[len(results) - 1].state == .Failed || '),
+    'M7': ('cli/verify_run_posix.odin', 'if empty {', 'if false && empty {'),
+    'M8': ('formal/replay.odin', 'if s.kind == .Manifest && path_dir(s.path) == dir', 'if false && path_dir(s.path) == dir'),
+}
+
+
 def m1(lab: Lab) -> None:
-    schedule_mutant(lab, "m1", "if s.states[need] == .Failed || s.states[need] == .Blocked {", "if s.states[need] == .Failed {")
+    schedule_mutant(lab, "m1", *SOURCE_EDITS["M1"][1:])
 
 
 def m2(lab: Lab) -> None:
-    tree = schedule_mutant(lab, "m2", "if s.running >= s.jobs {return 0, false}", "if false {return 0, false}")
+    tree = schedule_mutant(lab, "m2", *SOURCE_EDITS["M2"][1:])
     caught(p6, binary(lab, tree), "P6")
 
 
 def m3(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m3", "formal/discover.odin", "plan.unresolved = findings_in(w.unresolved[:], selection, w.allocator, required) or_return", "plan.unresolved = nil")
+    tree = mutant_tree(lab, "m3", *SOURCE_EDITS["M3"])
     r = unit_tests(lab, tree, "formal.f5_partition")
     require(r.returncode != 0 and "f5_partition" in r.stdout + r.stderr, shown(r))
     caught(p4, binary(lab, tree), "P4")
 
 
 def m4(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m4", "cli/lean.odin", "if same_bindings_text(checked_in, out, basename(bindings), generated) {return 0}", "if true {return 0}")
+    tree = mutant_tree(lab, "m4", *SOURCE_EDITS["M4"])
     caught(p2, binary(lab, tree), "P2")
 
 
 def m5(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m5", "cli/verify.odin", "if failed > 0 || blocked > 0 || ", "if results[len(results) - 1].state == .Failed || ")
+    tree = mutant_tree(lab, "m5", *SOURCE_EDITS["M5"])
     caught(p7, binary(lab, tree), "P7")
 
 
@@ -1521,12 +1536,12 @@ def m6(lab: Lab) -> None:
 
 
 def m7(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m7", "cli/verify_run_posix.odin", "if empty {", "if false && empty {")
+    tree = mutant_tree(lab, "m7", *SOURCE_EDITS["M7"])
     caught(p15, binary(lab, tree), "P15")
 
 
 def m8(lab: Lab) -> None:
-    tree = mutant_tree(lab, "m8", "formal/replay.odin", "if s.kind == .Manifest && path_dir(s.path) == dir", "if false && path_dir(s.path) == dir")
+    tree = mutant_tree(lab, "m8", *SOURCE_EDITS["M8"])
     r = unit_tests(lab, tree, "formal.f4_discovery")
     require(r.returncode != 0 and "f4_discovery" in r.stdout + r.stderr, shown(r))
 
@@ -1550,9 +1565,16 @@ MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m
 
 
 def run_cases(lab: Lab, cases: dict) -> list:
+    def timed_case(name, case):
+        start = time.monotonic()
+        try:
+            case(lab)
+        finally:
+            print(f"{name}: {time.monotonic() - start:.1f} s", flush=True)
+
     failures = []
     with futures.ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        running = {pool.submit(case, lab): name for name, case in cases.items()}
+        running = {pool.submit(timed_case, name, case): name for name, case in cases.items()}
         for done in futures.as_completed(running):
             name = running[done]
             try:
@@ -1581,10 +1603,16 @@ def main(argv: list) -> int:
         lab = Lab(scratch)
         if named is None:
             failures = run_cases(lab, CASES)
-            # The mutants run only when the unchanged copy passes what they must fail.
-            failures += run_cases(lab, {"M0": unchanged})
-            if "M0" not in failures:
-                failures += run_cases(lab, {k: v for k, v in MUTANTS.items() if k != "M0"})
+            failures += run_cases(lab, {"M6": m6})
+            if not failures:
+                def source_controls():
+                    failures.extend(run_cases(lab, {"M0": unchanged}))
+                    if not failures:
+                        failures.extend(run_cases(lab, {key: MUTANTS[key] for key in SOURCE_EDITS}))
+
+                gate("test:project-verify", len(CASES) + 1,
+                     [Anchor(name, path, old) for name, (path, old, _) in SOURCE_EDITS.items()],
+                     source_controls, root=ROOT)
         else:
             unknown = [n for n in named if n not in CASES and n not in MUTANTS]
             require(not unknown, f"unknown cases: {unknown}")

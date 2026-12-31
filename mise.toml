@@ -48,11 +48,15 @@ description = "Every check. Use mise run --jobs N test to set the number of conc
 depends = [
   "verify:packages", "verify:tidy", "build:cli", "verify:init",
   "test:adversarial", "test:examples", "test:native-helpers", "test:project-verify", "test:lean", "test:lean-audit", "test:parity",
-  "test:veil", "test:build-reuse", "test:verify-reuse", "test:reuse-inputs", "test:direct-output", "test:cli",
+  "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
   "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
   "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths",
 ]
+
+[tasks."test:controls"]
+env = { ODIN_CHECK_CONTROLS = "1" }
+run = "mise run test"
 
 # The worker binary and its stamp must be ready before readers such as
 # ir_arguments.py. A single Quint invocation also prepares the Rust evaluator.
@@ -230,7 +234,6 @@ depends = ["test:cli-unit", "check:cli"]
 description = "Direct output, linked layouts, child environment, and mutation controls"
 run = [
   "python -I -B tests/direct_output.py",
-  "python -I -B tests/direct_output.py --mutants",
 ]
 
 [tasks."test:native"]
@@ -242,8 +245,7 @@ run = "python tests/parity_native/run.py"
 depends = ["check:cli", "test:cli-unit"]
 description = "Compare the Odin helpers with the recorded Python results, inject faults and reject source mutants"
 run = [
-  "python -I -B tests/native_helpers/run.py",
-  "python -I -B tests/native_helpers/run.py --mutants",
+  "python -I -B tests/native_helpers/run.py --shared-binary",
 ]
 
 [tasks."test:helpers"]
@@ -290,7 +292,7 @@ run = "python tests/adversarial/advanced/run.py"
 
 [tasks."test:adversarial-backends"]
 depends = ["test:prepare"]
-run = "python -I -u tests/adversarial/backends/run.py"
+run = "python -I -B -u tests/adversarial/backends/run.py"
 
 [tasks."test:adversarial-scratch"]
 depends = ["test:prepare"]
@@ -356,7 +358,7 @@ depends = ["test:prepare"]
 description = "raven init: embedded support, publication model, native replay, old layouts and mutants"
 run = [
   "odin test support -vet -o:none -out:.raven/init-unit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-  "python -B tests/java_free.py bin/raven quint verify specs/init_publish.qnt --invariant safe",
+  "python -B tests/java_free.py python -B tests/veil_real.py model specs/init_publish.qnt 6594",
   "python -B tests/java_free.py python -B tests/init_run.py replay",
   "python -B tests/java_free.py python -B tests/init_run.py",
 ]
@@ -377,18 +379,33 @@ run = "python -B tests/java_free.py python -B tests/verify_reuse.py proof"
 depends = ["test:prepare", "test:formal-unit"]
 description = "raven verify for projects: discovery, schedule model, native replay, stale files, selection and mutants"
 run = [
-  "python -B tests/java_free.py bin/raven quint verify specs/verify_schedule.qnt --invariant safe",
+  "python -B tests/java_free.py python -B tests/veil_real.py model specs/verify_schedule.qnt 212",
   "python -B tests/java_free.py python -B tests/project_verify.py replay",
   "python -B tests/java_free.py python -B tests/project_verify.py",
 ]
+
+[tasks."test:verify-budget"]
+depends = ["test:prepare", "test:formal-unit"]
+description = "raven verify time limits: slow, waiting, reused and explained parts, configuration errors and mutants"
+run = "python -B tests/java_free.py python -B tests/verify_budget.py"
 
 [tasks."test:veil"]
 depends = ["build:cli"]
 description = "Veil CLI, strict outcomes and real model checks"
 run = [
   "python -B tests/veil_cli.py",
-  "python -B tests/veil_real.py",
+  "python -B tests/veil_real.py regular",
 ]
+
+[tasks."test:veil-partial"]
+depends = ["build:cli"]
+description = "Check definedness of partial operations and diagnostics"
+run = "python -B tests/veil_real.py partial"
+
+[tasks."test:veil-cache"]
+depends = ["build:cli"]
+description = "Check Veil checker cache reuse, eviction and isolation"
+run = "python -B tests/veil_real.py checker-cache"
 
 [tasks."test:veil-install"]
 depends = ["build:cli"]

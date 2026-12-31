@@ -113,6 +113,7 @@ def probe_driver(driver, mode, json_driver):
         expected = {
             "adversarial/self/run.py": ["dummy"],
             "adversarial/bridge/run.py": ["bin/raven-lean", "prove"],
+            "parity_corpus/run_parity.py": [str(root / "bin" / "raven"), "ir", "build-worker"],
             "self/run.py": ["lean", "--version"],
         }.get(driver, ["odin", "build"])
         check.assertEqual(argv[:len(expected)], expected)
@@ -387,6 +388,11 @@ class HarnessTest(unittest.TestCase):
             shutil.copyfile(common.ROOT / "tests" / "scratch.py", tests / "scratch.py")
             if mode != "shadow import":
                 shutil.copyfile(common.ROOT / "tests" / "_lean_path.py", tests / "_lean_path.py")
+            if driver in ("parity_corpus/run_parity.py", "adversarial/backends/run.py"):
+                scripts = root / "scripts"
+                scripts.mkdir()
+                for module in ("check_modes.py", "fault_controls.py"):
+                    shutil.copyfile(common.ROOT / "scripts" / module, scripts / module)
             if driver == "self/run.py":
                 shutil.copyfile(common.ROOT / "tests/self/semantics.py", script.with_name("semantics.py"))
 

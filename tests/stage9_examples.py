@@ -32,11 +32,13 @@ import os
 import re
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from _port_base_common import sed_first, verify_counterexample
+from _port_base_common import sed_first, verify_counterexample, verify_state_count
 from _port_extract_common import (
     ATTR,
     RAVEN_IR,
@@ -134,7 +136,7 @@ TAB = Example(
         ),
         Mutant(
             "close_loses_focus",
-            "s.active = first_open(rest)",
+            "rest := s^\n        s.active = first_open(rest)",
             "s.active = .None",
             "focus_total",
             "close_updates_focus_safely",
@@ -215,9 +217,16 @@ def witnessed(invariant: str, state: dict) -> bool:
     raise ValueError(f"unknown witness {invariant}")
 
 
+sys.path.insert(0, str(ROOT / "scripts"))
+from fault_controls import Anchor, gate
+
+
+PHASES = ("check", "diff", "verify", "replay", "prove", "negative", "mutants", "skills")
+
+
 def run() -> None:
     ensure_lean_on_path()
-    phases = phases_from("STAGE9_PHASES", "check,diff,verify,replay,prove,negative,mutants,skills", sys.argv[1:])
+    phases = phases_from("STAGE9_PHASES", ",".join(PHASES), sys.argv[1:])
 
     def phase(name: str) -> bool:
         return name in phases
@@ -230,10 +239,11 @@ def run() -> None:
         def expect_failure(pattern: str, argv: list[str], env: dict[str, str] | None = None) -> None:
             h.expect_failure(pattern, argv, env=env)
 
-        def mutate(ex: Example, m: Mutant) -> Path:
+        def mutate(ex: Example, m: Mutant, *, extract=True) -> Path:
             """Copy of the example under dir/<ex>_<mutant>/ with the mutation applied (exactly
             once), re-extracted to Quint and Lean next to the unchanged harness and proof layout."""
-            root = Path(d) / f"{ex.name}_{m.name}"
+            suffix = "" if extract else "_stale"
+            root = Path(d) / f"{ex.name}_{m.name}{suffix}"
             (root / "examples").mkdir(parents=True)
             (root / "specs" / "extracted").mkdir(parents=True)
             (root / "proofs" / "extracted").mkdir(parents=True)
@@ -248,6 +258,8 @@ def run() -> None:
                 fail(f"mutant {ex.name}/{m.name} did not apply")
             if same_bytes(f, ex.odin):
                 fail(f"mutant {ex.name}/{m.name} did not change the source")
+            if not extract:
+                return root
             tree = str(root / "examples" / ex.name)
             with open(os.devnull, "wb") as devnull:
                 h.run([RAVEN_IR, "check", tree], stdout=devnull)
@@ -255,7 +267,14 @@ def run() -> None:
             h.run([RAVEN_IR, "extract-lean", tree, "-o", str(root / "proofs" / "extracted" / f"{ex.lean_file}.lean")])
             return root
 
-        mutant_roots = {(ex.name, m.name): mutate(ex, m) for ex in EXAMPLES for m in ex.mutants}
+        mutant_roots = {}
+        anchors = [Anchor(f"{ex.name}/{m.name}", str(ex.odin), m.old) for ex in EXAMPLES for m in ex.mutants]
+
+        def mutant_root(ex, m):
+            key = ex.name, m.name
+            if key not in mutant_roots:
+                mutant_roots[key] = mutate(ex, m)
+            return mutant_roots[key]
 
         # ------------------------------------------------------------------ check
         if phase("check"):
@@ -294,7 +313,7 @@ def run() -> None:
                 expect_failure("stale", [RAVEN_IR, "check-quint", ex.src, h.path("header.qnt")])
                 # the Odin source changed after the extraction (any mutant): both extractions are stale
                 m = ex.mutants[0]
-                mut_src = str(mutant_roots[(ex.name, m.name)] / "examples" / ex.name)
+                mut_src = str(mutate(ex, m, extract=False) / "examples" / ex.name)
                 expect_failure("stale", [RAVEN_IR, "check-quint", mut_src, ex.quint])
                 if not h.log_matches("first difference"):
                     fail("the stale check should show the first differing line")
@@ -382,12 +401,14 @@ def run() -> None:
                 eprint(h.log_text())
                 fail("the exhaustive layout test did not pass")
             say("bounded_layout: all 3,200 paths and their prefixes satisfy safe")
-            for m in LAYOUT.mutants:
-                spec = mutant_roots[(LAYOUT.name, m.name)] / LAYOUT.spec
-                rc = h.run_to_log([*test, str(spec)])
-                if rc != 1 or "layoutExhaustiveTest failed" not in h.log_text() or "QNT508" not in h.log_text():
-                    eprint(h.log_text())
-                    fail(f"layout paths did not detect {m.name}")
+            def path_controls():
+                for m in LAYOUT.mutants:
+                    spec = mutant_root(LAYOUT, m) / LAYOUT.spec
+                    rc = h.run_to_log([*test, str(spec)])
+                    if rc != 1 or "layoutExhaustiveTest failed" not in h.log_text() or "QNT508" not in h.log_text():
+                        eprint(h.log_text())
+                        fail(f"layout paths did not detect {m.name}")
+            gate("test:examples", 1, anchors, path_controls, root=ROOT)
 
         if phase("verify") and SKIP_MODEL_CHECK:
             say("== verify: Veil skipped (RAVEN_PY_SKIP_MODEL_CHECK=1) ==")
@@ -395,17 +416,19 @@ def run() -> None:
             say("== independent invariants (Veil) ==")
             gap = ["--init", "gapInit", "--step", "gapStep"]
             for ex in EXAMPLES:
-                h.run(verify_cmd(ex.spec, ex, "safe"))
+                verify_state_count(h, verify_cmd(ex.spec, ex, "safe"), ex.spec, ["safe"], 608 if ex == LAYOUT else 6491)
                 if ex == LAYOUT:
-                    h.run(verify_cmd(ex.spec, ex, "safe", gap))
-            say("== mutants of the Odin source are re-extracted and must violate a named invariant ==")
-            for ex in EXAMPLES:
-                for m in ex.mutants:
-                    spec = f"{mutant_roots[(ex.name, m.name)]}/specs/{Path(ex.spec).name}"
-                    actions = gap if ex == LAYOUT else []
-                    verify_counterexample(h, verify_cmd(spec, ex, m.invariant, actions), m.invariant)
-                    h.run([RAVEN_QUINT, "refute", spec, m.invariant, "--main", ex.spec_main, *actions])
-                    say(f"{ex.name}/{m.name}: counterexample against {m.invariant}")
+                    verify_state_count(h, verify_cmd(ex.spec, ex, "safe", gap), ex.spec, ["safe"], 3)
+            def model_controls():
+                say("== mutants of the Odin source are re-extracted and must violate a named invariant ==")
+                for ex in EXAMPLES:
+                    for m in ex.mutants:
+                        spec = f"{mutant_root(ex, m)}/specs/{Path(ex.spec).name}"
+                        actions = gap if ex == LAYOUT else []
+                        verify_counterexample(h, verify_cmd(spec, ex, m.invariant, actions), m.invariant)
+                        h.run([RAVEN_QUINT, "refute", spec, m.invariant, "--main", ex.spec_main, *actions])
+                        say(f"{ex.name}/{m.name}: counterexample against {m.invariant}")
+            gate("test:examples", len(EXAMPLES), anchors, model_controls, root=ROOT)
 
         if phase("verify") or phase("replay"):
             say("== reachability witnesses (the harnesses are not vacuous) ==")
@@ -421,7 +444,8 @@ def run() -> None:
             say("== native replay of real Quint traces on the compiled packages ==")
             for ex in EXAMPLES:
                 replay_bin = h.path(f"{ex.name}_replay")
-                h.run(["odin", "build", ex.replay, f"-out:{replay_bin}", ATTR])
+                h.run(["odin", "check", ex.replay, "-vet", ATTR])
+                h.run(["odin", "build", ex.replay, f"-out:{replay_bin}", "-o:none", ATTR])
                 h.run(
                     [
                         "quint", "run", ex.spec, "--main", ex.spec_main, "--invariant", "safe",
@@ -438,31 +462,38 @@ def run() -> None:
                     fail(f"{ex.name}: incomplete trace sets ({len(random_traces)} random, {len(witness_traces)} witness)")
                 h.run([replay_bin, *random_traces, *witness_traces])
                 say(f"{ex.name}: {len(random_traces)} random + {len(witness_traces)} witness traces replay identically")
-                all_traces = [*random_traces, *witness_traces]
+                def replay_controls():
+                    all_traces = [*random_traces, *witness_traces]
+                    for m in ex.mutants:
+                        root = mutant_root(ex, m)
+                        mutant_bin = h.path(f"{ex.name}_{m.name}_replay")
+                        source = str(root / "examples" / ex.name / "replay")
+                        h.run(["odin", "check", source, "-vet", ATTR])
+                        h.run(["odin", "build", source, f"-out:{mutant_bin}", "-o:none", ATTR])
+                        failing = h.first_failing(mutant_bin, all_traces)
+                        if not failing:
+                            fail(f"{ex.name}/{m.name}: no trace killed the native mutant")
+                        expect_failure(m.replay_pattern, [mutant_bin, failing])
+                        print(h.log_text(), end="", flush=True)
+                        short = h.path(f"{ex.name}_{m.name}.short.json")
+                        h.run(["bin/raven-quint", "shrink", failing, short, "--runner", mutant_bin])
+                        expect_failure(m.replay_pattern, [mutant_bin, short])
+                        h.run([replay_bin, short])  # the clean implementation accepts the shrunk trace
+                        if os.environ.get("RAVEN_UPDATE") == "1":
+                            shutil.copyfile(short, m.regression)
+                        expect_failure(m.replay_pattern, [mutant_bin, m.regression])
+                        orig = len(json.loads(read_text(failing))["states"])
+                        shrunk = len(json.loads(read_text(short))["states"])
+                        say(f"{ex.name}/{m.name}: shrunk {orig} -> {shrunk} states")
+                        if shrunk > orig:
+                            fail(f"{ex.name}/{m.name}: the shrunk trace is longer than the original")
+                gate("test:examples", len(random_traces) + len(witness_traces),
+                     [Anchor(m.name, str(ex.odin), m.old) for m in ex.mutants], replay_controls, root=ROOT)
+
                 for m in ex.mutants:
-                    root = mutant_roots[(ex.name, m.name)]
-                    mutant_bin = h.path(f"{ex.name}_{m.name}_replay")
-                    h.run(["odin", "build", str(root / "examples" / ex.name / "replay"), f"-out:{mutant_bin}", ATTR])
-                    failing = h.first_failing(mutant_bin, all_traces)
-                    if not failing:
-                        fail(f"{ex.name}/{m.name}: no trace killed the native mutant")
-                    expect_failure(m.replay_pattern, [mutant_bin, failing])
-                    print(h.log_text(), end="", flush=True)
-                    short = h.path(f"{ex.name}_{m.name}.short.json")
-                    h.run(["bin/raven-quint", "shrink", failing, short, "--runner", mutant_bin])
-                    expect_failure(m.replay_pattern, [mutant_bin, short])
-                    h.run([replay_bin, short])  # the clean implementation accepts the shrunk trace
-                    if os.environ.get("RAVEN_UPDATE") == "1":
-                        shutil.copyfile(short, m.regression)
                     if not Path(m.regression).is_file():
                         fail(f"missing regression trace {m.regression} (RAVEN_UPDATE=1 writes it)")
-                    expect_failure(m.replay_pattern, [mutant_bin, m.regression])
                     h.run([replay_bin, m.regression])
-                    orig = len(json.loads(read_text(failing))["states"])
-                    shrunk = len(json.loads(read_text(short))["states"])
-                    say(f"{ex.name}/{m.name}: shrunk {orig} -> {shrunk} states")
-                    if shrunk > orig:
-                        fail(f"{ex.name}/{m.name}: the shrunk trace is longer than the original")
 
         # ------------------------------------------------------------------ prove
         proofs_text = {ex.name: read_text(ex.proofs) for ex in EXAMPLES}
@@ -510,7 +541,7 @@ def run() -> None:
             say("negative gates ok")
 
         # ---------------------------------------------------------------- mutants
-        if phase("mutants"):
+        def theorem_controls():
             say("== re-extracted Odin mutants break the unchanged proofs ==")
             for ex in EXAMPLES:
                 if not phase("prove"):
@@ -518,7 +549,7 @@ def run() -> None:
                         h.run([RAVEN_LEAN, "prove", ex.proofs], env=main_env, stdout=devnull)
                 total = sum(1 for ln in proofs_text[ex.name].splitlines() if ln.startswith("theorem"))
                 for m in ex.mutants:
-                    root = mutant_roots[(ex.name, m.name)]
+                    root = mutant_root(ex, m)
                     expect_failure(
                         "error",
                         [RAVEN_LEAN, "prove", ex.proofs],
@@ -529,6 +560,15 @@ def run() -> None:
                         eprint("\n".join(failed))
                         fail(f"{ex.name}/{m.name} did not break {m.theorem}")
                     say(f"{ex.name}/{m.name}: breaks {m.theorem} ({len(failed)} of {total} declarations fail)")
+
+        if phase("mutants"):
+            if sys.argv[1:] == ["mutants"]:
+                theorem_controls()
+            else:
+                if not phase("prove"):
+                    for ex in EXAMPLES:
+                        h.run([RAVEN_LEAN, "prove", ex.proofs], env=main_env)
+                gate("test:examples", len(EXAMPLES), anchors, theorem_controls, root=ROOT)
 
         # ----------------------------------------------------------------- skills
         if phase("skills"):
@@ -557,5 +597,34 @@ def run() -> None:
             say("skills identical")
 
 
+def run_default():
+    # Verification and replay share refutations. Proof controls share the
+    # clean proof. Each remaining phase has its own working directory.
+    groups = (("check",), ("diff",), ("verify", "replay"), ("prove", "mutants"), ("negative",), ("skills",))
+    if [phase for phase in PHASES if sum(phase in group for group in groups) != 1]:
+        fail("stage 9 phases do not run exactly once")
+    workers = max(1, min(2, int(os.environ.get("MISE_JOBS", "2"))))
+
+    def child(group):
+        started = time.monotonic()
+        result = subprocess.run([sys.executable, "-B", __file__, *group], cwd=ROOT,
+                                capture_output=True, text=True, timeout=1800)
+        return result, time.monotonic() - started
+
+    with ThreadPoolExecutor(workers) as pool:
+        pending = [pool.submit(child, group) for group in groups]
+        failed = []
+        for group, job in zip(groups, pending, strict=True):
+            result, elapsed = job.result()
+            say(f"== {', '.join(group)}: exit {result.returncode} in {elapsed:.1f} s ==")
+            print(result.stdout, end="", flush=True)
+            print(result.stderr, file=sys.stderr, end="", flush=True)
+            if result.returncode:
+                failed.extend(group)
+        if failed:
+            fail("failed phases: " + ", ".join(failed))
+
+
 if __name__ == "__main__":
-    main(run, "stage 9")
+    selected = bool(sys.argv[1:]) or "STAGE9_PHASES" in os.environ
+    main(run if selected else run_default, "stage 9")

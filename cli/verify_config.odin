@@ -213,6 +213,49 @@ single_key :: proc(r: ^Reader, where_at, key: string, value: q.Json_Value) -> (i
 	return
 }
 
+@(private = "file")
+time_config :: proc(r: ^Reader, value: q.Json_Value) -> formal.Budget {
+	budget := formal.Budget{enforced = true}
+	variants: q.Json_Object
+	for member in object_of(r, "time", value) {
+		switch member.key {
+		case "limit":
+			budget.limit = positive_of(r, "time.limit", member.value)
+			if budget.limit > 300 {complain(r, "time.limit", "expected an integer from 1 to 300")}
+		case "parts":
+			variants = object_of(r, "time.parts", member.value)
+		case:
+			complain(r, "time", fmt.aprintf("unknown key %q", member.key))
+		}
+	}
+	parts, err := make([]formal.Part_Budget, len(variants))
+	if err != nil {
+		complain(r, "time.parts", "out of memory")
+		return budget
+	}
+	for variant, i in variants {
+		at := fmt.aprintf("time.parts.%s", variant.key)
+		entry := formal.Part_Budget{label = variant.key}
+		for member in object_of(r, at, variant.value) {
+			switch member.key {
+			case "limit":
+				entry.limit = positive_of(r, fmt.aprintf("%s.limit", at), member.value)
+			case "reason":
+				entry.reason = string_of(r, fmt.aprintf("%s.reason", at), member.value)
+			case:
+				complain(r, at, fmt.aprintf("unknown key %q", member.key))
+			}
+		}
+		if entry.limit <= formal.budget_limit(budget) || i64(entry.limit) > max(i64) / 1000 {
+			complain(r, at, "limit must be above the project limit and fit in milliseconds")
+		}
+		if strings.trim_space(entry.reason) == "" {complain(r, at, "needs a non-blank reason")}
+		parts[i] = entry
+	}
+	budget.parts = parts
+	return budget
+}
+
 // found is false without a raven.json; code is 2 after reported errors.
 read_verify_config :: proc() -> (config: formal.Config, found: bool, code: int) {
 	if !path_lexists(CONFIG_FILE) {return {}, false, 0}
@@ -241,6 +284,8 @@ read_verify_config :: proc() -> (config: formal.Config, found: bool, code: int) 
 			version = true
 			n, ok := member.value.(q.Json_Int)
 			if !ok || string(n) != "1" {complain(&r, key, "only version 1 is known")}
+		case "time":
+			config.time = time_config(&r, member.value)
 		case "odin_flags":
 			config.odin_flags = strings_of(&r, key, member.value)
 		case "models":

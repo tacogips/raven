@@ -49,6 +49,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import importlib.util as _scratch_import
 _scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[2] / "scratch.py")
 _scratch_module = _scratch_import.module_from_spec(_scratch_spec)
@@ -62,6 +63,11 @@ finally:
 Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    from fault_controls import Anchor, gate
+finally:
+    del sys.path[0]
 
 _lean_path_spec = _scratch_import.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
 _lean_path = _scratch_import.module_from_spec(_lean_path_spec)
@@ -620,12 +626,21 @@ def run_case(case: str) -> dict:
     found = compare(case, cdir, spec, calls, native, work, BACKENDS)
     for b, items in found.items():
         stats["unknown"].extend(f"[{case}/{b}] {why}" for _, why in items)
-    # positive control: a seeded mutant of the source must be seen as a divergence by each backend
-    for m in spec.get("mutants", []):
-        text = (cdir / f"{case}.odin").read_text()
-        if text.count(m["find"]) != 1:
-            stats["problems"].append(f"{case}: mutant {m['name']}: pattern occurs {text.count(m['find'])} times")
-            continue
+    mutants = spec.get("mutants", [])
+    if mutants:
+        source = cdir / f"{case}.odin"
+        anchors = [Anchor(m["name"], source.name, m["find"]) for m in mutants]
+        gate("test:adversarial-backends", len(calls), anchors,
+             lambda: check_mutants(case, source.read_text(), spec, calls, native, work, stats),
+             root=cdir)
+    say(f"case {case}: {len(calls)} calls, native {kinds}, divergences " +
+        ", ".join(f"{b}={len(found[b])}" for b in found) + f", mutants killed {stats['mutants']}")
+    return stats
+
+
+def check_mutants(case, text, spec, calls, native, work, stats):
+    # Compare the altered extraction against the original native outcomes.
+    for m in spec["mutants"]:
         mdir = work / "mutants" / m["name"] / case
         mdir.mkdir(parents=True)
         (mdir / f"{case}.odin").write_text(text.replace(m["find"], m["replace"]))
@@ -654,10 +669,7 @@ def run_case(case: str) -> dict:
                 stats["problems"].append(f"{case}: mutant {m['name']} survived in {b} ({mfound[b][:1]})")
             else:
                 stats["mutants"] += 1
-                log(f"MUTANT {case}/{m['name']} killed by {b}: {real[0]}")
-    say(f"case {case}: {len(calls)} calls, native {kinds}, divergences " +
-        ", ".join(f"{b}={len(found[b])}" for b in found) + f", mutants killed {stats['mutants']}")
-    return stats
+                say(f"MUTANT {case}/{m['name']} killed by {b}: {real[0]}")
 
 
 def main() -> int:
@@ -672,7 +684,9 @@ def main() -> int:
         raise SystemExit("select at least one case and one backend")
     total = {"calls": 0, "unknown": [], "mutants": 0, "problems": []}
     for case in cases:
+        start = time.monotonic()
         s = run_case(case)
+        say(f"{case}: {time.monotonic() - start:.1f} s")
         total["calls"] += s["calls"]
         total["mutants"] += s["mutants"]
         total["unknown"] += s["unknown"]

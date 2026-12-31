@@ -13,6 +13,9 @@ import shutil
 import signal
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tempfile
 import time
 
@@ -799,16 +802,26 @@ def changed(lab, source, old, new, *, lean_only=False):
     return tree
 
 
+LEAN_MUTATIONS = {
+    1: ("if !allowed.contains c then return (true, seen)", "if !allowed.contains c then return (false, seen)",
+        "Sorry", "usesSorry depends on sorryAx"),
+    2: ("csimp := csimp.push (match e with | .global e => e | .scoped _ e => e)", "let _ := e",
+        "Csimp", "slow_eq_fast takes part in @[csimp]"),
+    3: ("if named && (start.find? thm.name).isNone then continue", "if named then continue",
+        "Duplicate", "collision"),
+}
+
+KEY_MARKER = "if _, err := append(&key_parts, AUDIT_PROGRAM); err != nil {return {}}"
+RESULT_MARKER = 'if root == "" || path_lexists(join_path(at.directory, path)) {return "", false}'
+QUEUE_MARKER = "if status != .Got {return {}, status}"
+NESTED_MARKER = 'if s.inherited != "" && !s.inherited_used {'
+RELEASE_MARKER = "for flock(fd, 8) != 0 && posix.errno() == .EINTR {}"
+LEAVE_MARKER = "reuse.slot_leave(&r.slots.pool)"
+TICKET_MARKER = "if err == os.General_Error.Not_Exist {return .Got}"
+
+
 def lean_mutation(lab, number):
-    spec = {
-        1: ("if !allowed.contains c then return (true, seen)", "if !allowed.contains c then return (false, seen)",
-            "Sorry", "usesSorry depends on sorryAx"),
-        2: ("csimp := csimp.push (match e with | .global e => e | .scoped _ e => e)", "let _ := e",
-            "Csimp", "slow_eq_fast takes part in @[csimp]"),
-        3: ("if named && (start.find? thm.name).isNone then continue", "if named then continue",
-            "Duplicate", "collision"),
-    }
-    old, new, fixture, reason = spec[number]
+    old, new, fixture, reason = LEAN_MUTATIONS[number]
     tree = changed(lab, "lean-odin/Audit.lean", old, new, lean_only=True)
     if number == 3:
         lab.env["LEAN_PATH"] = str(lab.project)
@@ -863,7 +876,7 @@ def l7_m4(lab, mutate=True):
     if not mutate:
         return
     caller = "cli/audit_program.odin"
-    marker = "if _, err := append(&key_parts, AUDIT_PROGRAM); err != nil {return {}}"
+    marker = KEY_MARKER
     for index, binary in enumerate((lab.binary, other)):
         mutant = Lab(lab.dir / f"key-mutant-{index}", binary=binary)
         mutated = changed(mutant, caller, marker, "")
@@ -880,7 +893,7 @@ def mutant_results(lab):
     l12(Lab(lab.dir / "baseline"))
     case = Lab(lab.dir / "mutant")
     path = "cli/audit_results.odin"
-    old = 'if root == "" || path_lexists(join_path(at.directory, path)) {return "", false}'
+    old = RESULT_MARKER
     mutant = changed(case, path, old, old + "\n\t\t\tcontinue")
     case.binary = build(case, "cli", case.dir / "raven", root=mutant)
     try:
@@ -897,7 +910,7 @@ def mutant_queue(lab):
     check(lab.command([runner, lab.dir, QUEUE_TRACE, *paths]), 0, "Replayed 161 traces")
     require(s2(Lab(lab.dir / "queue-baseline")), "M6 process baseline did not preserve order")
     mutant = changed(lab, "reuse/slots_posix.odin",
-                     "if status != .Got {return {}, status}", "if status == .Failed {return {}, status}")
+                     QUEUE_MARKER, "if status == .Failed {return {}, status}")
     runner = build(lab, SLOT_REPLAY, lab.dir / "mutant-replay", root=mutant)
     check(lab.command([runner, lab.dir, QUEUE_TRACE]), 1, "got Got, expected Waiting")
     check(lab.command([runner, lab.dir, *paths]), 1, "got Got, expected Waiting")
@@ -979,19 +992,36 @@ def main(args):
         "M5": mutant_results,
         "M6": mutant_queue,
         "M7": lambda lab: mutant_nested(lab, 7, lambda case: s4(case, 60),
-                                          'if s.inherited != "" && !s.inherited_used {', 'if false {'),
+                                          NESTED_MARKER, 'if false {'),
         "M8": lambda lab: mutant_unit(lab, products.get("reuse"), "verify_slot_release_inherited",
-                                        "for flock(fd, 8) != 0 && posix.errno() == .EINTR {}", "_ = fd"),
-        "M9": lambda lab: mutant_nested(lab, 9, s10, "reuse.slot_leave(&r.slots.pool)", ""),
+                                        RELEASE_MARKER, "_ = fd"),
+        "M9": lambda lab: mutant_nested(lab, 9, s10, LEAVE_MARKER, ""),
         "M10": lambda lab: mutant_unit(lab, products.get("reuse"), "verify_slot_older_ticket",
-                                         "if err == os.General_Error.Not_Exist {return .Got}",
+                                         TICKET_MARKER,
                                          "if err == os.General_Error.Not_Exist {return .Failed}"),
     }
-    if "L7" in selected and "M4" not in selected and "mutants" not in selected:
+    if not selected or ("L7" in selected and "M4" not in selected and "mutants" not in selected):
         run("L7", lambda lab: l7_m4(lab, mutate=False))
-    for name, proc in controls.items():
-        if not selected or "mutants" in selected or name in selected:
-            run(name, proc)
+
+    def source_controls():
+        for name, proc in controls.items():
+            if not selected or "mutants" in selected or name in selected:
+                run(name, proc)
+
+    if selected:
+        source_controls()
+    elif not failures:
+        anchors = [Anchor(f"M{n}", "lean-odin/Audit.lean", row[0]) for n, row in LEAN_MUTATIONS.items()]
+        anchors += [
+            Anchor("M4", "cli/audit_program.odin", KEY_MARKER),
+            Anchor("M5", "cli/audit_results.odin", RESULT_MARKER),
+            Anchor("M6", "reuse/slots_posix.odin", QUEUE_MARKER),
+            Anchor("M7", "cli/verify_slots_posix.odin", NESTED_MARKER),
+            Anchor("M8", "reuse/slots_posix.odin", RELEASE_MARKER),
+            Anchor("M9", "cli/verify_run_posix.odin", LEAVE_MARKER),
+            Anchor("M10", "reuse/slots_posix.odin", TICKET_MARKER),
+        ]
+        gate("test:lean-audit", len(light) + len(serial) + 1, anchors, source_controls, root=ROOT)
     if failures:
         print("Failed checks: " + ", ".join(failures), file=sys.stderr)
     return int(bool(failures))

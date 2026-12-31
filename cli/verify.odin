@@ -37,6 +37,8 @@ Part_Result :: struct {
 	state:   formal.State,
 	code:    int,
 	seconds: f64,
+	cpu_ms:  i64,
+	verdict: formal.Time_Verdict,
 	log:     string,
 	reused:  bool,
 }
@@ -86,10 +88,14 @@ kind_word :: proc(kind: formal.Part_Kind) -> string {
 	return ""
 }
 
+part_short_label :: proc(part: formal.Part) -> string {
+	return strings.concatenate({kind_word(part.kind), " ", part.path})
+}
+
 // "kind path", with the detail when two parts share both.
 part_label :: proc(plan: formal.Plan, index: int) -> string {
 	p := plan.parts[index]
-	label := strings.concatenate({kind_word(p.kind), " ", p.path})
+	label := part_short_label(p)
 	for other, i in plan.parts {
 		if i != index && other.kind == p.kind && other.path == p.path {
 			return fmt.aprintf("%s (%s)", label, p.detail)
@@ -142,6 +148,7 @@ read_selection :: proc(operands: []string, refuse_options: bool) -> ([dynamic]st
 Project :: struct {
 	plan:    formal.Plan,
 	outside: []formal.Finding,
+	config:  formal.Config,
 }
 
 // Reads raven.json and the sources and discovers the parts. Writes nothing.
@@ -156,6 +163,7 @@ load_project :: proc(selection: []string) -> (project: Project, code: int) {
 		for p in problems {fail(EXIT_USAGE, "%s: %s: %s", CONFIG_FILE, p.path, p.reason)}
 		return project, EXIT_USAGE
 	}
+	if len(selection) == 0 && !verify_budget_labels(config.time, plan) {return project, EXIT_USAGE}
 	kept := make([dynamic]formal.Finding)
 	for f in outside {
 		keep := len(selection) == 0
@@ -164,7 +172,7 @@ load_project :: proc(selection: []string) -> (project: Project, code: int) {
 		}
 		if keep {append(&kept, f)}
 	}
-	return Project{plan, kept[:]}, 0
+	return Project{plan = plan, outside = kept[:], config = config}, 0
 }
 
 listed_count :: proc(plan: formal.Plan) -> (n: int) {
@@ -270,12 +278,12 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	state := make_verify_reuse(plan, out, fresh)
 	dir := ""
 	results: []Part_Result
-	if reuse_announcements(&state) {
+	if reuse_announcements(&state, project.config.replays) {
 		var_err: os.Error
 		dir, var_err = os.make_directory_temp(out.dir, "verify.", context.allocator)
 		if var_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), var_err)}
 		completed: bool
-		results, completed = run_plan(plan, dir, jobs, &state, slot_count, inherited_slot)
+		results, completed = run_plan(plan, project.config.time, dir, jobs, &state, slot_count, inherited_slot)
 		if !completed {reuse_finish(&state); return EXIT_FAILURE}
 	} else {
 		results = make([]Part_Result, len(plan.parts))
@@ -303,6 +311,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	fmt.printfln("raven verify: %d passed, %d failed, %d blocked, %d unresolved, %d skipped", passed, failed, blocked, len(plan.unresolved), len(plan.skipped))
 	fmt.printfln("raven verify: %d ran, %d reused", ran, reused)
 	print_note(plan)
+	slow := print_verify_budget(project.config.time, plan, results)
 	for r, i in results {
 		p := plan.parts[i]
 		if r.state == .Failed {
@@ -319,7 +328,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	}
 	reuse_finish(&state)
 	cleaned := dir == "" || clean_run(plan, dir, results)
-	if failed > 0 || blocked > 0 || len(plan.unresolved) > 0 || !cleaned {return EXIT_FAILURE}
+	if failed > 0 || blocked > 0 || len(plan.unresolved) > 0 || !cleaned || slow {return EXIT_FAILURE}
 	return 0
 }
 
@@ -408,7 +417,7 @@ cmd_verify :: proc(args: []string) -> int {
 		attempt: Attempt
 		out, _ := find_output(&attempt, ".")
 		state := make_verify_reuse(project.plan, out, fresh)
-		reuse_list(&state)
+		reuse_list(&state, project.config.replays)
 		print_note(project.plan)
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}
 		return EXIT_FAILURE if len(project.plan.unresolved) > 0 else 0

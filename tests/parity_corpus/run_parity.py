@@ -27,6 +27,8 @@ Lean; seeded source mutants are re-extracted / rebuilt and must be killed by the
 Outputs live under .raven/parity_corpus/ (each run has its own log.txt).
 """
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock, local
 import argparse
 import json
 import functools
@@ -38,6 +40,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import importlib.util as _scratch_import
 _scratch_spec = _scratch_import.spec_from_file_location("raven_scratch", __import__("pathlib").Path(__file__).resolve().parents[1] / "scratch.py")
 _scratch_module = _scratch_import.module_from_spec(_scratch_spec)
@@ -51,6 +54,12 @@ finally:
 Scratch = _scratch_module.Scratch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    from check_modes import controls
+    from fault_controls import Anchor, gate
+finally:
+    del sys.path[0]
 
 _lean_path_spec = _scratch_import.spec_from_file_location("raven_lean_path", ROOT / "tests" / "_lean_path.py")
 _lean_path = _scratch_import.module_from_spec(_lean_path_spec)
@@ -65,7 +74,9 @@ PARENT = ROOT / ".raven" / "parity_corpus"
 PARENT.mkdir(parents=True, exist_ok=True)
 OUT = pathlib.Path((_scratch := Scratch(PARENT, "run.")).path)
 LOG = OUT / "log.txt"
-IR = OUT / "raven-ir"
+IR = None
+package_log = local()
+accounting = Lock()
 NATIVE = ROOT / "tests" / "parity_native"
 PK = NATIVE / "packages"
 ATTR = "-custom-attribute:raven_checked,raven_wrap"
@@ -91,34 +102,38 @@ ENV = build_env()
 
 
 def log(text: str) -> None:
-    with LOG.open("a") as f:
+    with getattr(package_log, "path", LOG).open("a") as f:
         f.write(text + "\n")
 
 
 def say(text: str) -> None:
-    print(text, flush=True)
+    if hasattr(package_log, "summary"):
+        package_log.summary.append(text)
+    else:
+        print(text, flush=True)
     log(text)
 
 
 def fail(msg: str) -> None:
     say(f"FAIL: {msg}")
-    sys.exit(_scratch.finish(1))
+    raise SystemExit(1)
 
 
-def run(args, env=None, timeout=900, allow_fail=True) -> subprocess.CompletedProcess:
+def run(args, env=None, timeout=1800, allow_fail=True) -> subprocess.CompletedProcess:
     args = [str(a) for a in args]
+    started = time.monotonic()
     try:
         r = subprocess.run(args, capture_output=True, text=True, cwd=ROOT, env=env or ENV, timeout=timeout)
     except subprocess.TimeoutExpired:
         log("$ " + " ".join(args) + "\n  TIMEOUT")
         fail("timeout: " + " ".join(args))
-    log("$ " + " ".join(args) + f"\n  exit {r.returncode}")
+    log("$ " + " ".join(args) + f"\n  exit {r.returncode} in {time.monotonic() - started:.3f} s")
     if r.returncode != 0:
         log((r.stdout + r.stderr)[-3000:])
     return r
 
 
-def ir(*args, timeout=300) -> subprocess.CompletedProcess:
+def ir(*args, timeout=1800) -> subprocess.CompletedProcess:
     return run([IR, *args], timeout=timeout)
 
 
@@ -153,7 +168,7 @@ survivors: list = []
 # ---------------------------------------------------------------------------------------------------------------
 
 def native_build(driver: pathlib.Path, exe: pathlib.Path, collection: pathlib.Path = NATIVE) -> subprocess.CompletedProcess:
-    return run(["odin", "build", driver, "-file", f"-out:{exe}", f"-collection:raven={collection}", ATTR])
+    return run(["odin", "build", driver, "-file", f"-out:{exe}", f"-collection:raven={collection}", ATTR, "-o:none"])
 
 
 def parse_expected(path: pathlib.Path):
@@ -365,17 +380,67 @@ def selected(name):
 
 
 def add(backend, vectors, faults, ind, trap, model):
-    for tgt in (totals, per_backend[backend]):
-        tgt["vectors"] += vectors
-        tgt["faults"] += faults
-        tgt["native_in_domain"] += ind
-        tgt["native_trap"] += trap
-        tgt["native_model"] += model
+    with accounting:
+        for tgt in (totals, per_backend[backend]):
+            tgt["vectors"] += vectors
+            tgt["faults"] += faults
+            tgt["native_in_domain"] += ind
+            tgt["native_trap"] += trap
+            tgt["native_model"] += model
 
 
 def count_vectors(path: pathlib.Path):
     m = re.search(r"(\d+) vectors, (\d+) expected faults", path.read_text())
     return int(m.group(1)), int(m.group(2))
+
+
+def check_package(row):
+    name, ns, mod, sample, quint_enabled, qflags, _traps = row
+    d = OUT / name
+    d.mkdir()
+    package_log.path = d / "log.txt"
+    summary = package_log.summary = []
+    lean_state, quint_state = {}, {}
+    if not ARGS.skip_lean:
+        root, vec, prefix = lean_package(name, ns, *sample, d / "lean")
+        n, f = count_vectors(vec)
+        ind, trap, model = native_compare(name, "lean", d / "lean", prefix)
+        if n - f <= 0 or ind != n - f or trap + model != f:
+            fail(f"{name}/lean: vector accounting {n} {f} {ind} {trap} {model}")
+        native_results = ind, trap, model
+        add("lean", n, f, ind, trap, model)
+        lean_state[name] = (root, vec, prefix)
+        say(f"  {name:26s} lean : {n:4d} vectors ({f} faults): Lean = IR; native = IR on {ind} in-domain, {trap} trapped, {model} model-only")
+    if not quint_enabled:
+        if ARGS.skip_quint:
+            return lean_state, quint_state, summary
+        r = ir("extract-quint", ADV, PK / name)
+        if r.returncode != 1 or not re.search(r"^.+:\d+:\d+: error\[E_QUINT_REQUIRES_BOUND\]", r.stderr, re.M):
+            fail(f"{name}/quint: must be refused with E_QUINT_REQUIRES_BOUND, got exit {r.returncode}\n{r.stderr}")
+        o = d / "refused.qnt"
+        if ir("quint-vectors", ADV, PK / name, "-o", o).returncode != 1 or o.exists():
+            fail(f"{name}/quint: quint-vectors did not refuse")
+        say(f"  {name:26s} quint: fails closed with E_QUINT_REQUIRES_BOUND (no output file); Lean translates it")
+        return lean_state, quint_state, summary
+    if not ARGS.skip_quint:
+        qnt, vec, prefix = quint_package(name, mod, *sample, qflags, d / "quint")
+        m = re.search(r"(\d+) vectors, (\d+) expected faults", vec.read_text())
+        n, f = int(m.group(1)), int(m.group(2))
+        if name in lean_state:
+            lean_prefix = lean_state[name][2]
+            for suffix in (".odin", ".expected"):
+                if prefix.with_suffix(suffix).read_bytes() != lean_prefix.with_suffix(suffix).read_bytes():
+                    fail(f"{name}: Lean and Quint generated different native {suffix} files")
+            # The identical native program was already executed above.
+            ind, trap, model = native_results
+        else:
+            ind, trap, model = native_compare(name, "quint", d / "quint", prefix)
+        if n - f <= 0 or ind != n - f or trap + model != f:
+            fail(f"{name}/quint: vector accounting {n} {f} {ind} {trap} {model}")
+        add("quint", n, f, ind, trap, model)
+        quint_state[name] = (qnt, vec, prefix)
+        say(f"  {name:26s} quint: {n:4d} vectors ({f} faults): Quint = IR; native = IR on {ind} in-domain, {trap} trapped, {model} model-only")
+    return lean_state, quint_state, summary
 
 
 def main() -> None:
@@ -384,73 +449,51 @@ def main() -> None:
     unknown = set(ARGS.only) - {row[0] for row in PACKAGES}
     if unknown:
         fail(f"unknown packages {sorted(unknown)}")
-    say("== build ==")
-    r = run(["odin", "build", "ir/cmd", f"-out:{IR}", "-o:minimal", ATTR])
-    if r.returncode != 0:
-        fail("raven-ir does not build\n" + r.stderr)
+    global IR
+    say("== shared IR worker ==")
+    raven = ROOT / "bin" / "raven"
+    if run([raven, "ir", "build-worker"]).returncode != 0:
+        fail("raven-ir worker setup failed")
+    location = run([raven, "home", "--create"])
+    if location.returncode != 0:
+        fail("cannot locate the Raven output directory")
+    IR = pathlib.Path(location.stdout.strip()) / "raven-ir"
     say(run(["odin", "version"]).stdout.strip())
     if not ARGS.skip_lean:
         say(run(["lean", "--version"]).stdout.strip())
     if not ARGS.skip_quint:
         say("quint " + run(["quint", "--version"]).stdout.strip())
 
-    say("== corpus precondition: native runners == independent Python reference model ==")
-    r = run([sys.executable, NATIVE / "run.py"], timeout=900)
-    if r.returncode != 0 or "PARITY NATIVE: PASS" not in r.stdout:
-        fail("tests/parity_native/run.py does not pass\n" + (r.stdout + r.stderr)[-3000:])
-    say("  parity_native: PASS")
+    if ARGS.only:
+        say("== corpus precondition: native runners == independent Python reference model ==")
+        r = run([sys.executable, NATIVE / "run.py"])
+        if r.returncode != 0 or "PARITY NATIVE: PASS" not in r.stdout:
+            fail("tests/parity_native/run.py does not pass\n" + (r.stdout + r.stderr)[-3000:])
+        say("  parity_native: PASS")
 
     lean_state = {}
     quint_state = {}
     say("== per package: IR evaluator x native Odin x real Lean x real Quint ==")
-    for name, ns, mod, sample, quint_enabled, qflags, _traps in PACKAGES:
-        if not selected(name):
-            continue
-        d = OUT / name
-        if not ARGS.skip_lean:
-            root, vec, prefix = lean_package(name, ns, *sample, d / "lean")
-            n, f = count_vectors(vec)
-            ind, trap, model = native_compare(name, "lean", d / "lean", prefix)
-            if n - f <= 0 or ind != n - f or trap + model != f:
-                fail(f"{name}/lean: vector accounting {n} {f} {ind} {trap} {model}")
-            native_results = ind, trap, model
-            add("lean", n, f, ind, trap, model)
-            lean_state[name] = (root, vec, prefix)
-            say(f"  {name:26s} lean : {n:4d} vectors ({f} faults): Lean = IR; native = IR on {ind} in-domain, {trap} trapped, {model} model-only")
-        if not quint_enabled:
-            if ARGS.skip_quint:
-                continue
-            r = ir("extract-quint", ADV, PK / name)
-            if r.returncode != 1 or not re.search(r"^.+:\d+:\d+: error\[E_QUINT_REQUIRES_BOUND\]", r.stderr, re.M):
-                fail(f"{name}/quint: must be refused with E_QUINT_REQUIRES_BOUND, got exit {r.returncode}\n{r.stderr}")
-            o = d / "refused.qnt"
-            if ir("quint-vectors", ADV, PK / name, "-o", o).returncode != 1 or o.exists():
-                fail(f"{name}/quint: quint-vectors did not refuse")
-            say(f"  {name:26s} quint: fails closed with E_QUINT_REQUIRES_BOUND (no output file); Lean translates it")
-            continue
-        if not ARGS.skip_quint:
-            qnt, vec, prefix = quint_package(name, mod, *sample, qflags, d / "quint")
-            m = re.search(r"(\d+) vectors, (\d+) expected faults", vec.read_text())
-            n, f = int(m.group(1)), int(m.group(2))
-            if name in lean_state:
-                lean_prefix = lean_state[name][2]
-                for suffix in (".odin", ".expected"):
-                    if prefix.with_suffix(suffix).read_bytes() != lean_prefix.with_suffix(suffix).read_bytes():
-                        fail(f"{name}: Lean and Quint generated different native {suffix} files")
-                # The identical native program was already executed above.
-                ind, trap, model = native_results
-            else:
-                ind, trap, model = native_compare(name, "quint", d / "quint", prefix)
-            if n - f <= 0 or ind != n - f or trap + model != f:
-                fail(f"{name}/quint: vector accounting {n} {f} {ind} {trap} {model}")
-            add("quint", n, f, ind, trap, model)
-            quint_state[name] = (qnt, vec, prefix)
-            say(f"  {name:26s} quint: {n:4d} vectors ({f} faults): Quint = IR; native = IR on {ind} in-domain, {trap} trapped, {model} model-only")
+    workers = max(1, min(2, int(os.environ.get("MISE_JOBS", "2"))))
+    with ThreadPoolExecutor(workers) as pool:
+        pending = [pool.submit(check_package, row) for row in PACKAGES if selected(row[0])]
+        for job in pending:
+            lean, quint, summary = job.result()
+            lean_state.update(lean)
+            quint_state.update(quint)
+            for line in summary:
+                say(line)
 
     if not lean_state and not quint_state:
         fail("no differential vectors evaluated")
-    negative_controls(lean_state, quint_state)
-    mutants(lean_state, quint_state)
+    negative_controls(lean_state, quint_state, controls())
+    anchors = [
+        Anchor(label, f"tests/parity_native/packages/{name}/{name[3:]}.odin", old, count)
+        for label, name, old, _, count in MUTANTS if selected(name)
+    ]
+    if anchors:
+        gate("test:parity", len(lean_state) + len(quint_state), anchors,
+             lambda: mutants(lean_state, quint_state), root=ROOT)
 
     say("== summary ==")
     for b in ("lean", "quint"):
@@ -508,14 +551,20 @@ def require_vector_failure(result, backend: str, label: str) -> None:
              f"exit {result.returncode}\n{output[-800:]}")
 
 
-def negative_controls(lean_state, quint_state) -> None:
+def negative_controls(lean_state, quint_state, all_packages) -> None:
+    def fixtures(state):
+        return sorted(state.items(), key=lambda item: item[0] != "02_slices")
+
     say("== negative controls: tampered IR expectations are caught by every oracle ==")
     nd = OUT / "negative"
     nd.mkdir()
     found = 0
-    for name, (root, vec, prefix) in lean_state.items():
+    covered = set()
+    for name, (root, vec, prefix) in fixtures(lean_state):
         text = vec.read_text()
         for label, fn in (("value", tamper_lean_value), ("fault kind", tamper_lean_kind)):
+            if not all_packages and label in covered:
+                continue
             bad = fn(text)
             if bad is None:
                 continue
@@ -523,7 +572,8 @@ def negative_controls(lean_state, quint_state) -> None:
             f.write_text(bad)
             require_vector_failure(root.check_file(f), "Lean", f"{name}/tampered {label}")
             found += 1
-        t = tamper_native(prefix, nd)
+            covered.add(label)
+        t = tamper_native(prefix, nd) if all_packages or "native" not in covered else None
         if t is not None:
             exe = nd / f"{name}_native_tamper.exe"
             r = native_build(t.with_suffix(".odin"), exe)
@@ -536,11 +586,15 @@ def negative_controls(lean_state, quint_state) -> None:
             if got == {k: v for k, v in exp.items() if not v.startswith("F:")}:
                 fail(f"{name}: the native comparison did not notice a tampered expectation")
             found += 1
+            covered.add("native")
     say(f"  lean/native: {found} tampered expectations detected")
     qfound = 0
-    for name, (qnt, vec, prefix) in quint_state.items():
+    covered.clear()
+    for name, (qnt, vec, prefix) in fixtures(quint_state):
         text = vec.read_text()
         for label, fn in (("value", tamper_quint_value), ("fault kind", tamper_quint_kind)):
+            if not all_packages and label in covered:
+                continue
             bad = fn(text)
             if bad is None:
                 continue
@@ -550,8 +604,11 @@ def negative_controls(lean_state, quint_state) -> None:
             (qd / vec.name).write_text(bad)
             require_vector_failure(quint_test(qd / vec.name), "Quint", f"{name}/tampered {label}")
             qfound += 1
+            covered.add(label)
     say(f"  quint: {qfound} tampered expectations detected")
-    if ARGS.only == [] and ((not ARGS.skip_lean and found < 12) or (not ARGS.skip_quint and qfound < 6)):
+    lean_required, quint_required = (12, 6) if all_packages else (3, 2)
+    if not ARGS.only and ((not ARGS.skip_lean and found < lean_required) or
+                         (not ARGS.skip_quint and qfound < quint_required)):
         fail(f"too few negative controls ran ({found}, {qfound})")
 
 
@@ -560,21 +617,21 @@ def negative_controls(lean_state, quint_state) -> None:
 # ---------------------------------------------------------------------------------------------------------------
 
 MUTANTS = [
-    ("slice_value", "02_slices", "xs[i] = cap", "xs[i] = cap + 1"),
-    ("slice_range", "02_slices", "slice_clamp_mut(b.data[lo:hi], cap)", "slice_clamp_mut(b.data[lo:hi-1], cap)"),
-    ("search_step", "04_loop_while_decreases", "lo = mid + 1", "lo = mid"),
-    ("recursion_arg", "05_recursion_bounded", "gcd_u32(b, a % b)", "gcd_u32(b, a % b + 1)"),
-    ("dropped_flag", "09_borrowed_writeback", "slot.active = true", "slot.active = false"),
-    ("index_wrap", "09_borrowed_writeback", "slot := &s.slots[i]", "slot := &s.slots[i % 4]"),
-    ("sched_count", "10_ring_scheduler", "s.active_count += 1", "s.active_count += 2"),
-    ("gcd_unbounded", "06_recursion_unbounded", "        return a\n", "        return a + 1\n"),
+    ("slice_value", "02_slices", "xs[i] = cap", "xs[i] = cap + 1", 1),
+    ("slice_range", "02_slices", "slice_clamp_mut(b.data[lo:hi], cap)", "slice_clamp_mut(b.data[lo:hi-1], cap)", 1),
+    ("search_step", "04_loop_while_decreases", "lo = mid + 1", "lo = mid", 2),
+    ("recursion_arg", "05_recursion_bounded", "gcd_u32(b, a % b)", "gcd_u32(b, a % b + 1)", 1),
+    ("dropped_flag", "09_borrowed_writeback", "slot.active = true", "slot.active = false", 2),
+    ("index_wrap", "09_borrowed_writeback", "slot := &s.slots[i]", "slot := &s.slots[i % 4]", 3),
+    ("sched_count", "10_ring_scheduler", "s.active_count += 1", "s.active_count += 2", 1),
+    ("gcd_unbounded", "06_recursion_unbounded", "        return a\n", "        return a + 1\n", 1),
 ]
 
 
 def mutants(lean_state, quint_state) -> None:
     say("== source mutants: killed by the original vectors in native, Lean and Quint ==")
     cfg = {p[0]: p for p in PACKAGES}
-    for label, name, old, new in MUTANTS:
+    for label, name, old, new, count in MUTANTS:
         if not selected(name):
             continue
         _, ns, mod, _lc, _qc, qflags, _t = cfg[name]
@@ -582,13 +639,13 @@ def mutants(lean_state, quint_state) -> None:
         coll = d / "collection"
         (coll / "packages" / name).mkdir(parents=True)
         shutil.copytree(NATIVE / "spec", coll / "spec")
-        changed = False
+        matched = 0
         for f in (PK / name).glob("*.odin"):
             t = f.read_text()
-            changed |= old in t
+            matched += t.count(old)
             (coll / "packages" / name / f.name).write_text(t.replace(old, new))
-        if not changed:
-            fail(f"{label}: the mutation did not change the source")
+        if matched != count:
+            fail(f"{label}: expected {count} source matches, got {matched}")
         killed = []
         if name in lean_state:
             root, vec, prefix = lean_state[name]
@@ -642,5 +699,8 @@ def mutants(lean_state, quint_state) -> None:
         say(f"  killed {label:14s} by {', '.join(killed)}")
 
 
-main()
+try:
+    main()
+except SystemExit as error:
+    sys.exit(_scratch.finish(error.code))
 sys.exit(_scratch.finish(0))

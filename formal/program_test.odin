@@ -71,8 +71,8 @@ f :: proc(dep: int) {g(1, dep); _ = [2]int{1, dep}}`, "", "", "", ""},
 	}) {
 		other, scan_err := scan_program("live.odin", sample.text, context.allocator)
 		testing.expect_value(t, scan_err, mem.Allocator_Error.None)
-		testing.expect_value(t, names_test_file(other, test, true), sample.same)
-		testing.expect_value(t, names_test_file(other, test, false), sample.selected)
+		testing.expect_value(t, names_test_file(other, test), sample.same)
+		testing.expect_value(t, selects_test_file(other, test, "../dep"), sample.selected)
 		testing.expect_value(t, redeclared_call(test, other), sample.redeclared)
 		testing.expect_value(t, other.second, sample.second)
 		program_file_destroy(&other, context.allocator)
@@ -122,5 +122,47 @@ y :: dep.value`, allocator)
 			if err == nil {succeeded = true; break}
 		}
 		testing.expect(t, succeeded)
+	}
+}
+
+@(test)
+program_local_bindings :: proc(t: ^testing.T) {
+	test, err := scan_program("runtime_test.odin", "ev :: proc(n: int) -> int {return n}", context.allocator)
+	defer program_file_destroy(&test, context.allocator)
+	testing.expect_value(t, err, mem.Allocator_Error.None)
+	for sample in ([]struct {text: string, blocks: bool}{
+		{"main :: proc() {ev := 1; _ = ev}", false},
+		{"main :: proc() {ev, x := 1, 2; _ = ev; _ = x}", false},
+		{"f :: proc(ev: int) { _ = ev }", false},
+		{"f :: proc() -> (ev: int) { ev = 2; return }", false},
+		{"f :: proc() { for ev in 0..<2 { _ = ev } }", false},
+		{"S :: struct { ev: int }", false},
+		{"S :: struct { x: ev }", true},
+		{"main :: proc() { _ = ev(1) }", true},
+		{"main :: proc() { ev := ev(1); _ = ev }", true},
+		{"main :: proc() { ev := 2 +\n ev(1); _ = ev }", true},
+		{"main :: proc() { _ = ev(1); ev := 1; _ = ev }", true},
+		{"main :: proc() { { ev := 1; _ = ev }; _ = ev(1) }", true},
+		{"main :: proc() { if ev := 1; ev == 1 {}; _ = ev(1) }", true},
+		{"main :: proc() { ev := 1; p := proc() { _ = ev(1) }; _ = p; _ = ev }", true},
+		{"f :: proc(ev: int) { p := proc() { _ = ev(1) }; _ = p }", true},
+		{"f :: proc() { for ev in 0..<2 { p := proc() { _ = ev(1) }; _ = p } }", true},
+		{"f :: proc() { ev := 1; p := proc() {}; _ = p; _ = ev }", false},
+		{"f :: proc() { ev := 1; p := proc(ev: int) { _ = ev }; _ = p; _ = ev }", false},
+		{"f :: proc() { switch 1 { case 1: ev := 2; _ = ev; case 2: _ = ev(1) } }", true},
+		{"f :: proc() { switch 1 { case 1: ev := 2; _ = ev; case ev(1): } }", true},
+		{"f :: proc() { switch 1 { case 1: ev := 2; _ = ev }; _ = ev(1) }", true},
+		{"f :: proc() { ev := 1; switch 1 { case 1: break; case 2: _ = ev } }", false},
+		{"f :: proc() { switch 1 { case 1: ev := 2; switch 2 { case 2: break }; _ = ev } }", false},
+		{"f :: proc() { for ev in 0..<2 do _ = ev; _ = ev(1) }", true},
+		{"f :: proc(cb: proc(ev: int)) { _ = ev(1); _ = cb }", true},
+		{"f :: proc() -> proc(ev: int) { _ = ev(1); return nil }", true},
+		{"f :: proc() { _ = []proc(ev: int){ev} }", true},
+		{"f :: proc() { when true { ev := 1; _ = ev }; _ = ev }", true},
+	}) {
+		live, scan_err := scan_program("main.odin", sample.text, context.allocator)
+		testing.expect_value(t, scan_err, mem.Allocator_Error.None)
+		testing.expectf(t, (names_test_file(live, test) != "") == sample.blocks, "%s", sample.text)
+		program_file_destroy(&live, context.allocator)
 	}
 }

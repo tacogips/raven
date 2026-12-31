@@ -98,6 +98,7 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/veil_test.odin", #load("veil_test.odin")},
 		{"cli/veil_windows.odin", #load("veil_windows.odin")},
 		{"cli/verify.odin", #load("verify.odin")},
+		{"cli/verify_budget.odin", #load("verify_budget.odin")},
 		{"cli/verify_config.odin", #load("verify_config.odin")},
 		{"cli/verify_reuse.odin", #load("verify_reuse.odin")},
 		{"cli/verify_reuse_test.odin", #load("verify_reuse_test.odin")},

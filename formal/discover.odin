@@ -76,6 +76,7 @@ Model_Entry :: struct {
 }
 
 Config :: struct {
+	time:        Budget,
 	odin_flags:  []string,
 	models:      []Model_Entry,
 	replays:     []Replay_Config,

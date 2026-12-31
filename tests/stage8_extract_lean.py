@@ -67,6 +67,20 @@ REQUIRED_THEOREMS = (
 ).split()
 
 
+sys.path.insert(0, str(ROOT / "scripts"))
+from fault_controls import Anchor, gate
+
+
+THEOREM_MUTATIONS = {
+    'open_above_threshold': ('if s.arm_ticks >= ARM_TICKS && safe_to_open(s.pressure, s.threshold) {', 'if s.arm_ticks >= ARM_TICKS {'),
+    'no_fault_latch': ('        if ev == .Reset {', '        if ev == .Reset || ev == .Tick {'),
+    'arming_overflow': ('return min(ticks + 1, ARM_TICKS)', 'return min(ticks + 255, ARM_TICKS)'),
+    'strict_compare': ('return i32(pressure) <= threshold', 'return i32(pressure) < threshold'),
+    'unsaturated_counter': ('    if n == MAX_FAULTS {', '    if n == 0 {'),
+    'wrapping_margin': ('@(raven_checked)\nheadroom_checked :: proc', 'headroom_checked :: proc'),
+}
+
+
 def run() -> None:
     ensure_lean_on_path()
     phases = phases_from("STAGE8_PHASES", "unit,check,build,diff,prove,negative,mutants", sys.argv[1:])
@@ -89,7 +103,7 @@ def run() -> None:
             Path(d, name, "proofs", "extracted").mkdir(parents=True, exist_ok=True)
             Path(d, name, "olean").mkdir(parents=True, exist_ok=True)
 
-        def mutate(name: str, old: str, new: str) -> None:
+        def mutate(name: str, old: str, new: str, *, extract=True) -> None:
             """Copy of the gate controller under dir/name/examples with `old` replaced by `new`
             (exactly once), and its re-extraction as dir/name/proofs/extracted/GateController.lean."""
             source_tree(name)
@@ -102,6 +116,8 @@ def run() -> None:
                 fail(f"mutant {name} did not apply")
             if same_bytes(f, GATE_SRC):
                 fail(f"mutant {name} did not change the source")
+            if not extract:
+                return
             tree = str(Path(d, name, "examples", "gate_controller"))
             with open(os.devnull, "wb") as devnull:
                 h.run([RAVEN_IR, "check", tree], stdout=devnull)
@@ -156,7 +172,7 @@ def run() -> None:
                 "not a raven-ir Lean extraction", [RAVEN_IR, "check-lean", GATE, h.path("foreign.lean")]
             )
             # the Odin source changed after the extraction
-            mutate("stale", "return i32(pressure) <= threshold", "return i32(pressure) < threshold")
+            mutate("stale", "return i32(pressure) <= threshold", "return i32(pressure) < threshold", extract=False)
             expect_failure(
                 "stale", [RAVEN_IR, "check-lean", f"{d}/stale/examples/gate_controller", EXTRACTED]
             )
@@ -329,7 +345,7 @@ def run() -> None:
             )
             say("negative gates ok")
 
-        if phase("mutants"):
+        def theorem_controls():
             say("== re-extracted Odin mutants break the unchanged proofs ==")
 
             def mutant_breaks(name: str, theorem: str) -> None:
@@ -346,24 +362,26 @@ def run() -> None:
                 say(f"{name}: breaks {theorem} ({len(failed)} of {theorem_count} declarations fail: {' '.join(failed)} )")
 
             # the clean extraction is accepted by the same command (the mutants differ only in the Odin source)
-            with open(os.devnull, "wb") as devnull:
-                h.run([RAVEN_LEAN, "prove", PROOFS], env=main_env, stdout=devnull)
-            mutate(
-                "open_above_threshold",
-                "if s.arm_ticks >= ARM_TICKS && safe_to_open(s.pressure, s.threshold) {",
-                "if s.arm_ticks >= ARM_TICKS {",
-            )
-            mutant_breaks("open_above_threshold", "step_inv")
-            mutate("no_fault_latch", "        if ev == .Reset {", "        if ev == .Reset || ev == .Tick {")
-            mutant_breaks("no_fault_latch", "step_fault_latch")
-            mutate("arming_overflow", "return min(ticks + 1, ARM_TICKS)", "return min(ticks + 255, ARM_TICKS)")
-            mutant_breaks("arming_overflow", "next_arm_ticks_ok")
-            mutate("strict_compare", "return i32(pressure) <= threshold", "return i32(pressure) < threshold")
-            mutant_breaks("strict_compare", "safe_to_open_iff")
-            mutate("unsaturated_counter", "    if n == MAX_FAULTS {", "    if n == 0 {")
-            mutant_breaks("unsaturated_counter", "saturating_incr_spec")
-            mutate("wrapping_margin", "@(raven_checked)\nheadroom_checked :: proc", "headroom_checked :: proc")
-            mutant_breaks("wrapping_margin", "headroom_checked_fault")
+            if not phase("prove"):
+                with open(os.devnull, "wb") as devnull:
+                    h.run([RAVEN_LEAN, "prove", PROOFS], env=main_env, stdout=devnull)
+            for name, theorem in (
+                ("open_above_threshold", "step_inv"), ("no_fault_latch", "step_fault_latch"),
+                ("arming_overflow", "next_arm_ticks_ok"), ("strict_compare", "safe_to_open_iff"),
+                ("unsaturated_counter", "saturating_incr_spec"), ("wrapping_margin", "headroom_checked_fault"),
+            ):
+                mutate(name, *THEOREM_MUTATIONS[name])
+                mutant_breaks(name, theorem)
+
+        if phase("mutants"):
+            if sys.argv[1:] and "mutants" in sys.argv[1:]:
+                theorem_controls()
+            else:
+                anchors = [Anchor(name, str(GATE_SRC), old) for name, (old, _) in THEOREM_MUTATIONS.items()]
+                # A clean proof also supplies a baseline when a phase is selected independently.
+                if not phase("prove"):
+                    h.run([RAVEN_LEAN, "prove", PROOFS], env=main_env)
+                gate("test:extract-lean", 1, anchors, theorem_controls, root=ROOT)
 
 
 def _env(extra: dict[str, str]) -> dict[str, str]:

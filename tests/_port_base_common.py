@@ -77,6 +77,35 @@ def verify_counterexample(h: Harness, argv: list[str], invariant: str) -> None:
         raise TestFailure(f"Veil did not reject {invariant} (exit {code})")
 
 
+def verify_state_count(h: Harness, argv: list[str], model: str, invariants: list[str], states: int):
+    code = h.run_to_log(argv)
+    result = h.log_text()
+    print(result, end="", flush=True)
+    expected = f"holds {', '.join(invariants)}: veil, {states} states"
+    if code != 0 or expected not in result.splitlines():
+        raise TestFailure(f"{model}: expected {expected!r}, exit {code}")
+    # Recheck one falsifiable invariant on an independent copy in control runs.
+    if str(ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(ROOT / "scripts"))
+    from check_modes import controls
+    if controls() and "safe" in invariants:
+        false_safe_control(h, argv, model)
+
+
+def false_safe_control(h: Harness, argv: list[str], model: str):
+    parent = Path(h.path("false-safe")) / Path(model).stem
+    parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(ROOT / "specs", parent / "specs", dirs_exist_ok=True)
+    changed = parent / model
+    source, count = re.subn(r"(?m)^(\s*val )safe(\s*=)", r"\1safe_baseline\2", changed.read_text())
+    if count != 1:
+        raise TestFailure(f"{model}: safe declaration occurs {count} times")
+    start = source.rfind("}")
+    changed.write_text(source[:start] + "\n  val safe = false\n" + source[start:])
+    verify_counterexample(h, [str(changed) if item == model else item for item in argv], "safe")
+    print(h.log_text(), end="", flush=True)
+
+
 def read_text(path: str | Path) -> str:
     return Path(path).read_text(encoding="utf-8", errors="replace")
 

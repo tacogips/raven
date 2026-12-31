@@ -130,7 +130,7 @@ init_verify :: proc() -> int {
 	plan, _, err := formal.discover(sources, {}, {}, context.allocator)
 	if err != nil {return fail(EXIT_FAILURE, "out of memory")}
 	text := strings.builder_make()
-	strings.write_string(&text, "{\n  \"version\": 1")
+	strings.write_string(&text, "{\n  \"version\": 1,\n  \"time\": {}")
 	paths := make([dynamic]string)
 	seen := make(map[string]bool)
 	for f in plan.unresolved {

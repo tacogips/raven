@@ -2,6 +2,8 @@
 
   python run.py             golden cases, live comparison, injected faults
   python run.py --record    rewrite golden/ from the programs of BASE
+  python run.py --record-live  record the fixed live comparisons after both sides agree
+  python run.py --shared-binary  use the CLI supplied by the mise dependency
   python run.py --mutants   source mutants that named cases must reject
   python run.py --tables    print cli/compat_printable.gen.odin
 
@@ -28,6 +30,10 @@ import unicodedata
 sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parents[1] / "scripts"))
+from check_modes import controls  # noqa: E402
+from fault_controls import Anchor, gate  # noqa: E402
+
 import cases  # noqa: E402
 import fakes  # noqa: E402
 
@@ -39,6 +45,7 @@ RECORDED = ["quint-odin/codegen.py", "quint-odin/shrink.py", "lean-odin/bindings
 TIMEOUT = 1800
 WORKERS = max(1, min(2, int(os.environ.get("MISE_JOBS", "2"))))
 LARGE = 16 * 1024
+LIVE_GOLDEN = GOLDEN / "live.json"
 SEED = 20261227
 MISSING = re.compile(r"Lean ABI error: Lean exports raven_\w+ but .* has no LEAN_EXPORT prototype for it\n")
 RANDOM_NAME = re.compile(r"(typecheck\.|run\.|shrink\.|\.move-|\.copy-)[a-z0-9_]{8}(?![a-z0-9_])")
@@ -63,7 +70,7 @@ class Context:
             path = found.stdout.strip() if found.returncode == 0 else shutil.which(name)
             if not path:
                 raise SystemExit(f"{name} is required")
-            self.real[name] = path
+            self.real[name] = str(Path(path).resolve()) if name == "lean" else path
         return self.real[name]
 
 
@@ -287,6 +294,8 @@ def area(item: dict) -> str:
 def load_golden() -> dict:
     golden = {}
     for path in sorted(GOLDEN.glob("*.json")):
+        if path == LIVE_GOLDEN:
+            continue
         golden.update(json.loads(path.read_text(encoding="utf-8")))
     return golden
 
@@ -322,7 +331,7 @@ def record(context: Context) -> int:
     for item, result in results:
         areas.setdefault(area(item), {})[item["id"]] = result
     for stale in GOLDEN.glob("*.json"):
-        if stale.stem not in areas:
+        if stale != LIVE_GOLDEN and stale.stem not in areas:
             stale.unlink()
     for name, group in areas.items():
         body = ",\n".join(f"{json.dumps(key)}: {json.dumps(group[key], sort_keys=True)}" for key in sorted(group))
@@ -363,6 +372,10 @@ def static_checks() -> list:
 
 def build_raven(context_dir: Path, *flags: str, source: Path = ROOT, name: str = "raven") -> Path:
     out = context_dir / name
+    check = subprocess.run(["odin", "check", str(source / "cli"), "-vet", *flags],
+                           capture_output=True, text=True, timeout=TIMEOUT, cwd=source)
+    if check.returncode != 0:
+        raise SystemExit("cannot check raven:\n" + check.stdout + check.stderr)
     built = subprocess.run(["odin", "build", str(source / "cli"), f"-out:{out}", "-o:none", *flags],
                            capture_output=True, text=True, timeout=TIMEOUT, cwd=source)
     if built.returncode != 0:
@@ -557,23 +570,94 @@ def check_killed(context: Context) -> list:
     return failures
 
 
-def check_live(context: Context) -> list:
-    failures = []
-    table = cases.live_cases(SEED)
-    print(f"live comparison: {len(table)} generated cases, seed {SEED}")
+def object_digest(value):
+    def encode_bytes(data):
+        if isinstance(data, bytes):
+            return {"bytes": data.hex()}
+        raise TypeError(type(data).__name__)
 
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=encode_bytes).encode("utf-8")).hexdigest()
+
+
+def read_live_golden(path=LIVE_GOLDEN):
+    if path.exists():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data["base"] == BASE and data["seed"] == SEED:
+            return data["cases"]
+    return {}
+
+
+def live_comparison(context, table, recorded, full):
     def one(item):
-        reference, actual = run_one(context, item, False), run_one(context, item, True)
-        # N4: with several prototypes missing, Python names one in an order that varies
-        # by run. The golden N4 cases check that raven names the first of the table.
+        name = item["id"]
+        actual = run_one(context, item, True)
+        incoming, outgoing = object_digest(item), object_digest(actual)
+        previous = recorded.get(name)
+        known = previous is not None and previous[0] == incoming
+        mismatch = known and previous[1] != outgoing
+        if not full and known and not mismatch:
+            return name, [incoming, outgoing], None, False
+        if context.base is None:
+            return name, None, "recorded result differs or is missing and reference commit is unavailable", False
+        reference = run_one(context, item, False)
+        # N4: Python can choose a different missing prototype from the same set.
         if all(MISSING.fullmatch(side["stderr"]) for side in (reference, actual)):
             reference = dict(reference, stderr=actual["stderr"])
-        return item["id"], compare(item, reference, actual)
+        problem = compare(item, reference, actual)
+        if mismatch and not problem:
+            problem = "recorded result digest differs, although the reference agrees"
+        return name, [incoming, outgoing], problem, True
 
-    for name, problem in parallel(one, table):
+    failures, results, reference_runs = [], {}, set()
+    for name, digests, problem, ran in parallel(one, table):
+        if ran:
+            reference_runs.add(name)
         if problem:
             failures.append(f"{name}\n{problem}")
+        else:
+            results[name] = digests
+    return failures, results, reference_runs
+
+
+def check_live(context: Context, *, record_live=False, recorded_path=LIVE_GOLDEN) -> list:
+    table = cases.live_cases(SEED)
+    print(f"live comparison: {len(table)} generated cases, seed {SEED}", flush=True)
+    recorded = {} if record_live else read_live_golden(recorded_path)
+    failures, results, references = live_comparison(context, table, recorded, record_live or controls())
+    print(f"live comparison: ran Python for {len(references)} of {len(table)} cases", flush=True)
+    if record_live and not failures:
+        rows = ",\n".join(f"{json.dumps(name)}: {json.dumps(results[name])}" for name in sorted(results))
+        recorded_path.write_text(
+            f'{{"base": "{BASE}", "seed": {SEED}, "cases": {{\n{rows}\n}}}}\n', encoding="utf-8")
     return failures
+
+
+LIVE_PROBE = "codegen/live-schema-0"
+
+
+def live_probe_cases():
+    table = cases.live_cases(SEED)
+    first = next(item for item in table if item["id"] == LIVE_PROBE)
+    unaffected = next(item for item in table if item["id"].startswith("paths/live-toml-"))
+    return first, unaffected
+
+
+def check_live_digests(context):
+    table = live_probe_cases()
+    recorded = read_live_golden()
+    if LIVE_PROBE not in recorded:
+        return ["live comparison: missing the digest of the reference control case"]
+    input_digest, _ = recorded[LIVE_PROBE]
+    failures, _, references = live_comparison(context, table, recorded | {LIVE_PROBE: [input_digest, "0" * 64]}, False)
+    if len(failures) != 1 or not failures[0].startswith(LIVE_PROBE + "\n") or references != {LIVE_PROBE}:
+        return [f"H1: changed result digest did not reject only {LIVE_PROBE}: {failures}, {references}"]
+    first, unaffected = table
+    edited = first | {"env": first["env"] | {"RAVEN_LIVE_CONTROL": "changed input"}}
+    failures, _, references = live_comparison(context, (edited, unaffected), recorded, False)
+    if failures or references != {LIVE_PROBE}:
+        return [f"H3: changed input did not run only its own Python case: {failures}, {references}"]
+    print("H1 and H3 passed", flush=True)
+    return []
 
 
 def main(argv: list) -> int:
@@ -590,15 +674,26 @@ def main(argv: list) -> int:
         if argv == ["--mutants"]:
             import mutants
 
-            return mutants.run(sys.modules[__name__], scratch)
+            return mutants.run(sys.modules[__name__], scratch, base)
+        if argv == ["--record-live"]:
+            if base is None:
+                raise SystemExit("--record-live needs the base commit")
+            failures = check_live(Context(scratch, build_raven(scratch), base), record_live=True)
+            for failure in failures:
+                print("FAIL " + failure)
+            return int(bool(failures))
+        shared = argv == ["--shared-binary"]
         only = None
         if len(argv) == 2 and argv[0] == "--only":
             only = re.compile(argv[1])
-        elif argv:
+        elif argv and not shared:
             raise SystemExit(__doc__)
         if shutil.which("odin") is None:
             raise SystemExit("odin is required")
-        context = Context(scratch, build_raven(scratch), base)
+        binary = ROOT / "bin/raven" if shared else build_raven(scratch)
+        if not binary.is_file():
+            raise SystemExit("shared CLI is missing")
+        context = Context(scratch, binary, base)
         table = all_golden_cases()
         if only:
             table = [item for item in table if only.search(item["id"])]
@@ -610,15 +705,27 @@ def main(argv: list) -> int:
                 rules[rule] = rules.get(rule, 0) + 1
         print(f"golden: {len(table)} cases, rules {rules}")
         if not only:
-            if base is None:
-                print("live comparison: not run (shallow clone)")
+            if base is None and not LIVE_GOLDEN.exists():
+                print("live comparison: not run (shallow clone without recorded results)")
             else:
                 failures += check_live(context)
+                if base is not None and not failures:
+                    failures += check_live_digests(context)
             faulty = build_raven(scratch, "-define:RAVEN_TEST_FAULTS=true", name="raven-faults")
             failures += check_allocation_faults(context, faulty)
             failures += check_setup_faults(context, faulty)
             failures += check_partial_writes(context)
             failures += check_killed(context)
+            if not failures:
+                import mutants
+
+                verdict = []
+                anchors = [Anchor(name, path, old)
+                           for name, _, edits, _ in mutants.MUTANTS for path, old, _ in edits]
+                gate("test:native-helpers", len(table), anchors,
+                     lambda: verdict.append(mutants.run(sys.modules[__name__], scratch, base)), root=ROOT)
+                if any(verdict):
+                    failures.append("native helper source controls failed")
         if context.record.read_text():
             failures.append(f"Python was started: {context.record.read_text()[:300]}")
     for failure in failures[:40]:

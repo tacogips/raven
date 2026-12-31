@@ -11,6 +11,9 @@ import shutil
 import signal
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tempfile
 import time
 
@@ -770,6 +773,16 @@ def mutation_case(project, key):
     raise AssertionError(f"{key} survived")
 
 
+MODEL_MUTATIONS = (
+    ("p7", "not(p1 == 4 and h1 == o), not(p2 == 4 and h2 == o),", ""),
+    ("needless", "phase(c) == 1, owner == 0, fresh(c) == 1 or not(stored),", "phase(c) == 1, owner == 0,"),
+    ("owner", "phase(c) == 1, owner == 0, fresh(c) == 1 or not(stored),",
+     "phase(c) == 1, fresh(c) == 1 or not(stored),"),
+)
+LIMIT_MUTATION = ("size <= limit && used <= limit - size", "used + size <= limit")
+DEPENDENCY_MUTATION = ('reason = odin_compiler_witness(&before, work.dir, odin.root)', 'reason = ""')
+
+
 def mutants(directory, traces):
     for key, (file, old, new) in NATIVE_MUTATIONS.items():
         tree = directory / key
@@ -779,8 +792,7 @@ def mutants(directory, traces):
             shutil.copytree(ROOT / package, tree / package)
         replace(tree / file, old, new)
         if key == "n5":
-            replace(tree / "cli/builds_odin.odin", "reason = odin_compiler_witness(&before, work.dir, odin.root)",
-                    'reason = ""')
+            replace(tree / "cli/builds_odin.odin", *DEPENDENCY_MUTATION)
         if key == "n1":
             lean_mutant(tree, directory, "program_reuse_iff")
         if key in ("n3", "n4"):
@@ -795,17 +807,11 @@ def mutants(directory, traces):
 
     tree = directory / "n2"
     shutil.copytree(ROOT / "reuse/rule", tree / "reuse/rule")
-    replace(tree / "reuse/rule/program.odin", "size <= limit && used <= limit - size", "used + size <= limit")
+    replace(tree / "reuse/rule/program.odin", *LIMIT_MUTATION)
     lean_mutant(tree, directory, "fits_iff")
     print("N2 rejected", flush=True)
 
-    edits = (
-        ("p7", "not(p1 == 4 and h1 == o), not(p2 == 4 and h2 == o),", ""),
-        ("needless", "phase(c) == 1, owner == 0, fresh(c) == 1 or not(stored),", "phase(c) == 1, owner == 0,"),
-        ("owner", "phase(c) == 1, owner == 0, fresh(c) == 1 or not(stored),",
-         "phase(c) == 1, fresh(c) == 1 or not(stored),"),
-    )
-    for name, old, new in edits:
+    for name, old, new in MODEL_MUTATIONS:
         path = directory / f"n8-{name}/program_store.qnt"
         write(path, SPEC.read_text())
         replace(path, old, new)
@@ -845,8 +851,15 @@ def main():
                 print(f"FAIL {error}", file=sys.stderr, flush=True)
         if failed:
             raise SystemExit(1)
-    if everything:
+    if "mutants" in args.cases:
         mutants(directory, replay.result())
+    elif everything:
+        anchors = [Anchor(name, path, old) for name, (path, old, _) in NATIVE_MUTATIONS.items()]
+        anchors += [Anchor("n2", "reuse/rule/program.odin", LIMIT_MUTATION[0]),
+                    Anchor("n5", "cli/builds_odin.odin", DEPENDENCY_MUTATION[0])]
+        anchors += [Anchor(f"n8-{name}", str(SPEC.relative_to(ROOT)), old) for name, old, _ in MODEL_MUTATIONS]
+        gate("test:build-reuse", len(selected) + 1, anchors,
+             lambda: mutants(directory, replay.result()), root=ROOT)
 
 
 if __name__ == "__main__":

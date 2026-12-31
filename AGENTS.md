@@ -8,6 +8,8 @@ trace under tests when it becomes a regression test.
 
 Checks compile without `-o:speed`. Only the release check, `mise run test:release` (`ODIN_CHECK_RELEASE=1`), adds it.
 Take modes from scripts/check_modes.py, never from a private list.
+Source fault controls run on request (`ODIN_CHECK_CONTROLS=1`) and in the
+release check. An ordinary run checks their source anchors.
 
 ## Native tooling
 

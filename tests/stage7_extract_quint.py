@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from _port_base_common import sed_first, verify_counterexample
+from _port_base_common import sed_first, verify_counterexample, verify_state_count
 from _port_extract_common import (
     ATTR,
     RAVEN_IR,
@@ -54,6 +54,25 @@ SPEC = "specs/gate_controller_spec.qnt"
 INVARIANTS = "no_fault open_is_safe open_is_armed arm_bounded fault_latches faults_monotone state_in_range".split()
 
 
+sys.path.insert(0, str(ROOT / "scripts"))
+from fault_controls import Anchor, gate
+
+
+GATE_MUTATIONS = {
+    'open_above_threshold': ('if s.arm_ticks >= ARM_TICKS && safe_to_open(s.pressure, s.threshold) {', 'if s.arm_ticks >= ARM_TICKS {'),
+    'no_fault_latch': ('        if ev == .Reset {', '        if ev == .Reset || ev == .Tick {'),
+    'arming_overflow': ('return min(ticks + 1, ARM_TICKS)', 'return min(ticks + 255, ARM_TICKS)'),
+}
+
+
+LAMP_MUTATION = ("s.left = COOL_TICKS", "s.left = 0")
+REPLAY_MUTATIONS = (
+    ("open_above_threshold", "field st.mode: expected", "tests/regression/gate_open_above_threshold.itf.json"),
+    ("no_fault_latch", "field st.mode: expected", "tests/regression/gate_no_fault_latch.itf.json"),
+    ("arming_overflow", "field st.arm_ticks: expected", "tests/regression/gate_arming_overflow.itf.json"),
+)
+
+
 def run() -> None:
     phases = phases_from("STAGE7_PHASES", "unit,check,diff,verify,replay")
 
@@ -66,7 +85,7 @@ def run() -> None:
         def expect_failure(pattern: str, argv: list[str], env: dict[str, str] | None = None) -> None:
             h.expect_failure(pattern, argv, env=env)
 
-        def mutate(name: str, old: str, new: str) -> None:
+        def mutate(name: str, old: str, new: str, *, extract=True) -> None:
             """Copy of the gate controller tree under dir/name with `old` replaced by `new`
             (exactly once), its extraction, and the spec next to it."""
             root = Path(d) / name
@@ -82,6 +101,8 @@ def run() -> None:
                 fail(f"mutant {name} did not apply")
             if same_bytes(f, GATE_SRC):
                 fail(f"mutant {name} did not change the source")
+            if not extract:
+                return
             h.run([RAVEN_IR, "check", str(root / "examples" / "gate_controller")], stdout=open(os.devnull, "wb"))
             h.run(
                 [
@@ -93,14 +114,7 @@ def run() -> None:
                 ]
             )
 
-        mutate("stale", "return i32(pressure) <= threshold", "return i32(pressure) < threshold")
-        mutate(
-            "open_above_threshold",
-            "if s.arm_ticks >= ARM_TICKS && safe_to_open(s.pressure, s.threshold) {",
-            "if s.arm_ticks >= ARM_TICKS {",
-        )
-        mutate("no_fault_latch", "        if ev == .Reset {", "        if ev == .Reset || ev == .Tick {")
-        mutate("arming_overflow", "return min(ticks + 1, ARM_TICKS)", "return min(ticks + 255, ARM_TICKS)")
+        anchors = [Anchor(name, str(GATE_SRC), old) for name, (old, _) in GATE_MUTATIONS.items()]
 
         if phase("unit"):
             say("== unit tests: extraction, header hash, mangling, vectors ==")
@@ -138,6 +152,7 @@ def run() -> None:
             expect_failure(
                 "not a raven-ir Quint extraction", [RAVEN_IR, "check-quint", GATE, h.path("foreign.qnt")]
             )
+            mutate("stale", "return i32(pressure) <= threshold", "return i32(pressure) < threshold", extract=False)
             # the Odin source changed after the extraction
             expect_failure(
                 "stale", [RAVEN_IR, "check-quint", f"{d}/stale/examples/gate_controller", EXTRACTED]
@@ -233,43 +248,49 @@ def run() -> None:
             say("== verify: Veil skipped (RAVEN_PY_SKIP_MODEL_CHECK=1) ==")
         elif phase("verify"):
             say("== independent invariants (Veil) ==")
-            h.run([RAVEN_QUINT, "verify", SPEC, "--main", "gate_controller_spec", "--invariants", *INVARIANTS])
-            for name, invariant in [
-                ("open_above_threshold", "open_is_safe"),
-                ("no_fault_latch", "fault_latches"),
-                ("arming_overflow", "no_fault"),
-            ]:
-                model = f"{d}/{name}/specs/gate_controller_spec.qnt"
-                selectors = ["--main", "gate_controller_spec"]
-                verify_counterexample(h, [RAVEN_QUINT, "verify", model, *selectors, "--invariant", invariant], invariant)
-                h.run([RAVEN_QUINT, "refute", model, invariant, *selectors])
-                say(f"{name}: counterexample against {invariant}")
-
+            invariants = ["safe", *INVARIANTS]
+            verify_state_count(h, [RAVEN_QUINT, "verify", SPEC, "--main", "gate_controller_spec", "--invariants", *invariants],
+                               SPEC, invariants, 7255)
             h.run([RAVEN_IR, "check-quint", "examples/lamp_timer", "specs/extracted/lamp_timer.qnt"])
             h.run(["quint", "typecheck", "specs/lamp_timer_spec.qnt"])
-            h.run([RAVEN_QUINT, "verify", "specs/lamp_timer_spec.qnt", "--invariant", "safe"])
-            lamp = Path(d) / "lamp"
-            (lamp / "examples" / "lamp_timer").mkdir(parents=True)
-            (lamp / "specs" / "extracted").mkdir(parents=True)
-            replace_once(
-                "examples/lamp_timer/lamp_timer.odin",
-                lamp / "examples" / "lamp_timer" / "lamp_timer.odin",
-                "s.left = COOL_TICKS",
-                "s.left = 0",
-            )
-            shutil.copyfile("specs/lamp_timer_spec.qnt", lamp / "specs" / "lamp_timer_spec.qnt")
-            h.run(
-                [
-                    RAVEN_IR,
-                    "extract-quint",
-                    str(lamp / "examples" / "lamp_timer"),
-                    "-o",
-                    str(lamp / "specs" / "extracted" / "lamp_timer.qnt"),
-                ]
-            )
-            lamp_model = str(lamp / "specs" / "lamp_timer_spec.qnt")
-            verify_counterexample(h, [RAVEN_QUINT, "verify", lamp_model, "--invariant", "safe"], "safe")
-            h.run([RAVEN_QUINT, "refute", lamp_model, "safe"])
+            lamp_spec = "specs/lamp_timer_spec.qnt"
+            verify_state_count(h, [RAVEN_QUINT, "verify", lamp_spec, "--invariant", "safe"], lamp_spec, ["safe"], 52)
+            def model_controls():
+                for name, invariant in [
+                    ("open_above_threshold", "open_is_safe"),
+                    ("no_fault_latch", "fault_latches"),
+                    ("arming_overflow", "no_fault"),
+                ]:
+                    mutate(name, *GATE_MUTATIONS[name])
+                    model = f"{d}/{name}/specs/gate_controller_spec.qnt"
+                    selectors = ["--main", "gate_controller_spec"]
+                    verify_counterexample(h, [RAVEN_QUINT, "verify", model, *selectors, "--invariant", invariant], invariant)
+                    h.run([RAVEN_QUINT, "refute", model, invariant, *selectors])
+                    say(f"{name}: counterexample against {invariant}")
+
+                lamp = Path(d) / "lamp"
+                (lamp / "examples" / "lamp_timer").mkdir(parents=True)
+                (lamp / "specs" / "extracted").mkdir(parents=True)
+                replace_once(
+                    "examples/lamp_timer/lamp_timer.odin",
+                    lamp / "examples" / "lamp_timer" / "lamp_timer.odin",
+                    *LAMP_MUTATION,
+                )
+                shutil.copyfile("specs/lamp_timer_spec.qnt", lamp / "specs" / "lamp_timer_spec.qnt")
+                h.run(
+                    [
+                        RAVEN_IR,
+                        "extract-quint",
+                        str(lamp / "examples" / "lamp_timer"),
+                        "-o",
+                        str(lamp / "specs" / "extracted" / "lamp_timer.qnt"),
+                    ]
+                )
+                lamp_model = str(lamp / "specs" / "lamp_timer_spec.qnt")
+                verify_counterexample(h, [RAVEN_QUINT, "verify", lamp_model, "--invariant", "safe"], "safe")
+                h.run([RAVEN_QUINT, "refute", lamp_model, "safe"])
+            gate("test:extract", 2, [*anchors, Anchor("lamp", "examples/lamp_timer/lamp_timer.odin", LAMP_MUTATION[0])],
+                 model_controls, root=ROOT)
 
         def witness(invariant: str, prefix: str) -> None:
             """A run that violates it, i.e. proof that the state is reachable."""
@@ -371,7 +392,9 @@ def run() -> None:
 
             def native_mutant(name: str, pattern: str, regression: str) -> None:
                 bin_ = h.path(f"gate_replay_{name}")
-                h.run(["odin", "build", f"{d}/{name}/examples/gate_controller/replay", f"-out:{bin_}", ATTR])
+                source = f"{d}/{name}/examples/gate_controller/replay"
+                h.run(["odin", "check", source, "-vet", ATTR])
+                h.run(["odin", "build", source, f"-out:{bin_}", "-o:none", ATTR])
                 failing = h.first_failing(bin_, all_traces)
                 if not failing:
                     fail(f"{name}: no trace killed the native mutant")
@@ -386,16 +409,22 @@ def run() -> None:
                 if not Path(regression).is_file():
                     fail(f"missing regression trace {regression} (RAVEN_UPDATE=1 writes it)")
                 expect_failure(pattern, [bin_, regression])
-                h.run([replay_bin, regression])
                 orig = len(json.loads(read_text(failing))["states"])
                 shrunk = len(json.loads(read_text(short))["states"])
                 say(f"{name}: shrunk {orig} -> {shrunk} states")
                 if not shrunk <= orig:
                     fail(f"{name}: the shrunk trace is longer than the original")
 
-            native_mutant("open_above_threshold", "field st.mode: expected", "tests/regression/gate_open_above_threshold.itf.json")
-            native_mutant("no_fault_latch", "field st.mode: expected", "tests/regression/gate_no_fault_latch.itf.json")
-            native_mutant("arming_overflow", "field st.arm_ticks: expected", "tests/regression/gate_arming_overflow.itf.json")
+            def replay_controls():
+                for name, pattern, regression in REPLAY_MUTATIONS:
+                    root = Path(d) / name
+                    if not root.exists():
+                        mutate(name, *GATE_MUTATIONS[name])
+                    native_mutant(name, pattern, regression)
+
+            gate("test:extract", len(random_traces) + len(witness_traces), anchors, replay_controls, root=ROOT)
+            for _, _, regression in REPLAY_MUTATIONS:
+                h.run([replay_bin, regression])
 
 
 if __name__ == "__main__":

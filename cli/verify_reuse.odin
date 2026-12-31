@@ -363,7 +363,7 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 			lean_part_inputs(state, &c, part.root, part.path, compiled_only = true)
 		case .Bindings:
 			reuse.add_required_file(&c, part.path)
-			lean_part_inputs(state, &c, part.root, part.source)
+			lean_part_inputs(state, &c, part.root, part.source, compiled_only = true)
 		case .Build:
 			runtime = part_odin_inputs(state, &c, part)
 			reuse_add_tool(state, &c, .C)
@@ -463,7 +463,38 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 	return state
 }
 
-reuse_list :: proc(state: ^Verify_Reuse) {
+@(private = "file")
+replay_input_advice :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config, index: int) {
+	part := state.plan.parts[index]
+	if part.kind != .Replay || part.inputs_declared {return}
+	suffix := fmt.aprintf("; list what the replay reads under replays.%s.inputs in raven.json", part.path)
+	if !strings.has_suffix(state.choices[index].reason, suffix) {return}
+	for earlier, i in state.plan.parts[:index] {
+		if earlier.kind == .Replay && earlier.path == part.path && state.run_parts[i] &&
+		   strings.has_suffix(state.choices[i].reason, suffix) {return}
+	}
+
+	fields: [3]Json_Pair
+	count := 0
+	for replay in replays {
+		if replay.path != part.path {continue}
+		for option, field in ([2][]string{replay.models, replay.flags}) {
+			if len(option) == 0 {continue}
+			items, err := make([]Json_Data, len(option))
+			if err != nil {return}
+			for word, i in option {items[i] = word}
+			fields[count] = Json_Pair{"models" if field == 0 else "flags", Json_List(items)}
+			count += 1
+		}
+		break
+	}
+	fields[count] = Json_Pair{"inputs", Json_List(nil)}
+	entries := Json_Dict{{part.path, Json_Dict(fields[:count+1])}}
+	fmt.println("  if it reads only its traces, add (otherwise put its files and directories in the list):")
+	fmt.println(" ", json_dumps(Json_Dict{{"version", Json_Number_Int("1")}, {"replays", entries}}))
+}
+
+reuse_list :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config) {
 	ran, reused := 0, 0
 	for part, i in state.plan.parts {
 		if part.kind == .Tool {continue}
@@ -480,11 +511,12 @@ reuse_list :: proc(state: ^Verify_Reuse) {
 		else if choice.reason != "" {reason = fmt.aprintf("cannot be reused: %s", choice.reason)}
 		else if choice.reusable {reason = "a replay that runs needs it"}
 		fmt.printfln("would run    %s: %s", label, reason)
+		if !state.fresh {replay_input_advice(state, replays, i)}
 	}
 	fmt.printfln("raven verify: %d would run, %d would be reused", ran, reused)
 }
 
-reuse_announcements :: proc(state: ^Verify_Reuse) -> bool {
+reuse_announcements :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config) -> bool {
 	something_runs := false
 	for part, i in state.plan.parts {
 		if part.kind == .Tool {continue}
@@ -494,6 +526,7 @@ reuse_announcements :: proc(state: ^Verify_Reuse) -> bool {
 			something_runs = true
 			if reason := state.choices[i].reason; reason != "" {
 				fmt.printfln("note: %s cannot be reused: %s", part_label(state.plan, i), reason)
+				replay_input_advice(state, replays, i)
 			}
 		}
 	}
@@ -509,14 +542,14 @@ recapture_part :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, choices: []Reu
 	choices[index] = verify_part_inputs(state, cache, index, choices)
 }
 
-verify_after_part :: proc(state: ^Verify_Reuse, index, code: int) {
+verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool) {
 	before := state.choices[index].before
 	if !before.known {return}
 	outcome := rule.outcome_of(i32(code))
-	if outcome != .Passed {
+	if slow || outcome != .Passed {
 		if reuse.store_drop(state.store, before.key) != .None {state.write_failed = true}
 	}
-	if !rule.may_store(outcome, before, before) {return}
+	if slow || !rule.may_store(outcome, before, before) {return}
 	// lifetime: local arena owns the post-run capture until the decision below.
 	arena: virtual.Arena
 	if virtual.arena_init_growing(&arena) != nil {return}

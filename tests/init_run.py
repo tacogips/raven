@@ -26,6 +26,9 @@ import signal
 import stat
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tempfile
 import time
 import traceback
@@ -939,7 +942,7 @@ def init_without_guard(lab: Lab) -> None:
         require((r.returncode, r.stdout, r.stderr) == (0, "created raven.json\n", ""), shown(r))
         before = snapshot(project, identity=True)
         require(set(before) == {"raven.json"}, "init --verify created more than raven.json")
-        require((project / "raven.json").read_bytes() == b'{\n  "version": 1\n}\n', "unexpected raven.json")
+        require((project / "raven.json").read_bytes() == b'{\n  "version": 1,\n  "time": {}\n}\n', "unexpected raven.json")
         r = lab.run(["init", "--verify"], project, timeout=INIT_TIMEOUT)
         require((r.returncode, r.stdout, r.stderr) == (0, "kept raven.json\n", ""), shown(r))
         require(snapshot(project, identity=True) == before, "init --verify changed existing raven.json")
@@ -1092,20 +1095,28 @@ def code_mutant(lab: Lab, name: str, old: str, new: str, tests: list, replay: bo
     require(r.returncode != 0 and all(test in r.stdout + r.stderr for test in tests), f"{name} survived the unit tests: {shown(r)}")
 
 
+SOURCE_EDITS = {
+    'M1': ('support/publish.odin', 'if _, e := append(&steps, Step{kind = .Record_Intent, name = MANIFEST, data = intent_text}); e != nil {return {}, .Out_Of_Memory}', '_ = intent_text'),
+    'M2': ('support/publish.odin', '\t\tif seen.kind != step.expected.kind || (seen.kind == .Regular && seen.hash != step.expected.hash) {\n\t\t\treturn .Changed, nil\n\t\t}\n', ''),
+    'M3': ('support/publish.odin', '\t\treturn .Refuse\n\tcase .Other:', '\t\treturn .Update\n\tcase .Other:'),
+    'M4_1': ('specs/init_publish.qnt', "    r1' = if (target == 1) 1 else r1, r2' = if (target == 2) 1 else r2,\n    r3' = if (target == 3) 1 else r3, ready' = 0 }", "    r1' = r1, r2' = r2, r3' = r3, ready' = ready }"),
+    'M5_1': ('specs/init_publish.qnt', 'if (a == ta or a == target) all', 'if (true) all'),
+    'M5_2': ('specs/init_publish.qnt', 'if (b == tb or b == wantB(target)) all', 'if (true) all'),
+    'M6': ('cli/run_dir_posix.odin', '\tcode := run(args, extra_env', '\t_ = run({"python3", "-c", "pass"})\n\tcode := run(args, extra_env'),
+    'M7': ('cli/init.odin', '"lean-odin", "lean-odin/runtime.c"}', '"lean-odin", "lean-odin/runtime.c", "lean-odin/audit_axioms.py"}'),
+}
+
+
 def m1(lab: Lab) -> None:
-    code_mutant(lab, "m1", "if _, e := append(&steps, Step{kind = .Record_Intent, name = MANIFEST, data = intent_text}); e != nil {return {}, .Out_Of_Memory}",
-                "_ = intent_text", ["test_u3_every_crash"])
+    code_mutant(lab, "m1", *SOURCE_EDITS["M1"][1:], ["test_u3_every_crash"])
 
 
 def m2(lab: Lab) -> None:
-    code_mutant(lab, "m2", """		if seen.kind != step.expected.kind || (seen.kind == .Regular && seen.hash != step.expected.hash) {
-			return .Changed, nil
-		}
-""", "", ["test_u4_user_content"])
+    code_mutant(lab, "m2", *SOURCE_EDITS["M2"][1:], ["test_u4_user_content"])
 
 
 def m3(lab: Lab) -> None:
-    code_mutant(lab, "m3", "		return .Refuse\n	case .Other:", "		return .Update\n	case .Other:",
+    code_mutant(lab, "m3", *SOURCE_EDITS["M3"][1:],
                 ["test_u1_decide", "test_u4_user_content"], replay=False)
 
 
@@ -1123,12 +1134,11 @@ def violated(lab: Lab, name: str, edits: list, invariant: str) -> None:
 
 
 def m4(lab: Lab) -> None:
-    violated(lab, "m4", [("""    r1' = if (target == 1) 1 else r1, r2' = if (target == 2) 1 else r2,
-    r3' = if (target == 3) 1 else r3, ready' = 0 }""", "    r1' = r1, r2' = r2, r3' = r3, ready' = ready }")], "safe")
+    violated(lab, "m4", [SOURCE_EDITS["M4_1"][1:]], "safe")
 
 
 def m5(lab: Lab) -> None:
-    violated(lab, "m5", [("if (a == ta or a == target) all", "if (true) all"), ("if (b == tb or b == wantB(target)) all", "if (true) all")], "safe")
+    violated(lab, "m5", [SOURCE_EDITS["M5_1"][1:], SOURCE_EDITS["M5_2"][1:]], "safe")
 
 
 def cli_mutant(lab: Lab, name: str, file: str, old: str, new: str) -> Path:
@@ -1163,14 +1173,12 @@ def rejected(name: str, check, expected: str) -> None:
 
 
 def m6(lab: Lab) -> None:
-    binary = cli_mutant(lab, "m6", "cli/run_dir_posix.odin", "\tcode := run(args, extra_env",
-                        '\t_ = run({"python3", "-c", "pass"})\n\tcode := run(args, extra_env')
+    binary = cli_mutant(lab, "m6", *SOURCE_EDITS["M6"])
     rejected("M6", lambda: no_python(lab, binary, only=("builds", "run")), "started python")
 
 
 def m7(lab: Lab) -> None:
-    binary = cli_mutant(lab, "m7", "cli/init.odin", '"lean-odin", "lean-odin/runtime.c"}',
-                        '"lean-odin", "lean-odin/runtime.c", "lean-odin/audit_axioms.py"}')
+    binary = cli_mutant(lab, "m7", *SOURCE_EDITS["M7"])
     rejected("M7", lambda: layout_case(lab, "A", binary), "refused lean-odin/audit_axioms.py")
 
 
@@ -1212,11 +1220,27 @@ def run_cases(names: list) -> int:
         selected = [n for n in {**CASES, **MUTANTS} if not names or n in names]
         unknown = set(names) - set(CASES) - set(MUTANTS)
         require(not unknown, f"unknown cases {unknown}")
-        if any(n in ("M1", "M2", "M3") for n in selected):
-            attempt("control: unchanged support passes", control)
-        with futures.ThreadPoolExecutor(WORKERS) as pool:
-            for future in [pool.submit(attempt, n, {**CASES, **MUTANTS}[n]) for n in selected]:
-                future.result()
+        real = [n for n in selected if n in CASES or n == "REACHABLE"]
+        mutations = [n for n in selected if n not in real]
+
+        def exercise(names):
+            with futures.ThreadPoolExecutor(WORKERS) as pool:
+                for future in [pool.submit(attempt, n, {**CASES, **MUTANTS}[n]) for n in names]:
+                    future.result()
+
+        def source_controls():
+            if any(n in ("M1", "M2", "M3") for n in mutations):
+                attempt("control: unchanged support passes", control)
+            exercise(mutations)
+
+        exercise(real)
+        if names:
+            source_controls()
+        elif not failures:
+            if not gate("verify:init", len(real),
+                        [Anchor(name, path, old) for name, (path, old, _) in SOURCE_EDITS.items()],
+                        source_controls, root=ROOT):
+                selected = real
         print(f"init: {len(selected) - len(set(failures) & set(selected))}/{len(selected)} passed")
     finally:
         restore_modes(scratch)

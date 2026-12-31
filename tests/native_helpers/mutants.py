@@ -101,15 +101,15 @@ def problem(module, context, table: dict, golden: dict, check: str) -> str | Non
     return module.compare(table[check], golden[check], module.run_one(context, table[check], True))
 
 
-def context_for(module, scratch: Path, name: str, edits: list):
+def context_for(module, scratch: Path, name: str, edits: list, base=None):
     home = scratch / "mutants" / name
     copy_sources(module.ROOT, home / "source")
     apply(home / "source", edits)
     binary = module.build_raven(home, source=home / "source")
-    return module.Context(home, binary)
+    return module.Context(home, binary, base)
 
 
-def run(module, scratch: Path) -> int:
+def run(module, scratch: Path, base: Path | None) -> int:
     table = {item["id"]: item for item in module.all_golden_cases()}
     golden = module.load_golden()
     checks = sorted({check for *_, check in MUTANTS})
@@ -122,11 +122,18 @@ def run(module, scratch: Path) -> int:
     def one(mutant):
         name, defect, edits, check = mutant
         try:
-            context = context_for(module, scratch, name, edits)
+            context = context_for(module, scratch, name, edits, base)
         except (ValueError, SystemExit) as error:
             return f"FAIL {name} ({defect}): not built: {error}"
         if problem(module, context, table, golden, check) is None:
             return f"FAIL {name} ({defect}): survives {check}"
+        if name == "M3" and base is not None:
+            failures, _, references = module.live_comparison(
+                context, module.live_probe_cases(), module.read_live_golden(), False)
+            if (len(failures) != 1 or not failures[0].startswith(module.LIVE_PROBE + "\n")
+                    or references != {module.LIVE_PROBE}):
+                return f"FAIL H2: mutant digest comparison {failures}, {references}"
+            print(f"H2: {module.LIVE_PROBE} rejected M3; the unaffected case used its digest", flush=True)
         return f"ok {name} ({defect}): rejected by {check}"
 
     lines = module.parallel(one, MUTANTS)

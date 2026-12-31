@@ -17,6 +17,7 @@ from _port_base_common import (
     main,
     raven,
     read_text,
+    verify_state_count,
 )
 
 ADAPTER = "examples/kv_lease/kv_lease_adapter.gen.odin"
@@ -67,8 +68,8 @@ def run() -> None:
         if SKIP_MODEL_CHECK:
             print("SKIPPED (RAVEN_PY_SKIP_MODEL_CHECK=1)", flush=True)
         else:
-            h.run([QUINT, "verify", "specs/counter.qnt", "--invariant", "safe"])
-            h.run([QUINT, "verify", "specs/kv_lease.qnt", "--invariant", "safe"])
+            verify_state_count(h, [QUINT, "verify", "specs/counter.qnt", "--invariant", "safe"], "specs/counter.qnt", ["safe"], 42)
+            verify_state_count(h, [QUINT, "verify", "specs/kv_lease.qnt", "--invariant", "safe"], "specs/kv_lease.qnt", ["safe"], 4938)
 
         print("== build runners ==", flush=True)
         counter = h.path("counter_declarative")

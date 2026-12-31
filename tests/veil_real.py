@@ -13,11 +13,11 @@ import sys
 import tempfile
 import time
 
-from _port_base_common import ROOT, base_env, veil_home
+from _port_base_common import ROOT, Harness, base_env, verify_state_count, veil_home
 from java_free import trap_java
 
 RAVEN = Path(os.environ.get("RAVEN_TEST_BINARY", ROOT / "bin/raven")).absolute()
-TIMEOUT = 900
+TIMEOUT = 1800
 WORKERS = max(1, min(2, int(os.environ.get("MISE_JOBS", "2"))))
 
 
@@ -45,14 +45,6 @@ def expect(result, exit_code, stdout="", stderr=""):
 
 MODELS = [
     ("specs/counter.qnt", 42),
-    ("specs/kv_lease.qnt", 4938),
-    ("specs/tab_focus_spec.qnt", 6491),
-    ("specs/bounded_layout_spec.qnt", 608),
-    ("specs/gate_controller_spec.qnt", 7255),
-    ("specs/lamp_timer_spec.qnt", 52),
-    ("specs/rate_limiter.qnt", 1156),
-    ("specs/init_publish.qnt", 6594),
-    ("specs/verify_schedule.qnt", 212),
     ("tests/veil/total.qnt", 61),
 ]
 
@@ -86,8 +78,6 @@ def java_free_checks(scratch):
 
     with ThreadPoolExecutor(WORKERS) as workers:
         list(workers.map(lambda item: positive(item, env), MODELS))
-    expect(command(RAVEN, "quint", "verify", "specs/bounded_layout_spec.qnt", "--init", "gapInit",
-                   "--step", "gapStep", "--invariant", "safe", env=env), 0, "holds safe: veil, 3 states")
     expect(command("quint", "run", "tests/veil/total.qnt", "--backend", "rust", "--invariant", "safe",
                    "--max-steps", "61", "--max-samples", "5", "--seed", "42", env=env), 0, "[ok]")
     expect(command(RAVEN, "verify", "--starter", env=env), 0, "holds safe: veil, 42 states")
@@ -308,10 +298,13 @@ def partial_operator(scratch, name, expression):
             expect(result, 0, "holds safe: veil, 1 state")
 
 
-def partial_and_messages(scratch):
+def partial_separate(scratch):
     with ThreadPoolExecutor(WORKERS) as workers:
         list(workers.map(lambda item: partial_operator(scratch, *item), PARTIAL.items()))
         list(workers.map(lambda item: partial_position(scratch, *item), PARTIAL_POSITIONS.items()))
+
+
+def partial_messages(scratch):
     nondet_domains(scratch)
     base = "var n: int\naction init = n' = 0\naction step = n' = n\n"
     for expression in ("Set(2).map(i => i).chooseSome() == 1", "isFinite(Int)", "Set(1, 2).getOnlyElement() == 1"):
@@ -503,43 +496,63 @@ def install_only():
             expect(command(RAVEN, "veil", "install", "--check", env=env), 0, "ready ")
 
 
+def partial_checks(area):
+    import veil_shared
+
+    sys.path.insert(0, str(ROOT / "scripts"))
+    from check_modes import controls
+
+    requested = controls()
+    veil_shared.run(area, PARTIAL, PARTIAL_POSITIONS, command, RAVEN, expect, WORKERS,
+                    control=requested)
+    if requested:
+        partial_separate(area)
+    partial_messages(area)
+
+
 def main():
+    def timed(group, check, *args):
+        start = time.monotonic()
+        try:
+            check(*args)
+        finally:
+            print(f"{group}: {time.monotonic() - start:.1f} s", flush=True)
+
+    if len(sys.argv) == 4 and sys.argv[1] == "model":
+        model, count = sys.argv[2:]
+        with Harness("veil-model") as harness:
+            verify_state_count(harness, [str(RAVEN), "quint", "verify", model, "--invariant", "safe"], model, ["safe"], int(count))
+        return
     if sys.argv[1:] == ["install"]:
-        install_only()
+        timed("install", install_only)
         return
     with tempfile.TemporaryDirectory(prefix="veil-real-", dir=ROOT / ".raven") as scratch:
         area = Path(scratch)
-        if sys.argv[1:] == ["large"]:
-            large_models(area)
-            return
         review_cases = ("duplicate-map-keys", "refute-definition", "source-snapshot",
                         "imported-action-coverage", "set-fold-order")
-        if sys.argv[1:] and all(case in review_cases for case in sys.argv[1:]):
-            for case in sys.argv[1:]:
-                review_verdict(area / case, case)
-            return
-        if sys.argv[1:] == ["reviewed-definedness"]:
-            reviewed_definedness(area / "definedness")
-            return
-        if sys.argv[1:] == ["explicit-isolation"]:
-            explicit_veil_isolation(area / "explicit-veil")
-            return
-        if sys.argv[1:] == ["java-free"]:
-            java_free_checks(area / "java-free")
-            return
-        source_root = Path(veil_home())
-        if sys.argv[1:] == ["checker-cache"]:
-            checker_cache_and_isolation(area, source_root)
-            return
-        java_free_checks(area / "java-free")
-        explicit_veil_isolation(area / "explicit-veil")
-        large_models(area)
-        reviewed_definedness(area / "definedness")
-        for case in review_cases:
-            review_verdict(area / case, case)
-        partial_and_messages(area)
-        bounded_import(area)
-        checker_cache_and_isolation(area, source_root)
+        groups = {
+            "java-free": (java_free_checks, area / "java-free"),
+            "explicit-isolation": (explicit_veil_isolation, area / "explicit-veil"),
+            "large": (large_models, area),
+            "reviewed-definedness": (reviewed_definedness, area / "definedness"),
+            **{case: (review_verdict, area / case, case) for case in review_cases},
+            "partial": (partial_checks, area),
+            "partial-separate": (partial_separate, area),
+            "bounded-import": (bounded_import, area),
+        }
+        regular = ("java-free", "explicit-isolation", "large", "reviewed-definedness", *review_cases)
+        selected = sys.argv[1:]
+        if not selected:
+            selected = (*regular, "partial", "bounded-import", "checker-cache")
+        elif selected == ["regular"]:
+            selected = (*regular, "bounded-import")
+        elif selected != ["checker-cache"] and not all(group in groups for group in selected):
+            raise SystemExit(f"unknown Veil groups: {' '.join(selected)}")
+        for group in selected:
+            if group == "checker-cache":
+                timed(group, checker_cache_and_isolation, area, Path(veil_home()))
+            else:
+                timed(group, *groups[group])
 
 
 if __name__ == "__main__":

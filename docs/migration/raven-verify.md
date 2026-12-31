@@ -140,6 +140,7 @@ Optional, at the project root. It holds only what the sources do not say.
 ```json
 {
   "version": 1,
+  "time": {"limit": 240, "parts": {"model odin/s3/upload.qnt": {"limit": 480, "reason": "All retry states are required."}}},
   "odin_flags": ["-collection:lib=odin/lib"],
   "models": {
     "odin/s3/upload.qnt": {"invariant": "inv_all", "steps": 40, "verify": ["inv_all"], "refute": ["neverRetried"]},
@@ -164,11 +165,16 @@ Optional, at the project root. It holds only what the sources do not say.
 - A check uses Veil and checks definedness by default. An explicit `engine` object names `veil`, `tlc` or `apalache` and
   records a nonempty `reason`. Apalache also requires `max_steps`. The override applies to `verify` and takes Quint's exit
   status directly. Refutation starts with the Rust simulator and falls back to automatic Veil when sampling finds no violation.
+- `time` enables failure when a part exceeds its limit in both wall time after slot acquisition and child processor time.
+  The ordinary limit defaults to 300 seconds and accepts an integer from 1 through 300. Part entries need a higher
+  limit and a non-blank reason. The printed full label wins over a kind-and-path label without the detail.
+  Unknown labels are rejected for whole-project runs. Existing files without `time` report overruns while retaining
+  their previous exit status. Reused parts, blocked parts and tool setup are excluded from timing verdicts.
 - `odin_flags` and `flags` are for collections and defines of the project. Raven's own attributes need no entry (section 5.3).
 - `skip` names a file or directory and needs a non-empty reason, which is printed. `traces` accepts a file or directory; the longest match wins.
 - Errors with exit 2, all of them reported: not strict JSON, a repeated key, an unknown key at any level, another `version`, a wrong type, an
   empty reason, a path that is absolute, contains `..`, or names nothing of the right sort. An entry that matches nothing cannot go unnoticed.
-- `raven init --verify` writes the file when it is absent and touches nothing else: `{"version": 1}` plus a `skip` entry with an **empty** reason
+- `raven init --verify` writes the file when it is absent and touches nothing else: `{"version": 1, "time": {}}` plus a `skip` entry with an **empty** reason
   for each unresolved path. Because an empty reason is refused, the generated file never turns an open question into a pass.
   It prints `created raven.json` and one line per open question, or `kept raven.json`; exit 0. It cannot be combined with `--check`.
   Plain `raven init` and `--check` keep their output.

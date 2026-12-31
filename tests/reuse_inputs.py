@@ -2,16 +2,23 @@
 from __future__ import annotations
 
 import argparse
+import json
+import shutil
 from concurrent.futures import ThreadPoolExecutor
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from fault_controls import Anchor, gate
 import tempfile
 
+from init_run import Failed
 from reuse_identity import reuse_across_builds, source_edits
 from verify_reuse import (ALL, BOTH, Q, ROOT, Lab, command,
                           expect, mutation_tree, real_tool, replace, require, shown, write)
 
 LEAN_PAIR = {"definitions proofs/L.lean", "proof proofs/P.lean"}
-REPLAY = 'package main\nimport "../quint-odin"\nimport "../dep"\nmain :: proc() {}\n'
+REPLAY = 'package main\nimport q "../quint-odin"\nimport "../dep"\nmain :: proc() {}\n'
 DEP = "package dep\nN :: 1\n"
 DORMANT = '''package dep
 import "core:testing"
@@ -222,6 +229,217 @@ def tools_witness(directory):
     require((project / "effect").read_text() == "ran", "Lean #eval did not execute main")
 
 
+SCOPE_CASES = (
+    ("local", "ev := 1; assert(ev == 1)", False),
+    ("multi", "ev, second := 1, 2; assert(ev+second == 3)", False),
+    ("parameter", "f := proc(ev: int) { assert(ev == 1) }; f(1)", False),
+    ("loop", "for ev in 0..<2 { assert(ev < 2) }", False),
+    ("field", "S :: struct {ev: int}; s := S{1}; assert(s.ev == 1)", False),
+    ("direct", "_ = ev(1)", True),
+    ("initializer", "ev := ev(1); _ = ev", True),
+    ("multiline", "ev := 1 +\n ev(1); _ = ev", True),
+    ("before", "_ = ev(1); ev := 1; _ = ev", True),
+    ("after", "{ ev := 1; _ = ev }; _ = ev(1)", True),
+    ("if", "if ev := 1; ev == 1 {}; _ = ev(1)", True),
+    ("nested-local", "ev := 1; f := proc() { _ = ev(1) }; _ = ev; f()", True),
+    ("nested-param", "f := proc(ev: int) { g := proc() { _ = ev(1) }; g(); _ = ev }; f(1)", True),
+    ("nested-loop", "for ev in 0..<1 { f := proc() { _ = ev(1) }; f(); _ = ev }", True),
+    ("after-nested", "ev := 1; f := proc() {}; f(); assert(ev == 1)", False),
+    ("own-param", "ev := 1; f := proc(ev: int) { assert(ev == 2) }; f(2); assert(ev == 1)", False),
+    ("next-case", "switch 1 { case 1: ev := 2; _ = ev; case 2: _ = ev(1) }", True),
+    ("case-expression", "switch 1 { case 1: ev := 2; _ = ev; case ev(2): }", True),
+    ("type-next-case", "x: any = 1; switch v in x { case int: ev := 2; _ = ev; case i32: _ = ev(1); case: }; _ = x", True),
+    ("after-switch", "switch 1 { case 1: ev := 2; _ = ev }; _ = ev(1)", True),
+    ("before-switch", "ev := 2; switch 2 { case 1: break; case 2: assert(ev == 2) }", False),
+    ("nested-switch", "switch 1 { case 1: ev := 2; switch 2 { case 2: break }; assert(ev == 2) }", False),
+    ("for-do", "for ev in 0..<2 do _ = ev; _ = ev(1)", True),
+    ("proc-param-type", "f := proc(cb: proc(ev: int)) { _ = ev(1); _ = cb }; _ = f", True),
+    ("proc-result-type", "f := proc() -> proc(ev: int) { _ = ev(1); return nil }; _ = f", True),
+    ("array-proc", "f := []proc(ev: int) -> int{ev}; _ = f", True),
+)
+
+
+def scope_cases(binary, directory, odin, compiler=True, selected=None):
+    directory.mkdir()
+    test = "package dep\nev :: proc(n: int) -> int {return n}\n"
+    entries = [
+        (name, SOURCE | {"dep/dep.odin": f"package dep\nvalue :: proc() {{ {body} }}",
+                        "dep/dep_test.odin": test,
+                        "r/main.odin": REPLAY.replace("{}", "{dep.value()}")},
+         blocks, "ev")
+        for name, body, blocks in SCOPE_CASES
+    ]
+    entries.extend((
+        ("other-alias", SOURCE | {"r/main.odin": REPLAY.replace("main ::", 'import unrelated "../other"\nmain ::').replace("{}", "{_ = unrelated.Trace; _ = dep.N}"),
+                                  "other/other.odin": "package other\nTrace :: 3",
+                                  "dep/dep_test.odin": "package dep\nTrace :: 1"}, False, "Trace"),
+        ("same-alias", SOURCE | {"r/main.odin": REPLAY.replace('import "../dep"', 'import alias "../dep"').replace("{}", "{_ = alias.Trace}"),
+                                 "dep/dep_test.odin": "package dep\nTrace :: 1"}, True, "Trace"),
+        ("type-case-expression", SOURCE | {"dep/dep.odin": "package dep\nvalue :: proc() { x: any = 1; switch v in x { case int: ev := 2; _ = ev; case ev: break; case: }; _ = x }",
+                                           "dep/dep_test.odin": "package dep\nev :: i32",
+                                           "r/main.odin": REPLAY.replace("{}", "{dep.value()}")}, True, "ev"),
+    ))
+    for name, sources, blocks, word in entries:
+        if selected is not None and name != selected:
+            continue
+        project = directory / name
+        app = sources["r/main.odin"].replace("main :: proc() {", "main :: proc() { _ = q.Token;")
+        edit(project, sources | {"r/main.odin": app, "quint-odin/q.odin": "package quint_odin\nToken :: 1\n"})
+        if compiler:
+            command([odin, "check", "r", "-vet"], project, None, directory)
+        probe_run(binary, directory, project, ["odin", "r"], [f"declares {word}"] if blocks else [])
+        if compiler:
+            def native(suffix):
+                target = project / f"runner-{suffix}"
+                command([odin, "build", "r", "-vet", "-o:none", f"-out:{target}"], project, None, directory)
+                return command([target], project, None, directory).stdout
+
+            with_test = native("present") if not blocks else ""
+            (project / "dep/dep_test.odin").unlink()
+            removed = command([odin, "check", "r", "-vet"], project, None, directory, 1 if blocks else 0)
+            if blocks:
+                require(word in removed.stderr, shown(removed))
+            else:
+                require(with_test == native("absent"), f"{name}: removing the test file changed the program")
+        print(f"{name}: {'blocked' if blocks else 'reusable'}", flush=True)
+
+
+def scope_reuse(directory):
+    lab = seed(directory)
+    edit(lab.project, {"dep/dep.odin": DEP + "f :: proc() {ev := 1; _ = ev}",
+                       "dep/dep_test.odin": "package dep\nev :: 3",
+                       "r/main.odin": REPLAY.replace("{}", "{dep.f()}")})
+    success(lab, ALL)
+    edit(lab.project, {"dep/dep_test.odin": "package dep\nev :: 4"})
+    success(lab, BOTH)
+    edit(lab.project, {"dep/dep.odin": DEP + "f :: proc() {ev := 2; _ = ev}"})
+    success(lab, BOTH)
+
+
+def replay_advice(directory):
+    lab = seed(directory)
+    path = 'quoted"replay'
+    (lab.project / "r").rename(lab.project / path)
+    source = REPLAY.replace("package main", 'package main\nimport "core:sys/posix"')
+    edit(lab.project, {f"{path}/main.odin": source})
+    flags = ["-define:LIMIT=4"]
+    lab.config(lambda cfg: cfg["replays"].update({path: cfg["replays"].pop("r") | {"flags": flags}}))
+    def snippet(result):
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith('{"version"')]
+        require(len(lines) == 1, shown(result))
+        return json.loads(lines[0])
+
+    config = snippet(lab.run("--list"))
+    require(config == snippet(lab.run()), "run and list produced different input hints")
+    require(config["replays"][path] == {"models": ["specs/m.qnt"], "flags": flags, "inputs": []}, str(config))
+    edit(lab.project, {"raven.json": json.dumps(config)})
+    lab.run()
+    require(f"would reuse  replay {path}" in lab.run("--list").stdout, "pasted declaration did not permit reuse")
+    edit(lab.project, {"fixture.txt": "first"})
+    lab.config(lambda cfg: cfg["replays"][path].update(inputs=["fixture.txt"]))
+    lab.run()
+    edit(lab.project, {"fixture.txt": "second"})
+    result = lab.run()
+    require(f"ok      replay {path}" in result.stdout, shown(result))
+
+
+def system_bindings(directory, probe):
+    lab = Lab(directory)
+    lean, binding = "proofs/Verified.lean", "lean-odin/lean.odin"
+    source = "import Extra\n" + (ROOT / lean).read_text()
+    edit(lab.project, {lean: source, binding: (ROOT / binding).read_text(),
+                       "proofs/Extra.lean": "def extra : Nat := 1\n"})
+    # The compiled and strict input probes exercise the exact selection made for
+    # bindings and vectors, respectively.
+    probe_run(probe, directory, lab.project, ["lean", "proofs", lean])
+    probe_run(probe, directory, lab.project, ["lean", "proofs", lean, "strict"], ["Lean uses System"])
+    env = {"RAVEN_TOOL_LEAN": real_tool("lean")}
+    label = f"bindings {binding}"
+    def verify(pattern, code=0):
+        result = lab.run(binding, env=env, code=code)
+        require(pattern in result.stdout, shown(result))
+        return result
+
+    verify(f"ok      {label}")
+    verify(f"reused  {label}")
+    for path in (lean, "proofs/Extra.lean"):
+        text = (lab.project / path).read_text()
+        edit(lab.project, {path: text + "\n-- changed\n"})
+        verify(f"ok      {label}")
+        verify(f"reused  {label}")
+    original = (lab.project / binding).read_text()
+    edit(lab.project, {binding: original + "\n// changed\n"})
+    result = lab.run(binding, env=env, code=None)
+    require(f"reused  {label}" not in result.stdout and label in result.stdout, shown(result))
+    edit(lab.project, {binding: original, lean: source + "\n#eval 1\n"})
+    listed = lab.run("--list", binding, env=env)
+    require("runs #eval" in listed.stdout and "cannot be reused" in listed.stdout, shown(listed))
+
+
+def strict_vectors(directory, binary=None):
+    lab = Lab(directory, binary) if binary else Lab(directory)
+    model = "proofs/extracted/GateController.lean"
+    shutil.copytree(ROOT / "examples/gate_controller", lab.project / "examples/gate_controller")
+    source = (ROOT / model).read_text()
+    edit(lab.project, {model: source + "\ndef bits := System.Platform.numBits\n"})
+    result = lab.run("--list", model, env={"RAVEN_TOOL_LEAN": real_tool("lean")})
+    row = next((line for line in result.stdout.splitlines() if f"would run    vectors {model}:" in line), "")
+    require("cannot be reused" in row and "Lean uses System" in row, shown(result))
+
+
+SCOPE_MUTATIONS = {
+    "N-bind-early": ("initializer", (
+        ("formal/program_scope.odin", "scope_names(s, first, colon-1, after) or_return",
+         "scope_names(s, first, colon-1, after - (after - i)) or_return"),)),
+    "N-forget-block": ("after", (
+        ("formal/program_scope.odin", "defer resize(&s.bindings, base)",
+         "defer if !statements {resize(&s.bindings, base)}"),
+        ("formal/program_scope.odin", "resize(&s.bindings, inside)\n\t\t\ti = end_group",
+         "if !scoped {resize(&s.bindings, inside)}\n\t\t\ti = end_group"),)),
+    "N-capture": ("nested-local", (
+        ("formal/program_scope.odin", "if proc_body.isolated {\n\t\t\t\tinherited = inside",
+         "if proc_body.isolated {"),)),
+    "N-leak-case": ("next-case", (
+        ("formal/program_scope.odin", 'if statements && is_word(t, "case") {\n\t\t\tresize(&s.bindings, base)',
+         'if statements && is_word(t, "case") {'),)),
+    "N-drop-selected": ("same-alias", (
+        ("formal/program.odin", "copy(result.selected, selected[:])", "_ = result.selected"),)),
+    "N-compile-vectors": ("vectors", (
+        ("cli/verify_reuse.odin", "if part.lean {lean_part_inputs(state, &c, dirname(part.path), part.path)}",
+         "if part.lean {lean_part_inputs(state, &c, dirname(part.path), part.path, compiled_only = true)}"),)),
+}
+
+
+def scope_mutant(directory, name, odin):
+    fixture, edits = SCOPE_MUTATIONS[name]
+    directory.mkdir()
+    packages = ("formal", "reuse", "tests/reuse_inputs/probe")
+    if fixture == "vectors":
+        packages = ("formal", "reuse", "cli", "support", "ir", "lean-odin", "quint-odin", "tests/parity_native/spec")
+    tree = mutation_tree(directory, "source", packages)
+    for file, old, new in edits:
+        replace(tree / file, old, new)
+    if fixture == "vectors":
+        binary = directory / "raven"
+        command([odin, "check", "cli", "-vet"], tree, None, directory)
+        command([odin, "build", "cli", "-vet", "-o:none", f"-out:{binary}"], tree, None, directory)
+        try:
+            strict_vectors(directory / "case", binary)
+        except Failed as error:
+            require("would run    vectors proofs/extracted/GateController.lean: no stored pass" in str(error), str(error))
+        else:
+            raise AssertionError(f"{name} survived")
+    else:
+        probe = build_probe(odin, tree, directory, "probe")
+        try:
+            scope_cases(probe, directory / "case", odin, compiler=False, selected=fixture)
+        except Failed as error:
+            require("known " in str(error) and "reason" in str(error), str(error))
+        else:
+            raise AssertionError(f"{name} survived")
+    print(f"{name}: rejected by {fixture}", flush=True)
+
+
 MUTATIONS = {
     "M1": ("reuse/odin_walk.odin", "odin_source(c, test, next, &walk, 0)", "continue"),
     "M2": ("formal/program.odin", '{"test", "private", "require_results"', '{"test", "init", "private", "require_results"'),
@@ -301,6 +519,8 @@ def baseline(directory, binary):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mutants", nargs="*")
+    parser.add_argument("--scope-only", action="store_true")
     parser.add_argument("--base-binary", type=lambda value: Path(value).resolve())
     args = parser.parse_args()
     parent = ROOT / ".raven"
@@ -312,6 +532,9 @@ def main():
     odin = real_tool("odin")
     require(odin, "Odin must be available")
     probe = build_probe(odin, ROOT, directory, "probe")
+    if args.scope_only:
+        scope_cases(probe, directory / "scopes", odin)
+        return
     work = [
         (reuse_across_builds, (directory / "identity-reuse", odin)),
         (source_edits, (directory / "identity-edits", odin)),
@@ -319,14 +542,34 @@ def main():
         (odin_cases, (probe, directory / "odin")),
         (lean_cases, (probe, directory / "lean")),
         (tools_witness, (directory / "witness",)),
-        *((mutant, (directory / name, name, odin, probe)) for name in MUTATIONS),
+        (scope_cases, (probe, directory / "scopes", odin)),
+        (scope_reuse, (directory / "scope-reuse",)),
+        (replay_advice, (directory / "replay-advice",)),
+        (system_bindings, (directory / "system-bindings", probe)),
+        (strict_vectors, (directory / "strict-vectors",)),
     ]
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        pending = [pool.submit(fn, *params) for fn, params in work]
-        errors = [error for result in pending if (error := result.exception()) is not None]
+    def exercise(specs):
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            pending = [pool.submit(fn, *params) for fn, params in specs]
+            errors = [error for result in pending if (error := result.exception()) is not None]
         if errors:
             raise ExceptionGroup("Reuse input checks failed", errors)
-    print("Reuse inputs: integration, scanner exceptions, tool witnesses and nine mutants passed", flush=True)
+
+    def source_controls(names):
+        exercise([(mutant, (directory / name, name, odin, probe)) if name in MUTATIONS else
+                  (scope_mutant, (directory / name, name, odin)) for name in names])
+
+    names = [*MUTATIONS, *SCOPE_MUTATIONS]
+    if args.mutants:
+        require(set(args.mutants) <= set(names), "unknown reuse-input mutation")
+        source_controls(args.mutants)
+    else:
+        exercise(work)
+        anchors = [Anchor(name, path, old) for name, (path, old, _) in MUTATIONS.items()]
+        anchors += [Anchor(name, path, old) for name, (_, edits) in SCOPE_MUTATIONS.items()
+                    for path, old, _ in edits]
+        gate("test:reuse-inputs", len(work), anchors, lambda: source_controls(names), root=ROOT)
+    print("Reuse input checks passed", flush=True)
 
 
 if __name__ == "__main__":

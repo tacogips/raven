@@ -202,7 +202,23 @@ check_program_names :: proc(c: ^Capture, walk: ^Odin_Walk) {
 		for test in walk.tests {
 			test_info := odin_program(c, test)
 			if c.failed {return}
-			if name := formal.names_test_file(info, test_info, dir == formal.path_dir(test)); name != "" {
+			test_dir := formal.path_dir(test)
+			name := ""
+			if dir == test_dir {name = formal.names_test_file(info, test_info)}
+			if name == "" {
+				for selected in info.selected {
+					if !slice.contains(test_info.names, selected.member) {continue}
+					path, local := odin_operand(c, live, dir, {.Import, selected.path}, walk.collections, walk.use)
+					if local {
+						if path != test_dir {continue}
+					} else if strings.has_prefix(selected.path, "core:") || strings.has_prefix(selected.path, "base:") {
+						continue
+					}
+					name = formal.selects_test_file(info, test_info, selected.path)
+					break
+				}
+			}
+			if name != "" {
 				walk.use.runtime = cat(c, test, " declares ", name, ", which ", live, " names")
 				return
 			}

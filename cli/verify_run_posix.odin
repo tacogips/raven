@@ -21,6 +21,7 @@ Running :: struct {
 	next:    int,
 	process: os.Process,
 	start:   time.Tick,
+	cpu_us:  i64,
 	log:     string,
 	slot:    reuse.Slot,
 	borrowed_slot: bool,
@@ -29,6 +30,7 @@ Running :: struct {
 @(private = "file")
 Run :: struct {
 	plan:     formal.Plan,
+	budget:   formal.Budget,
 	dirs:     []string,
 	results:  []Part_Result,
 	schedule: formal.Schedule,
@@ -235,13 +237,22 @@ report :: proc(r: ^Run, part: int, passed: bool) {
 
 @(private = "file")
 finish_part :: proc(r: ^Run, p: ^Running, code: int) {
+	elapsed := time.tick_since(p.start)
+	wall_ms := i64(elapsed / time.Millisecond)
+	cpu_ms := p.cpu_us / 1000 if p.cpu_us >= 0 else -1
+	verdict: formal.Time_Verdict
+	if r.plan.parts[p.part].kind != .Tool && r.plan.parts[p.part].kind != .Setup {
+		entry, found := verify_part_budget(r.budget, r.plan, p.part)
+		verdict = formal.time_verdict(r.budget, entry, found, wall_ms, cpu_ms)
+	}
 	reuse.slot_release(&p.slot)
 	if p.borrowed_slot {r.slots.inherited_used = false}
 	passed := code == 0
-	r.results[p.part] = Part_Result{state = .Passed if passed else .Failed, code = code, seconds = time.duration_seconds(time.tick_since(p.start)), log = p.log}
+	r.results[p.part] = Part_Result{state = .Passed if passed else .Failed, code = code, seconds = time.duration_seconds(elapsed), log = p.log,
+		cpu_ms = cpu_ms, verdict = verdict}
 	formal.schedule_finish(&r.schedule, p.part, passed)
 	report(r, p.part, passed)
-	verify_after_part(r.reuse_state, p.part, code)
+	verify_after_part(r.reuse_state, p.part, code, r.budget.enforced && verdict == .Slow)
 }
 
 // Starts parts while the schedule allows it.
@@ -273,8 +284,22 @@ fill :: proc(r: ^Run) {
 	verify_slot_wait(&r.slots, false)
 }
 
+@(private = "file")
+children_cpu_us :: proc() -> i64 {
+	usage: posix.rusage
+	if posix.getrusage(.CHILDREN, &usage) != .OK {return -1}
+	user, system := usage.ru_utime, usage.ru_stime
+	micros := i64(user.tv_usec) + i64(system.tv_usec)
+	user_seconds, system_seconds := i64(user.tv_sec), i64(system.tv_sec)
+	limit := (max(i64) - micros) / 1_000_000
+	if user_seconds < 0 || system_seconds < 0 || user_seconds > limit || system_seconds > limit - user_seconds {
+		return -1
+	}
+	return (user_seconds + system_seconds) * 1_000_000 + micros
+}
+
 // The results in plan order; blocked parts have no log. ok is false after a lost child.
-run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify_Reuse, slot_count: int, inherited_slot: string) -> (results: []Part_Result, ok: bool) {
+run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: int, reuse_state: ^Verify_Reuse, slot_count: int, inherited_slot: string) -> (results: []Part_Result, ok: bool) {
 	exe, exe_err := os.get_executable_path(context.allocator)
 	if exe_err != nil {
 		fail(EXIT_FAILURE, "cannot locate the running binary: %v", exe_err)
@@ -293,6 +318,7 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify
 	}
 	r := Run {
 		plan     = plan,
+		budget   = budget,
 		dirs     = dirs,
 		results  = make([]Part_Result, len(plan.parts)),
 		schedule = schedule,
@@ -322,17 +348,23 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify
 		}
 		status: i32
 		pid: posix.pid_t
+		cpu_us: i64 = -1
+		wait_err: posix.Errno
 		if len(r.running) > 0 {
 			flags: posix.Wait_Flags
 			if r.slots.waiting {flags = {.NOHANG}}
+			before := children_cpu_us()
 			pid = posix.waitpid(-1, &status, flags)
+			if pid == -1 {wait_err = posix.errno()}
+			after := children_cpu_us()
+			if before >= 0 && after >= before {cpu_us = after - before}
 		}
 		if pid == 0 && r.slots.waiting {
 			time.sleep(50*time.Millisecond)
 			fill(&r)
 			continue
 		}
-		if pid == -1 && posix.errno() == .EINTR {continue}
+		if pid == -1 && wait_err == .EINTR {continue}
 		if pid == -1 {
 			fail(EXIT_FAILURE, "waiting for the children failed")
 			for p in r.running {fail(EXIT_FAILURE, "still running: %s", part_label(plan, p.part))}
@@ -349,6 +381,11 @@ run_plan :: proc(plan: formal.Plan, dir: string, jobs: int, reuse_state: ^Verify
 		}
 		code := 128 + int(posix.WTERMSIG(status)) if posix.WIFSIGNALED(status) else int(posix.WEXITSTATUS(status))
 		p := r.running[at]
+		if cpu_us < 0 || p.cpu_us < 0 || cpu_us > max(i64) - p.cpu_us {
+			p.cpu_us = -1
+		} else {
+			p.cpu_us += cpu_us
+		}
 		// On Linux the handle of a process is a pidfd that the caller of waitpid closes.
 		when ODIN_OS == .Linux {
 			if p.process.handle != max(uintptr) {posix.close(posix.FD(p.process.handle))}
