@@ -81,10 +81,10 @@ object_path :: proc(s: Program_Store, digest: rule.Digest, suffix: string, alloc
 	return strings.concatenate({s.dir, "/objects/", string(wire[:]), suffix}, allocator)
 }
 
-program_open :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator) -> (Program, bool) {
+program_open :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64), touch := true) -> (Program, bool) {
 	if fresh || !now.known {return {}, false}
 	record, named := store_lookup_program(Store{s.dir}, now.key, allocator)
-	if !record.intact || named.size == 0 {return {}, false}
+	if !record.intact || named.size == 0 || named.size > max_size {return {}, false}
 	suffix, err := strings.concatenate({"/", name}, allocator)
 	if err != nil {return {}, false}
 	defer delete(suffix, allocator)
@@ -97,7 +97,7 @@ program_open :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: stri
 	if path_err != nil {return {}, false}
 	lock, result := lock_fd(path, true, true, false, false, allocator)
 	p := Program{path, named, lock, allocator}
-	if result != .Locked || !program_executable(lock) || !rule.may_reuse_program(fresh, now, record, named, program_product(lock, name)) || !program_touch(lock) {
+	if result != .Locked || !program_executable(lock) || !rule.may_reuse_program(fresh, now, record, named, program_product(lock, name)) || (touch && !program_touch(lock)) {
 		program_close(&p)
 		return {}, false
 	}
@@ -348,7 +348,7 @@ make_room :: proc(s: Program_Store, objects, replacing, keeping: string, size: u
 }
 
 // lifetime: the caller owns w and optional usage through this call. Publication consumes w.
-program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, label: string, allocator: mem.Allocator, usage: ^u64 = nil) -> (Program, Program_Error) {
+program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, label: string, allocator: mem.Allocator, usage: ^u64 = nil, prune_records := true) -> (Program, Program_Error) {
 	defer work_discard(w)
 	own_lock, own_status := lock_fd(w.program, true, false, false, false, allocator)
 	if own_status != .Locked {return {}, .Io}
@@ -399,7 +399,7 @@ program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, l
 		own_lock = 0
 	}
 	if !program_touch(p.lock) || store_publish(&pending) != .None {return {}, .Io}
-	if record.intact && store_prune(Store{s.dir}, {record.key}, STORE_LIMIT, allocator) != .None {return {}, .Io}
+	if prune_records && record.intact && store_prune(Store{s.dir}, {record.key}, STORE_LIMIT, allocator) != .None {return {}, .Io}
 	published = true
 	return p, .None
 }

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 import sys
@@ -14,7 +15,7 @@ import tempfile
 
 from init_run import Failed
 from reuse_identity import reuse_across_builds, source_edits
-from verify_reuse import (ALL, BOTH, Q, ROOT, Lab, command,
+from verify_reuse import (ALL, BOTH, BUILD_REPLAYS, Q, RAVEN, REPLAYS, ROOT, Lab, command,
                           expect, mutation_tree, real_tool, replace, require, shown, write)
 
 LEAN_PAIR = {"definitions proofs/L.lean", "proof proofs/P.lean"}
@@ -60,8 +61,8 @@ def success(lab, ran):
     expect(lab.run(), set(), ALL)
 
 
-def exceptions(lab, ran, pieces):
-    for _ in range(2):
+def exceptions(lab, first, later, pieces):
+    for ran in (first, later):
         result = lab.run()
         expect(result, ran, ALL-ran)
         for piece in pieces:
@@ -78,12 +79,12 @@ def integration(directory):
         ("dep/words.txt", "new words"),
     ):
         edit(lab.project, {name: content})
-        success(lab, BOTH)  # T2
+        success(lab, BUILD_REPLAYS)  # T2
     edit(lab.project, {
         "dep/dep.odin": DEP + '@(private="file") ' + MAX + "value :: proc() {local := 1; _ = local}\n",
         "dep/dep_test.odin": DORMANT + "table := [2]u64{1, max(u64)}\nx := transmute(f32)u32(1)\n",
     })
-    success(lab, BOTH)  # T3
+    success(lab, BUILD_REPLAYS)  # T3
 
     q = 'def f (x : String) := x\ndef n := 1\ntheorem q : s!"{f "q"} \\{ {n}" = "q { 1" := rfl\n'
     edit(lab.project, {"proofs/Q.lean": q})
@@ -96,14 +97,14 @@ def integration(directory):
     success(lab, LEAN_PAIR)  # L2
 
     edit(lab.project, {"dep/dep_test.odin": DORMANT + "@(init) start :: proc() {}\n"})
-    exceptions(lab, BOTH, ["dep/dep_test.odin uses @(init)"])  # X1
+    exceptions(lab, BUILD_REPLAYS, REPLAYS, ["dep/dep_test.odin uses @(init)"])  # X1
     edit(lab.project, {"dep/dep_test.odin": DORMANT + "helper :: proc() {}\n",
                        "dep/dep.odin": DEP + "caller :: proc() { helper() }\n"})
-    exceptions(lab, BOTH, ["dep/dep_test.odin declares helper, which dep/dep.odin names"])  # X6
+    exceptions(lab, BUILD_REPLAYS, REPLAYS, ["dep/dep_test.odin declares helper, which dep/dep.odin names"])  # X6
     lab.config(lambda cfg: cfg["replays"]["r"].update(inputs=[]))
-    success(lab, BOTH)
+    success(lab, REPLAYS)
     edit(lab.project, {"proofs/Q.lean": 'theorem q : True := trivial\ndef x := s!"{IO.getStdin}"\n#eval x\n'})
-    exceptions(lab, Q, ["Lean uses IO", "runs #eval"])  # Y1
+    exceptions(lab, Q, Q, ["Lean uses IO", "runs #eval"])  # Y1
 
 
 def probe_run(binary, directory, project, args, wanted=()):
@@ -311,9 +312,9 @@ def scope_reuse(directory):
                        "r/main.odin": REPLAY.replace("{}", "{dep.f()}")})
     success(lab, ALL)
     edit(lab.project, {"dep/dep_test.odin": "package dep\nev :: 4"})
-    success(lab, BOTH)
+    success(lab, BUILD_REPLAYS)
     edit(lab.project, {"dep/dep.odin": DEP + "f :: proc() {ev := 2; _ = ev}"})
-    success(lab, BOTH)
+    success(lab, BUILD_REPLAYS)
 
 
 def replay_advice(directory):
@@ -507,6 +508,24 @@ def mutant(directory, name, odin, probe):
     print(f"{name}: expected mutation detected", flush=True)
 
 
+def real_environment(directory):
+    directory.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("RAVEN_", "LEAN_"))}
+    env["RAVEN_BUILD_ROOT"] = str(directory / "builds")
+    write(directory / "Q.lean", "theorem q : 340282366920938463463374607431768211456 + 1 = "
+          "340282366920938463463374607431768211457 := by decide\n")
+    write(directory / "raven.json", '{"version":1}')
+    args = [RAVEN, "verify"]
+    label = {"proof Q.lean"}
+    expect(command(args, directory, env, directory), label, set())
+    expect(command(args, directory, dict(env, NODE_OPTIONS="--no-warnings", SDKROOT="/nope", LANG="ja_JP.UTF-8"),
+                   directory), set(), label)
+    result = command(args, directory, dict(env, LEAN_NAT_MAX_SIZE="1"), directory, 1)
+    expect(result, set(), set(), label)
+    require(any("kernel refused" in path.read_text() for path in directory.glob("builds/**/log.txt")), shown(result))
+    expect(command(args, directory, env, directory), set(), label)
+
+
 def baseline(directory, binary):
     lab = seed(directory, binary)
     edit(lab.project, {"proofs/L.lean": COMPILED, "proofs/P.lean": IMPORT})
@@ -539,6 +558,7 @@ def main():
         (reuse_across_builds, (directory / "identity-reuse", odin)),
         (source_edits, (directory / "identity-edits", odin)),
         (integration, (directory / "verify",)),
+        (real_environment, (directory / "real-environment",)),
         (odin_cases, (probe, directory / "odin")),
         (lean_cases, (probe, directory / "lean")),
         (tools_witness, (directory / "witness",)),

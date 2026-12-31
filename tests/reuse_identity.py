@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import shutil
 
-from verify_reuse import ALL, ROOT, RAVEN, Lab, command, expect, replace, require, shown, write
+from verify_reuse import ALL, ROOT, RAVEN, Lab, command, expect, records, replace, require, shown, write
 
 SOURCE_TREES = ("cli", "formal", "ir", "lean-odin", "quint-odin", "reuse", "support",
                 "tests/parity_native/spec")
@@ -141,7 +141,8 @@ def reuse_across_builds(directory, odin):
     lab.setup()
     expect(lab.run(), ALL, set())
     expect(lab.run(), set(), ALL)
-    old = {p.name: p.read_bytes() for p in lab.store.iterdir() if p.is_file()}
+    old = {p.name: p.read_bytes() for p in records(lab)}
+    prior_descriptions = {p.name: p.read_bytes() for p in lab.store.glob("last.*")}
     require(old, "legacy verify wrote no records")
 
     project = directory / "program"
@@ -166,6 +167,9 @@ def reuse_across_builds(directory, odin):
     require(normal_program != legacy_program, "new Raven reused a legacy program")
     require(all((lab.store / name).read_bytes() == data for name, data in old.items()),
             "new Raven disturbed legacy pass records")
+    require(len(prior_descriptions) == len(ALL) and
+            all((lab.store / name).read_bytes() != data for name, data in prior_descriptions.items()),
+            "latest descriptions did not advance to the new passes")
 
     lab.binary = sized
     expect(lab.run(), set(), ALL)

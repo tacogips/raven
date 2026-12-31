@@ -15,6 +15,7 @@ Reuse_Choice :: struct {
 	reusable: bool,
 	reason: string,
 	odin_runtime: string,
+	inputs: string,
 }
 
 Reuse_Tool :: enum {Odin, C, Lean, Quint, Evaluator, Veil, Clang}
@@ -37,34 +38,7 @@ Verify_Reuse :: struct {
 	tools: [Reuse_Tool]Reuse_Tool_Info,
 	cache: reuse.Cache,
 	choices: []Reuse_Choice,
-	run_parts: []bool,
-}
-
-verify_environment :: proc(plan: formal.Plan) -> int {
-	for name in VERIFY_REMOVED_ENV {os.unset_env(name)}
-	for p in plan.parts {
-		if p.kind == .Proof || p.kind == .Definitions || p.kind == .Bindings || (p.kind == .Vectors && p.lean) {
-			return use_mise_lean()
-		}
-	}
-	return 0
-}
-
-reuse_env_name :: proc(name: string) -> bool {
-	if strings.has_prefix(name, "RAVEN_TOOL_") {return false}
-	switch name {
-	case "RAVEN_VERIFY_FRESH", "RAVEN_KEEP_TEST_SCRATCH", "RAVEN_QUINT_KEEP_ALL", "RAVEN_OUTPUT_DIR",
-	     "RAVEN_LEAN_AUDIT_DIR", "RAVEN_AUDIT_RESULTS", "RAVEN_VERIFY_SLOTS",
-	     "RAVEN_VERIFY_SLOT_DIR", "RAVEN_VERIFY_SLOT", "RAVEN_AUDIT_LEAN_PATH",
-	     "RAVEN_BUILD_ROOT", "RAVEN_VEIL_HOME", "RAVEN_VEIL_CACHE_GB", "RAVEN_ODIN_FLAGS", "QUINT_HOME":
-		return false
-	case "SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CPATH", "LIBRARY_PATH", "LANG", "LC_ALL", "TZ":
-		return true
-	}
-	for prefix in ([]string{"RAVEN_", "ODIN_", "LEAN_", "QUINT_", "ELAN_", "DENO_", "NODE_", "DYLD_", "LD_"}) {
-		if strings.has_prefix(name, prefix) {return true}
-	}
-	return false
+	run_parts, restore: []bool,
 }
 
 reuse_query :: proc(path: string, args: ..string) -> (string, bool) {
@@ -300,7 +274,7 @@ step_inputs :: proc(c: ^reuse.Capture, steps: []Step) {
 }
 
 verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int,
-                           choices: []Reuse_Choice) -> Reuse_Choice {
+                           choices: []Reuse_Choice, describe := false) -> Reuse_Choice {
 	part := state.plan.parts[index]
 	if part.kind == .Setup {return {reason = "setup checks the checkout"}}
 	if part.kind == .Tool {return {}}
@@ -313,7 +287,6 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 	if state.system == "" {reuse.give_up(&c, "cannot identify the operating system")}
 	if state.root == "" {reuse.give_up(&c, "cannot identify the project root")}
 	reuse.add_value(&c, "raven-source-v1", string(state.raven_source[:]))
-	for item in state.environment {reuse.add_value(&c, "environment", item)}
 	dirs := make([]string, len(state.plan.parts))
 	dirs[index] = "@self"
 	for need, j in part.after {
@@ -401,7 +374,24 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 			}
 		}
 	}
-	return Reuse_Choice{before = reuse.capture_end(&c), reason = c.reason, odin_runtime = runtime}
+	policy := part_env_policy(part)
+	if policy.mode == .Unclaimed {reuse.give_up(&c, "the environment of this part is not identified")}
+	if !c.failed {
+		keyed, removed, env_alloc_err := part_environment(state.environment, policy, context.allocator)
+		defer delete(keyed)
+		defer delete(removed)
+		if env_alloc_err != nil {reuse.give_up(&c, "cannot allocate environment inputs")}
+		for item in keyed {
+			name, _, value := strings.partition(item, "=")
+			tag, tag_err := strings.concatenate({"environment ", name})
+			if tag_err != nil {reuse.give_up(&c, "cannot allocate environment input name"); break}
+			reuse.add_value(&c, tag, value)
+			delete(tag)
+		}
+	}
+	before := reuse.capture_end(&c)
+	inputs := reuse.capture_describe(&c, before.key, context.allocator) if describe && before.known else ""
+	return Reuse_Choice{before = before, reason = c.reason, odin_runtime = runtime, inputs = inputs}
 }
 
 make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify_Reuse {
@@ -412,6 +402,7 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 		store = reuse.Store{join_path(out.dir, "verify-store/v1")} if out.dir != "" else {},
 		fresh = fresh, cache = cache,
 		choices = make([]Reuse_Choice, len(plan.parts)), run_parts = make([]bool, len(plan.parts)),
+		restore = make([]bool, len(plan.parts)),
 		odin_env = split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)),
 		lean_path = os.get_env_alloc("LEAN_PATH", context.allocator),
 	}
@@ -420,12 +411,7 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 	state.raven_source = raven_source_identity()
 	state.system = verify_system()
 	items, env_err := os.environ(context.allocator)
-	env := make([dynamic]string)
-	for item in items {
-		equal := strings.index_byte(item, '=')
-		if equal > 0 && reuse_env_name(item[:equal]) {append(&env, item)}
-	}
-	state.environment = env[:]
+	state.environment = items
 	if files, err := support.import_files(context.allocator); err == .None {
 		state.trusted_runtime = make([]rule.Digest, len(files))
 		for file, i in files {state.trusted_runtime[i] = reuse.content_digest(string(file.data))}
@@ -455,94 +441,29 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 		if !state.run_parts[i] {continue}
 		for need in part.after {
 			kind := plan.parts[need].kind
-			if kind == .Tool || (part.kind == .Replay && (kind == .Build || kind == .Model)) {
+			if kind == .Tool {
 				state.run_parts[need] = rule.must_run(state.choices[need].reusable, true)
+			} else if part.kind == .Replay && (kind == .Build || kind == .Model) && !state.run_parts[need] {
+				if !state.restore[need] {
+					state.run_parts[need] = rule.must_run(state.choices[need].reusable, !product_held(&state, need))
+					state.restore[need] = !state.run_parts[need]
+				}
 			}
 		}
 	}
 	return state
 }
 
-@(private = "file")
-replay_input_advice :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config, index: int) {
-	part := state.plan.parts[index]
-	if part.kind != .Replay || part.inputs_declared {return}
-	suffix := fmt.aprintf("; list what the replay reads under replays.%s.inputs in raven.json", part.path)
-	if !strings.has_suffix(state.choices[index].reason, suffix) {return}
-	for earlier, i in state.plan.parts[:index] {
-		if earlier.kind == .Replay && earlier.path == part.path && state.run_parts[i] &&
-		   strings.has_suffix(state.choices[i].reason, suffix) {return}
-	}
-
-	fields: [3]Json_Pair
-	count := 0
-	for replay in replays {
-		if replay.path != part.path {continue}
-		for option, field in ([2][]string{replay.models, replay.flags}) {
-			if len(option) == 0 {continue}
-			items, err := make([]Json_Data, len(option))
-			if err != nil {return}
-			for word, i in option {items[i] = word}
-			fields[count] = Json_Pair{"models" if field == 0 else "flags", Json_List(items)}
-			count += 1
-		}
-		break
-	}
-	fields[count] = Json_Pair{"inputs", Json_List(nil)}
-	entries := Json_Dict{{part.path, Json_Dict(fields[:count+1])}}
-	fmt.println("  if it reads only its traces, add (otherwise put its files and directories in the list):")
-	fmt.println(" ", json_dumps(Json_Dict{{"version", Json_Number_Int("1")}, {"replays", entries}}))
-}
-
-reuse_list :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config) {
-	ran, reused := 0, 0
-	for part, i in state.plan.parts {
-		if part.kind == .Tool {continue}
-		label := part_label(state.plan, i)
-		choice := state.choices[i]
-		if !state.run_parts[i] {
-			fmt.printfln("would reuse  %s", label)
-			reused += 1
-			continue
-		}
-		ran += 1
-		reason := "no stored pass for these inputs"
-		if state.fresh {reason = "--fresh"}
-		else if choice.reason != "" {reason = fmt.aprintf("cannot be reused: %s", choice.reason)}
-		else if choice.reusable {reason = "a replay that runs needs it"}
-		fmt.printfln("would run    %s: %s", label, reason)
-		if !state.fresh {replay_input_advice(state, replays, i)}
-	}
-	fmt.printfln("raven verify: %d would run, %d would be reused", ran, reused)
-}
-
-reuse_announcements :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config) -> bool {
-	something_runs := false
-	for part, i in state.plan.parts {
-		if part.kind == .Tool {continue}
-		if !state.run_parts[i] {
-			fmt.printfln("reused  %s", part_label(state.plan, i))
-		} else {
-			something_runs = true
-			if reason := state.choices[i].reason; reason != "" {
-				fmt.printfln("note: %s cannot be reused: %s", part_label(state.plan, i), reason)
-				replay_input_advice(state, replays, i)
-			}
-		}
-	}
-	return something_runs
-}
-
-recapture_part :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, choices: []Reuse_Choice, done: []bool, index: int) {
+recapture_part :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, choices: []Reuse_Choice, done: []bool, index: int, describe := false) {
 	if done[index] {return}
 	done[index] = true
 	for need in state.plan.parts[index].after {
 		if state.plan.parts[need].kind != .Tool {recapture_part(state, cache, choices, done, need)}
 	}
-	choices[index] = verify_part_inputs(state, cache, index, choices)
+	choices[index] = verify_part_inputs(state, cache, index, choices, describe)
 }
 
-verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool) {
+verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool, dir: string) {
 	before := state.choices[index].before
 	if !before.known {return}
 	outcome := rule.outcome_of(i32(code))
@@ -562,15 +483,18 @@ verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool) {
 	choices, choices_err := make([]Reuse_Choice, len(state.plan.parts), context.allocator)
 	done, done_err := make([]bool, len(state.plan.parts), context.allocator)
 	if choices_err != nil || done_err != nil {return}
-	recapture_part(state, &cache, choices, done, index)
+	recapture_part(state, &cache, choices, done, index, describe = true)
 	if !rule.may_store(outcome, before, choices[index].before) {return}
 	record := rule.record_of(outcome, before)
-	pending, begin_err := reuse.store_begin(state.store, record, part_label(state.plan, index), context.allocator)
-	if begin_err != .None || reuse.store_publish(&pending) != .None {
-		reuse.store_discard(&pending)
-		state.write_failed = true
-		return
+	if !product_publish(state, index, dir, record) {
+		pending, begin_err := reuse.store_begin(state.store, record, part_label(state.plan, index), context.allocator)
+		if begin_err != .None || reuse.store_publish(&pending) != .None {
+			reuse.store_discard(&pending)
+			state.write_failed = true
+			return
+		}
 	}
+	reuse.inputs_save(state.store, part_label(state.plan, index), choices[index].inputs, context.allocator)
 	state.wrote = true
 }
 

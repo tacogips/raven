@@ -233,5 +233,8 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 		if remove_regular_record(entry.path, allocator) != .None {outcome = .Io}
 		remaining -= 1
 	}
+	if remaining < len(candidates) {
+		if desc_err := prune_descriptions(s, infos, allocator); desc_err != .None {return desc_err}
+	}
 	return outcome
 }

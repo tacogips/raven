@@ -8,6 +8,7 @@ package main
 // helpers are therefore valid for the whole command and must not be freed individually.
 
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -92,8 +93,18 @@ exit_code_of :: proc(state: os.Process_State) -> int {
 // Environment of this process with KEY=VALUE pairs added or replaced.
 env_with :: proc(extra: []string, removed: []string = nil) -> []string {
 	export_output()
-	current, _ := os.environ(context.allocator)
-	out := make([dynamic]string)
+	current, err := os.environ(context.allocator)
+	if err != nil {out_of_memory()}
+	out, alloc_err := env_merge(current, extra, removed)
+	if alloc_err != nil {out_of_memory()}
+	return out
+}
+
+// lifetime: the command allocator owns the slice and the callers own the entries.
+env_merge :: proc(current, extra, removed: []string) -> ([]string, mem.Allocator_Error) {
+	out, err := make([]string, len(current)+len(extra)+1)
+	if err != nil {return nil, err}
+	count := 0
 	outer: for entry in current {
 		at := strings.index_byte(entry, '=')
 		if at < 0 {continue}
@@ -105,10 +116,11 @@ env_with :: proc(extra: []string, removed: []string = nil) -> []string {
 			name := e[:strings.index_byte(e, '=')]
 			if key == name {continue outer}
 		}
-		append(&out, entry)
+		out[count] = entry
+		count += 1
 	}
-	append(&out, ..extra)
-	return out[:]
+	count += copy(out[count:], extra)
+	return out[:count], nil
 }
 
 // Runs argv[0] with the remaining arguments, inheriting stdio, and returns its exit code

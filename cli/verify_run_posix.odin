@@ -5,6 +5,7 @@ package main
 // this process, awaited with waitpid(-1). Everything lives in the command arena.
 
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -25,6 +26,7 @@ Running :: struct {
 	log:     string,
 	slot:    reuse.Slot,
 	borrowed_slot: bool,
+	environment, removed: []string,
 }
 
 @(private = "file")
@@ -188,7 +190,16 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 		if r.audits != "" && program == r.raven && len(argv) > 1 && argv[1] == "lean" {
 			append(&extra, strings.concatenate({"RAVEN_AUDIT_RESULTS=", r.audits}))
 		}
-		if len(extra) > 0 {desc.env = env_with(extra[:])}
+		if len(extra) > 0 || len(p.removed) > 0 {
+			env_err: mem.Allocator_Error
+			desc.env, env_err = env_merge(p.environment, extra[:], p.removed)
+			if env_err != nil {
+				os.close(null_in)
+				os.close(log)
+				append_log(p.log, "cannot allocate child environment\n")
+				return true, EXIT_FAILURE
+			}
+		}
 		process, start_err := os.process_start(desc)
 		if p.slot.lock != 0 && !reuse.slot_lend(p.slot, false) {
 			append_log(p.log, "cannot reset the verification slot descriptor\n")
@@ -218,7 +229,7 @@ after_step :: proc(r: ^Run, p: ^Running, code: int) -> (done: bool, part_code: i
 			return true, EXIT_FAILURE
 		}
 		found := len(files)
-		if (step.count < 0 && found == 0) || (step.count >= 0 && found != step.count) {
+		if !trace_count_matches(found, step.count) {
 			expected := "at least 1" if step.count < 0 else fmt.aprint(step.count)
 			append_log(p.log, fmt.aprintf("Incomplete trace set: found %d, expected %s\n", found, expected))
 			return true, EXIT_FAILURE
@@ -252,7 +263,7 @@ finish_part :: proc(r: ^Run, p: ^Running, code: int) {
 		cpu_ms = cpu_ms, verdict = verdict}
 	formal.schedule_finish(&r.schedule, p.part, passed)
 	report(r, p.part, passed)
-	verify_after_part(r.reuse_state, p.part, code, r.budget.enforced && verdict == .Slow)
+	verify_after_part(r.reuse_state, p.part, code, r.budget.enforced && verdict == .Slow, r.dirs[p.part])
 }
 
 // Starts parts while the schedule allows it.
@@ -271,6 +282,30 @@ fill :: proc(r: ^Run) {
 		if reserve(&r.running, len(r.running)+1) != nil || !mkdir_p(r.dirs[part]) || !append_log(p.log, "") {
 			finish_part(r, &p, EXIT_FAILURE)
 			continue
+		}
+		policy := start_env_policy(r.plan.parts[part], r.reuse_state.choices[part].before.known)
+		items, err := os.environ(context.allocator)
+		if err != nil {
+			append_log(p.log, "cannot read environment for verification part\n")
+			finish_part(r, &p, EXIT_FAILURE)
+			continue
+		}
+		p.environment = items
+		if policy.mode != .Unclaimed {
+			keyed, removed, alloc_err := part_environment(items, policy, context.allocator)
+			delete(keyed)
+			if alloc_err != nil {
+				append_log(p.log, "cannot filter environment for verification part\n")
+				finish_part(r, &p, EXIT_FAILURE)
+				continue
+			}
+			p.removed = removed
+			if policy.mode == .Declared_Replay && len(removed) > 0 {
+				if !append_log(p.log, fmt.aprintf("raven: declared inputs: the replay does not see %s\n", strings.join(removed, ", "))) {
+					finish_part(r, &p, EXIT_FAILURE)
+					continue
+				}
+			}
 		}
 		p.steps = part_steps(r.plan.parts[part], r.plan, r.dirs, part, r.raven, r.odin_env)
 		done, code := advance(r, &p)

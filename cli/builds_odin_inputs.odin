@@ -16,18 +16,20 @@ Odin_Link_Inputs :: struct {
 	libraries, frameworks, library_dirs, framework_dirs: [dynamic]string,
 }
 
-odin_build_env_key :: proc(name: string) -> bool {
+compile_env_name :: proc(name: string) -> bool {
 	switch name {
 	case "SDKROOT", "DEVELOPER_DIR", "TOOLCHAINS", "MACOSX_DEPLOYMENT_TARGET",
 	     "CPATH", "C_INCLUDE_PATH", "LIBRARY_PATH", "COMPILER_PATH", "GCC_EXEC_PREFIX",
-	     "CCC_OVERRIDE_OPTIONS", "SOURCE_DATE_EPOCH", "ZERO_AR_DATE",
-	     "LANG", "LC_ALL", "LC_CTYPE", "TZ":
+	     "CCC_OVERRIDE_OPTIONS", "SOURCE_DATE_EPOCH", "ZERO_AR_DATE":
 		return true
 	}
-	for prefix in ([]string{"ODIN_", "CLANG_", "LLVM_", "LD_", "DYLD_"}) {
-		if strings.has_prefix(name, prefix) {return true}
-	}
-	return false
+	return strings.has_prefix(name, "CLANG_") || strings.has_prefix(name, "LLVM_")
+}
+
+odin_build_env_key :: proc(name: string) -> bool {
+	return compile_env_name(name) || name == "LANG" || name == "LC_ALL" || name == "LC_CTYPE" ||
+	       name == "TZ" || strings.has_prefix(name, "ODIN_") || strings.has_prefix(name, "LD_") ||
+	       strings.has_prefix(name, "DYLD_")
 }
 
 odin_build_environment :: proc(clang: string, allocator: mem.Allocator) -> []string {

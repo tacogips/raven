@@ -36,7 +36,7 @@ Cache :: struct {
 
 @(private)
 Fact :: struct {
-	tag, value: string,
+	tag, value, group: string,
 	witness: rule.Digest,
 }
 
@@ -47,6 +47,7 @@ Capture :: struct {
 	reason: string,
 	failed: bool,
 	facts: [dynamic]Fact,
+	group: string, // lifetime: add_tree owns this while walking the tree.
 	seen: map[string]bool,
 	trusted_runtime: []rule.Digest,
 	covered: map[string]bool, // lifetime: cache of resolved file facts, owned by the capture.
@@ -74,6 +75,7 @@ capture_destroy :: proc(c: ^Capture) {
 	for fact in c.facts {
 		delete(fact.tag, c.allocator)
 		delete(fact.value, c.allocator)
+		delete(fact.group, c.allocator)
 	}
 	delete(c.facts)
 	delete(c.seen)
@@ -100,7 +102,15 @@ put_fact :: proc(c: ^Capture, tag, value: string, witness: rule.Digest = {}) {
 		give_up(c, "out of memory")
 		return
 	}
-	if _, err := append(&c.facts, Fact{t, v, witness}); err != nil {
+	group, group_err := strings.clone(c.group, c.allocator)
+	if group_err != nil {
+		delete(t, c.allocator)
+		delete(v, c.allocator)
+		give_up(c, "out of memory")
+		return
+	}
+	if _, err := append(&c.facts, Fact{t, v, group, witness}); err != nil {
+		delete(group, c.allocator)
 		delete(t, c.allocator)
 		delete(v, c.allocator)
 		give_up(c, "out of memory")
@@ -280,6 +290,14 @@ walk_tree :: proc(c: ^Capture, path: string, item: Entry, depth: int, tool: bool
 }
 
 add_tree :: proc(c: ^Capture, path: string, required := true, tool := false) {
+	previous := c.group
+	if tool {
+		c.group = cat(c, "tree:", path)
+	}
+	defer {
+		if tool {delete(c.group, c.allocator)}
+		c.group = previous
+	}
 	item := entry_of(c, path, false, tool)
 	if required && item.kind == .Missing {problem_at(c, path, "input does not exist")}
 	walk_tree(c, path, item, 0, tool)

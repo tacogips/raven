@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from check_modes import controls
 from fault_controls import Anchor, gate
 import tempfile
 import time
@@ -36,7 +37,9 @@ BUILD = {"build r"}
 REPLAY_MODEL = {"replay r (specs/m.qnt)"}
 REPLAY_TRACE = {"replay r (1 checked-in trace)"}
 MODEL_M = {"model specs/m.qnt"}
-BOTH = BUILD | REPLAY_MODEL | REPLAY_TRACE | MODEL_M
+REPLAYS = REPLAY_MODEL | REPLAY_TRACE
+BUILD_REPLAYS = BUILD | REPLAYS
+BOTH = BUILD_REPLAYS | MODEL_M
 LEAN = {"definitions proofs/L.lean", "proof proofs/P.lean", "proof proofs/Q.lean"}
 Q = {"proof proofs/Q.lean"}
 P = {"proof proofs/P.lean"}
@@ -61,6 +64,20 @@ if args[:1] in (["--version"], ["version"], ["root"], ["--show-sdk-path"]):
     else:
         print(Path(os.environ["FAKE_CONTROL"], name + ".version").read_text())
     sys.exit(0)
+if "FAKE_CONTROL" in os.environ and not (name == "quint" and len(args) > 1 and Path(args[1]).name == "warm.qnt"):
+    checked = {"LANG", "LC_ALL", "TZ", "SDKROOT", "NODE_OPTIONS", "NODE_EXTRA_CA_CERTS",
+               "ODIN_CHECK_CONTROLS", "LEAN_NAT_MAX_SIZE", "QUINT_RETRY_NONDET_SMALLER_THAN", "MY_SECRET"}
+    environment = {key: value if key in checked else None for key, value in os.environ.items()}
+    with open(Path(os.environ["FAKE_CONTROL"], "environment.log"), "a") as log:
+        log.write(json.dumps({"tool": name, "env": environment}) + "\n")
+if name == "runner" and "FAKE_CONTROL" in os.environ:
+    import hashlib
+    control = Path(os.environ["FAKE_CONTROL"])
+    with open(control / "traces.log", "a") as log:
+        log.write(json.dumps([(Path(arg).name, hashlib.sha256(Path(arg).read_bytes()).hexdigest())
+                              for arg in args]) + "\n")
+    if (control / "runner-fails").exists():
+        sys.exit(1)
 if name == "lean" and any(Path(a).name == "Q.lean" for a in args) and "-o" not in args:
     control = Path(os.environ["FAKE_CONTROL"])
     if (control / "hold").exists():
@@ -189,15 +206,15 @@ def u2(lab):
     write(lab.project / "raven.json", json.dumps(lab.config(), indent=4))
     check(set())
     cases = [
-        ("specs/base.qnt", {"model specs/base.qnt"} | MODEL_M | REPLAY_MODEL | BUILD),
-        ("specs/m.qnt", MODEL_M | REPLAY_MODEL | BUILD),
+        ("specs/base.qnt", {"model specs/base.qnt"} | MODEL_M | REPLAY_MODEL),
+        ("specs/m.qnt", MODEL_M | REPLAY_MODEL),
         ("specs/other.qnt", {"model specs/other.qnt"}),
         ("proofs/L.lean", LEAN-Q),
-        ("r/saved.itf.json", REPLAY_TRACE | BUILD),
-        ("r/table.txt", BOTH), ("vendor/v/v.odin", BOTH), ("vendor/v/libv.a", BOTH),
-        ("vendor/v/w.odin", BOTH), ("@odin", BOTH), ("@quint", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL | BUILD),
-        ("@core", BOTH), ("@evaluator", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL | BUILD),
-        ("@lean-version", LEAN), ("@odin-version", BOTH),
+        ("r/saved.itf.json", REPLAY_TRACE),
+        ("r/table.txt", BUILD_REPLAYS), ("vendor/v/v.odin", BUILD_REPLAYS), ("vendor/v/libv.a", BUILD_REPLAYS),
+        ("vendor/v/w.odin", BUILD_REPLAYS), ("@odin", BUILD_REPLAYS), ("@quint", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL),
+        ("@core", BUILD_REPLAYS), ("@evaluator", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL),
+        ("@lean-version", LEAN), ("@odin-version", BUILD_REPLAYS),
     ]
     for name, want in cases:
         special = {
@@ -225,8 +242,8 @@ def u2(lab):
         lab.config(lambda cfg: cfg.setdefault("models", {}).setdefault("specs/other.qnt", {}).update({key: number}))
         check({"model specs/other.qnt"})
     lab.config(lambda cfg: cfg["replays"]["r"].update(flags=["-define:SMALL=true"]))
-    check(BOTH)
-    check(BOTH, {"RAVEN_ODIN_FLAGS": "-define:BASE=1"})
+    check(BUILD_REPLAYS)
+    check(BUILD_REPLAYS, {"RAVEN_ODIN_FLAGS": "-define:BASE=1"})
 
 
 def records(lab):
@@ -262,17 +279,17 @@ def u5(lab):
     write(runner, source.replace('#load("table.txt")', "#load(NAME)"))
     for _ in range(2):
         result = lab.run()
-        expect(result, BOTH, ALL-BOTH)
+        expect(result, BUILD_REPLAYS, ALL-BUILD_REPLAYS)
         require("cannot resolve Odin load" in result.stdout, shown(result))
     write(runner, source)
     for _ in range(2):
         result = lab.run(env={"RAVEN_ODIN_FLAGS": "-extra-linker-flags:-lx"})
-        expect(result, BOTH, ALL-BOTH)
+        expect(result, BUILD_REPLAYS, ALL-BUILD_REPLAYS)
         require("cannot identify inputs of Odin flag" in result.stdout, shown(result))
     write(runner, source + '\n@(extra_linker_flags="-lc") foreign import c "system:c"\n')
     for _ in range(2):
         result = lab.run()
-        expect(result, BOTH, ALL-BOTH)
+        expect(result, BUILD_REPLAYS, ALL-BUILD_REPLAYS)
         require("cannot resolve Odin extra_linker_flags" in result.stdout, shown(result))
     write(runner, source)
     proof = lab.project / "proofs/Q.lean"
@@ -289,14 +306,13 @@ def u5(lab):
         require("Lean uses IO" in result.stdout, shown(result))
     for _ in range(2):
         result = lab.run(env={"LEAN_PATH": ". lean"})
-        # The environment is part of every key, so the first such run also
-        # repopulates the non-Lean records.
+        expect(result, LEAN, ALL-LEAN)
         require("LEAN_PATH is set" in result.stdout, shown(result))
     lab.config(lambda cfg: cfg["replays"]["r"].pop("inputs"))
     write(runner, source.replace("package main", 'package main\nimport "core:sys/posix"'))
-    for _ in range(2):
+    for ran in (BUILD_REPLAYS | Q, REPLAYS | Q):
         result = lab.run()
-        expect(result, BOTH | Q, ALL-(BOTH | Q))
+        expect(result, ran, ALL-ran)
         require("list what the replay reads" in result.stdout, shown(result))
     lab.config(lambda cfg: cfg.setdefault("models", {}).update({
         "specs/other.qnt": {"verify": ["safe"], "engine": {"name": "tlc", "reason": "test"}}}))
@@ -309,9 +325,9 @@ def u6(lab):
     fixture = lab.project / "r/fixtures/f"
     write(fixture, "a")
     lab.config(lambda cfg: cfg["replays"]["r"].update(inputs=["r/fixtures"]))
-    expect(lab.run(), BOTH, ALL-BOTH)
+    expect(lab.run(), REPLAYS, ALL-REPLAYS)
     write(fixture, "b")
-    expect(lab.run(), BOTH, ALL-BOTH)
+    expect(lab.run(), REPLAYS, ALL-REPLAYS)
     expect(lab.run(), set(), ALL)
 
 
@@ -474,16 +490,178 @@ def u16(lab):
     expect(lab.run(), set(), ALL)
     for path in paths:
         write(path, "after")
-        expect(lab.run(), BOTH, ALL-BOTH)
+        expect(lab.run(), BUILD_REPLAYS, ALL-BUILD_REPLAYS)
         expect(lab.run(), set(), ALL)
     lab.config(lambda cfg: cfg["replays"]["r"].pop("flags"))
     for _ in range(2):
         result = lab.run()
-        expect(result, BOTH, ALL-BOTH)
+        expect(result, BUILD_REPLAYS, ALL-BUILD_REPLAYS)
         require("unknown Odin collection lib" in result.stdout, shown(result))
 
 
-CASES = (u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16)
+SHELL = {"NODE_OPTIONS": "--trace-warnings", "ODIN_CHECK_CONTROLS": "1", "LANG": "ja_JP.UTF-8",
+         "NODE_EXTRA_CA_CERTS": "/c.pem", "LC_ALL": "ja_JP.UTF-8", "TZ": "Asia/Tokyo"}
+QUINT_ENV = "QUINT_RETRY_NONDET_SMALLER_THAN"
+LEAN_ENV = "LEAN_NAT_MAX_SIZE"
+MODELS = {part for part in ALL if part.startswith("model ")}
+CHILD_ENV = dict(SHELL, SDKROOT="/other", LEAN_NAT_MAX_SIZE="1",
+                 QUINT_RETRY_NONDET_SMALLER_THAN="1", MY_SECRET="secret-fixture-value")
+
+
+def u17(lab):
+    start(lab)
+    for env in [{key: value} for key, value in SHELL.items()] + [SHELL]:
+        expect(lab.run(env=env), set(), ALL)
+    for env, ran in [({"SDKROOT": "/other"}, BUILD_REPLAYS), ({LEAN_ENV: "1"}, LEAN),
+                     ({QUINT_ENV: "1"}, MODELS | REPLAY_MODEL), ({"LD_X": "1"}, ALL)]:
+        expect(lab.run(env=env), ran, ALL-ran)
+
+
+def u18(lab):
+    lab.setup()
+    envlog = lab.control / "environment.log"
+
+    def children():
+        rows = [json.loads(line) for line in envlog.read_text().splitlines()]
+        return [(row["tool"], row["env"]) for row in rows]
+
+    def fresh():
+        envlog.unlink(missing_ok=True)
+        expect(lab.run("--fresh", env=dict(CHILD_ENV, RAVEN_KEEP_TEST_SCRATCH="1")), ALL, set())
+        rows = children()
+        require({"lean", "quint", "odin", "runner"} <= {tool for tool, _ in rows}, str(rows))
+        return rows
+
+    rows = fresh()
+    removed = {"NODE_OPTIONS", "NODE_EXTRA_CA_CERTS", "ODIN_CHECK_CONTROLS"}
+    for tool, env in rows:
+        require(not removed.intersection(env), f"unexpected child environment for {tool}")
+        if tool in ("lean", "quint"):
+            require("SDKROOT" not in env, tool)
+        if tool == "runner":
+            require(not {"MY_SECRET", "RAVEN_BUILD_ROOT"}.intersection(env), "declared replay environment")
+        require((env.get("LANG"), env.get("LC_ALL"), env.get("TZ")) == ("C.UTF-8", "C.UTF-8", "UTC"), tool)
+    logs = [path.read_text() for path in lab.output.glob("verify.*/*/log.txt")]
+    required = [log for log in logs if "the replay does not see" in log]
+    require(len(required) == 2 and all("MY_SECRET" in log and CHILD_ENV["MY_SECRET"] not in log for log in required),
+            str(required))
+
+    runner = lab.project / "r/main.odin"
+    lab.config(lambda cfg: cfg["replays"]["r"].pop("inputs"))
+    fields = {"SDKROOT", "NODE_OPTIONS", "ODIN_CHECK_CONTROLS", LEAN_ENV, QUINT_ENV}
+    write(runner, 'package main\nimport "core:sys/posix"\nmain :: proc() {}\n')
+    for tool, env in fresh():
+        if tool == "runner":
+            require(all(env.get(k) == CHILD_ENV[k] for k in fields | {"MY_SECRET"}), "unclaimed replay environment")
+
+    write(runner, 'package main\nimport "../quint-odin"\nmain :: proc() {}\n')
+    for tool, env in fresh():
+        if tool == "runner":
+            require(env.get("MY_SECRET") == CHILD_ENV["MY_SECRET"] and not fields.intersection(env),
+                    "claimed replay environment")
+    expect(lab.run(env=CHILD_ENV), set(), ALL)
+    expect(lab.run(env=dict(CHILD_ENV, NODE_OPTIONS="--no-warnings")), set(), ALL)
+
+
+def u19(lab):
+    start(lab)
+
+    def listed(label, env=None):
+        result = lab.run("--list", env=env)
+        prefix = f"would run    {label}: "
+        return next((line[len(prefix):] for line in result.stdout.splitlines() if line.startswith(prefix)), "")
+
+    def changed(label, name, env=None):
+        line = listed(label, env)
+        require("changed since the last pass: " + name in line, line)
+
+    changed("build r", "environment SDKROOT", {"SDKROOT": "/other"})
+    write(lab.project / "proofs/L.lean", "def n : Nat := 1\n")
+    changed("definitions proofs/L.lean", "proofs/L.lean")
+    changed("proof proofs/P.lean", "proofs/L.lean")
+    lab.config(lambda cfg: cfg.update(models={"specs/other.qnt": {"samples": 19}}))
+    changed("model specs/other.qnt", "its command")
+    for i in range(5):
+        write(lab.project / f"r/file{i}.odin", "package main\n")
+    changed("build r", "r/file0.odin, r/file1.odin, r/file2.odin and 2 more")
+    description = lab.store / ("last." + hashlib.sha256(b"build r").hexdigest())
+    record = lab.store / description.read_text().splitlines()[1][4:]
+    raw = description.read_bytes()
+    record.unlink()
+    old_text = "no stored pass for these inputs"
+    require(listed("build r") == old_text, "last description refers to a missing pass")
+    description.write_bytes(raw[:-1])
+    require(listed("build r") == old_text, "truncated description")
+    description.unlink()
+    require(listed("build r") == old_text, "missing description")
+
+    lab.run(env={"LEAN_X": "hunter2"})
+    result = lab.run("--list", env={"LEAN_X": "changed"})
+    require("changed since the last pass: environment LEAN_X" in result.stdout, shown(result))
+    require("hunter2" not in shown(result) and all(b"hunter2" not in path.read_bytes()
+            for path in lab.store.iterdir() if path.is_file()), "environment value stored or printed")
+
+
+def u20(lab):
+    lab.setup()
+    lab.config(lambda cfg: cfg["replays"]["r"].pop("inputs"))
+    source = lab.project / "r/main.odin"
+    write(source, 'package main\nimport "core:sys/posix"\nmain :: proc() {}\n')
+    write(lab.project / "specs/m.qnt", model("m", '  import base.* from "./base"\n  run one = init\n'))
+    trace_log = lab.control / "traces.log"
+
+    def run(ran):
+        trace_log.unlink(missing_ok=True)
+        expect(lab.run(), ran, ALL-ran)
+        traces = [json.loads(line) for line in trace_log.read_text().splitlines()]
+        require(len(traces) == 2, str(traces))
+        return sorted(traces, key=lambda row: row[0][0])
+
+    expected = run(ALL)
+    require(any(name == "one.itf.json" for row in expected for name, _ in row), "named run trace missing")
+    for _ in range(2):
+        require(run(REPLAYS) == expected, "restored traces differ from the first run")
+
+    snapshot = {p: p.read_bytes() for p in lab.output.rglob("*") if p.is_file()}
+    listed = lab.run("--list")
+    require(labels(listed.stdout, r"^would reuse +(.+)$") == ALL-REPLAYS, shown(listed))
+    require(snapshot == {p: p.read_bytes() for p in lab.output.rglob("*") if p.is_file()}, "list wrote output")
+
+    for label, name in (("model specs/m.qnt", "traces"), ("build r", "runner")):
+        record = record_for(lab, label).read_text()
+        digest = next(line.split()[1] for line in record.splitlines() if line.startswith("program "))
+        product = lab.store / "objects" / digest / name
+        good = product.read_bytes()
+        if name == "traces":
+            bad = good.replace(b'"#bigint": "1"', b'"#bigint": "2"', 1)
+        else:
+            bad = good[:-1] + bytes([good[-1] ^ 1])
+        require(bad != good and len(bad) == len(good), "same-size corruption was not applied")
+        for damaged in (bad, None, good[:len(good)//2]):
+            product.chmod(0o700)
+            if damaged is None:
+                product.unlink()
+            else:
+                product.write_bytes(damaged)
+            try:
+                rebuilt = run(REPLAYS | {label})
+            except Exception as err:
+                raise AssertionError(f"{label} did not rerun with its replays after product damage: {err}") from err
+            require(rebuilt == expected, f"rebuilt {name} changed the replay inputs")
+            require(run(REPLAYS) == expected, f"restored {name} changed the replay inputs")
+
+    (lab.control / "runner-fails").touch()
+    result = lab.run(code=1)
+    expect(result, set(), ALL-REPLAYS, REPLAYS)
+    directories = list(lab.output.glob("verify.*"))
+    require(len(directories) == 1, str(directories))
+    remaining = directories[0]
+    require(len(list(remaining.glob("*/runner"))) == 1 and list(remaining.glob("*/random/*.itf.json")),
+            "a failed replay lost its restored dependencies")
+    require(len(list(remaining.iterdir())) == 4, str(list(remaining.iterdir())))
+
+
+CASES = (u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20)
 
 
 def real_environment(directory):
@@ -709,6 +887,17 @@ def native_mutant(directory, odin, traces, env, mutant):
 
 INPUT_EDITS = {'M5': ('reuse/odin_walk.odin', 'odin_source(c, path, dependency, walk, depth+1)', '// Mutant: do not follow imported packages.'), 'M7': ('specs/verify_reuse.qnt', ' and changed(r) == 0', ''), 'M8': ('cli/verify_reuse.odin', 'reuse.add_value(c, fmt.aprintf("odin-flag.%d", i), word)', '_ = word\n\t\t\t_ = i')}
 
+INPUT_EDITS.update({
+    "M9": ("cli/verify_run_posix.odin", "env_merge(p.environment, extra[:], p.removed)",
+           "env_merge(p.environment, extra[:], nil)"),
+    "M10": ("cli/verify_environment.odin", "return .Key if .Compile in policy.groups else .Remove",
+            "return .Remove"),
+    "M11": ("reuse/described.odin", "if !old_ok || !inputs_live(s, key, allocator)",
+            "_ = key\n\tif !old_ok"),
+    "M12": ("reuse/program.odin", "named, program_product(lock, name))",
+            "named, rule.Product{named.digest, program_product(lock, name).size})"),
+})
+
 
 def input_mutant(directory, odin, env, name):
     tree = mutation_tree(directory, name, ("cli", "ir", "support", "formal", "reuse", "quint-odin",
@@ -726,13 +915,26 @@ def input_mutant(directory, odin, env, name):
         binary = native_build(directory, odin, tree / "tests/verify_reuse/closure", name+"-closure")
         result = command([binary, ROOT / "tests/verify_schedule/replay"], ROOT, env, directory)
         require(not any("/formal/" in p for p in result.stdout.splitlines()), shown(result))
-    else:
+    elif name == "M8":
         try:
             u15(lab)
         except Exception as err:
             require("expected" in str(err) and "got (set()" in str(err), str(err))
         else:
             raise AssertionError("M8 survived")
+    else:
+        case, diagnostic = {
+            "M9": (u18, "unexpected child environment"),
+            "M10": (u17, "got (set()"),
+            "M11": (u19, "last description refers to a missing pass"),
+            "M12": (u20, "model specs/m.qnt did not rerun with its replays after product damage"),
+        }[name]
+        try:
+            case(lab)
+        except Exception as err:
+            require(diagnostic in str(err), str(err))
+        else:
+            raise AssertionError(f"{name} survived")
     print(f"{name} rejected", flush=True)
 
 
@@ -751,7 +953,7 @@ def mutations(directory, odin, replay_info, selected=None):
         pending = [pool.submit(native_mutant, directory, odin, traces, env, mutant)
                    for mutant in NATIVE_MUTANTS if selected is None or mutant[0] in selected]
         pending.extend(pool.submit(input_mutant, directory, odin, env, name)
-                       for name in ("M5", "M8") if selected is None or name in selected)
+                       for name in ("M5", "M8", "M9", "M10", "M11", "M12") if selected is None or name in selected)
         if selected is None or "M7" in selected:
             pending.append(pool.submit(model_mutant, directory, env))
         for result in pending:
@@ -786,6 +988,7 @@ def main():
     source_names = {entry[0] for entry in NATIVE_MUTANTS} | INPUT_EDITS.keys()
     requested = set(word.upper() for word in args.cases)
     if requested and (requested == {"MUTANTS"} or requested <= source_names):
+        require(controls(), "set ODIN_CHECK_CONTROLS=1 to run source controls")
         if not args.shared_baseline:
             unit_and_proof(directory, odin)
         mutations(directory, odin, run_model(directory, odin), None if requested == {"MUTANTS"} else requested)

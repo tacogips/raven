@@ -255,7 +255,7 @@ clean_run :: proc(plan: formal.Plan, dir: string, results: []Part_Result) -> boo
 	}
 	ok := true
 	for r, i in results {
-		if r.reused || r.state != .Passed || needed[i] {continue}
+		if r.state != .Passed || needed[i] {continue}
 		path := part_directory(dir, plan, i)
 		if os.is_directory(path) && os.remove_all(path) != nil {
 			fail(EXIT_FAILURE, "cannot remove %s", path)
@@ -278,14 +278,19 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	state := make_verify_reuse(plan, out, fresh)
 	dir := ""
 	results: []Part_Result
-	if reuse_announcements(&state, project.config.replays) {
+	if reuse_runs(&state) {
 		var_err: os.Error
 		dir, var_err = os.make_directory_temp(out.dir, "verify.", context.allocator)
 		if var_err != nil {return fail(EXIT_FAILURE, "cannot create a run directory under %s: %v", shown_path(out, out.dir), var_err)}
+		if !restore_products(&state, dir) {
+			return fail(EXIT_FAILURE, "cannot prepare restored replay inputs in %s", dir)
+		}
+		reuse_announcements(&state, project.config.replays)
 		completed: bool
 		results, completed = run_plan(plan, project.config.time, dir, jobs, &state, slot_count, inherited_slot)
 		if !completed {reuse_finish(&state); return EXIT_FAILURE}
 	} else {
+		reuse_announcements(&state, project.config.replays)
 		results = make([]Part_Result, len(plan.parts))
 		for _, i in results {
 			results[i] = Part_Result{state = .Passed, reused = plan.parts[i].kind != .Tool}

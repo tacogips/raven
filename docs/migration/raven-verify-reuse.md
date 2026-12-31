@@ -238,14 +238,7 @@ is not noticed. `--fresh` covers that.
 
 ### 4.5 Environment
 
-Name and value of every variable whose name starts with `RAVEN_`, `ODIN_`, `LEAN_`, `QUINT_`, `ELAN_`, `DENO_`, `NODE_`, `DYLD_`
-or `LD_`, and of `SDKROOT`, `DEVELOPER_DIR`, `MACOSX_DEPLOYMENT_TARGET`, `CPATH`, `LIBRARY_PATH`, `LANG`, `LC_ALL`, `TZ`.
-Left out because they name places or control Raven itself: `VERIFY_REMOVED_ENV`, `RAVEN_VERIFY_FRESH`,
-`RAVEN_KEEP_TEST_SCRATCH`, `RAVEN_QUINT_KEEP_ALL`, `RAVEN_OUTPUT_DIR`, `RAVEN_BUILD_ROOT`, `RAVEN_VEIL_HOME`,
-`RAVEN_VEIL_CACHE_GB`, and `RAVEN_TOOL_*` with `QUINT_HOME`, whose content is identified in 4.4.
-Also left out: `RAVEN_ODIN_FLAGS`. It is not without effect, but it affects only the parts that start Odin on project code, and
-4.2 puts it into their keys. In this list it would make every proof and model run again. The two rules belong together: do not
-leave it out here without the facts of 4.2.
+The part-specific environment policy and storage of replay products are described in [raven-env.md](raven-env.md).
 
 ### 4.6 Reasons
 
@@ -572,8 +565,9 @@ and add to its step 2: `If .raven or the output directory is cached between CI j
 
 ## 13. Left open
 
+The request to store runners and traces was completed in [raven-env.md](raven-env.md).
+
 - Checks with TLC and Apalache always run (4.2).
-- The runner and the traces are not stored, so a change of one checked-in trace builds the runner again.
 - Two checkouts do not share records: the key contains the root path.
 - The starter steps, `raven lean prove`, `raven quint verify` and the other single commands do not use the store.
 - The limits of 4.4: Lean, Veil and system libraries are identified by version and not by every file.

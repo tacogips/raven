@@ -198,9 +198,23 @@ It builds without optimization. Project mode needs POSIX.
 Raven reuses passes when a part’s source, transitive inputs, options, relevant
 environment and tool identities match a stored pass. The summary reports how
 many parts ran and how many were reused. Use `--list` to see which parts would
-run and why. Use `--fresh` or `RAVEN_VERIFY_FRESH=1` to run every part. Release
-checks and hosted CI use fresh runs. You can safely delete `verify-store/v1`
-from the checkout’s Raven output directory.
+run and which inputs differ from the latest stored pass. Use `--fresh` or
+`RAVEN_VERIFY_FRESH=1` to run every part. Release checks and hosted CI use
+fresh runs. You can safely delete `verify-store/v1` from the checkout’s
+Raven output directory.
+
+Compiler settings such as `SDKROOT`, `CPATH`, and `ODIN_ROOT` affect keys
+for parts that compile or link. `LEAN_*` and `ELAN_*` affect Lean parts.
+`QUINT_*` affects Quint parts, with the evaluator identified by its files.
+Loader settings such as `DYLD_*` and `LD_*` affect all reusable parts.
+Verify sets `LANG` and `LC_ALL` to `C.UTF-8` and `TZ` to `UTC`.
+It removes `NODE_*`, `DENO_*`, and unrelated `ODIN_*` settings from
+reusable tools and replays.
+
+A replay can run using traces and a runner restored from earlier passes.
+The pass store checks the size and digest before restoring either product.
+If a product cannot be restored, its model or build runs again. Stored
+products have a 512 MiB per-checkout limit and a 64 MiB per-product limit.
 
 Both stores key on the sources and behavior settings embedded when Raven was
 built. Rebuilding or moving Raven, or selecting a different optimization level
@@ -224,6 +238,9 @@ Setup, Java model checks and parts with uncertain inputs run every time. For a
 replay that reads files, set `replays.PATH.inputs` to the files or directories
 it reads, relative to the project. Use `[]` if it only reads its traces. When
 a replay needs this declaration, Raven prints JSON with its existing model and flag settings.
+A declared replay receives the fixed locale, process basics (`PATH`, `HOME`,
+`USER`, `LOGNAME`, and `TMPDIR`), loader settings, and the Raven settings
+included in its key. Its log lists the names withheld from the child.
 Raven trusts Lean, Veil and system library identities. Use a fresh run after editing
 installed libraries in place without changing their identities.
 

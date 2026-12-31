@@ -13,7 +13,7 @@ by the SHA-256 of its name and bytes. A **caller** is one running `raven builds 
 
 | Gap | Where | Evidence |
 | --- | --- | --- |
-| Raven stores passes, never a program. A replay whose build is unchanged still compiles it | `must_run` `reuse/rule/rule.odin:66`; `make_verify_reuse` `cli/verify_reuse.odin:434`; "The runner and the traces are not stored" `raven-verify-reuse.md` section 13 | read |
+| Raven stores passes, never a program. A replay whose build is unchanged still compiles it | `must_run` `reuse/rule/rule.odin:66`; `make_verify_reuse` `cli/verify_reuse.odin:434`; `raven-verify-reuse.md` section 13 | read at the base commit. Project replay products now use the verification store described in [raven-env.md](raven-env.md). |
 | No command compiles a package for a caller. `raven builds` only manages directories | `dispatch` `cli/main.odin:393`, `BUILDS_USAGE` `cli/main.odin:39` | read |
 | A record cannot name a product | `parse_record` `reuse/store.odin:57`, `store_begin` `reuse/store.odin:99` | read |
 | The store removes the oldest record without asking whether somebody uses it. That is right for a record, not for a program | `store_prune` `reuse/store.odin:157` | read |

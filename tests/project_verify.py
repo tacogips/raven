@@ -94,7 +94,15 @@ if name == "odin":
     for a in args:
         if a.startswith("-out:"):
             out = a[5:]
-            shutil.copyfile(os.path.abspath(__file__), out)
+            with open(__file__) as source:
+                shebang = source.readline()
+                body = source.read()
+            fixture = {key: os.environ[key] for key in ("FAKE_LOG", "FAKE_CFG", "FAKE_CONTROL") if key in os.environ}
+            with open(out, "w") as runner:
+                runner.write(shebang + "import os\n")
+                for key, value in fixture.items():
+                    runner.write(f"os.environ.setdefault({key!r}, {value!r})\n")
+                runner.write(body)
             os.chmod(out, 0o755)
     sys.exit(0)
 if name == "quint":
