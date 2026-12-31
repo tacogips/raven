@@ -1,5 +1,7 @@
 package reuse
 
+import "core:compress"
+import "core:compress/deflate"
 import "core:mem"
 import "core:strconv"
 import "core:strings"
@@ -28,20 +30,30 @@ bundle_number :: proc(text: string) -> (u64, bool) {
 	return strconv.parse_u64(text, 10)
 }
 
-// lifetime: the returned bytes belong to allocator. The input files are borrowed.
-bundle_encode :: proc(files: []Bundle_File, allocator: mem.Allocator, limit := max(int)) -> ([]byte, mem.Allocator_Error) {
+// lifetime: the returned bytes belong to allocator. Files and too_large borrow caller storage.
+bundle_encode :: proc(files: []Bundle_File, allocator: mem.Allocator, limit := max(int), too_large: ^bool = nil) -> ([]byte, mem.Allocator_Error) {
 	digits: [32]byte
 	count, _ := strconv.write_int(digits[:], i64(len(files)), 10)
 	size := len(BUNDLE_HEADER) + len(count) + 1
-	if size > limit {return nil, .Invalid_Argument}
+	if too_large != nil {too_large^ = false}
+	if size > limit {
+		if too_large != nil {too_large^ = true}
+		return nil, .Invalid_Argument
+	}
 	previous := ""
 	for file in files {
 		if !bundle_name(file.name) || file.name <= previous {return nil, .Invalid_Argument}
 		number, _ := strconv.write_int(digits[:], i64(len(file.data)), 10)
 		header := len(number) + 2
-		if header > limit-size || len(file.name) > limit-size-header {return nil, .Invalid_Argument}
+		if header > limit-size || len(file.name) > limit-size-header {
+			if too_large != nil {too_large^ = true}
+			return nil, .Invalid_Argument
+		}
 		size += header + len(file.name)
-		if len(file.data) > limit-size {return nil, .Invalid_Argument}
+		if len(file.data) > limit-size {
+			if too_large != nil {too_large^ = true}
+			return nil, .Invalid_Argument
+		}
 		size += len(file.data)
 		previous = file.name
 	}
@@ -91,4 +103,31 @@ bundle_decode :: proc(bytes: []byte, allocator: mem.Allocator) -> ([]Bundle_File
 	if text != "" {return nil, false}
 	accepted = true
 	return files, true
+}
+
+Pack_Result :: enum {Failed, Too_Large, Done}
+
+// lifetime: the caller owns and deletes the returned array, which is nil unless Done.
+bundle_pack :: proc(bundle: []byte, limit: int, allocator: mem.Allocator) -> ([dynamic]byte, Pack_Result) {
+	if limit <= 0 {return nil, .Failed}
+	out: [dynamic]byte
+	out.allocator = allocator
+	err := deflate.compress_zlib_to_dynamic(&out, bundle, .Level_1, {max_output_size = limit}, allocator)
+	if err != nil {
+		delete(out)
+		return nil, .Too_Large if err == compress.General_Error.Output_Too_Short else .Failed
+	}
+	return out, .Done
+}
+
+// lifetime: the caller owns and deletes the returned array, which is nil on failure.
+bundle_unpack :: proc(packed: []byte, limit: int, allocator: mem.Allocator) -> ([dynamic]byte, bool) {
+	if limit <= 0 || len(packed) == 0 {return nil, false}
+	out: [dynamic]byte
+	out.allocator = allocator
+	if deflate.decompress_zlib_from_bytes(&out, packed, -1, {max_output_size = limit}, allocator) != nil {
+		delete(out)
+		return nil, false
+	}
+	return out, true
 }

@@ -24,6 +24,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from check_modes import controls
 from fault_controls import Anchor, gate
 import tempfile
 import traceback
@@ -74,7 +75,7 @@ def overlap(gate):
         return
     open(os.path.join(inside, me), "w").close()
     jobs, total = cfg["overlap"]["jobs"], cfg["overlap"]["total"]
-    deadline = time.time() + 600
+    deadline = time.time() + cfg["overlap"].get("wait", 600)
     while not os.path.exists(os.path.join(free, me)):
         waiting = [n for n in os.listdir(inside) if not os.path.exists(os.path.join(done, n))]
         with open(os.path.join(base, "seen." + me), "a") as f:
@@ -562,16 +563,24 @@ def p5(lab: Lab) -> None:
 
 
 def p6(lab: Lab) -> None:
-    for jobs in (1, 3, 5):
-        project = lab.project(f"p6 {jobs}")
+    for requested, jobs, slots in ((1, 1, None), (3, 3, None), (5, 5, None), (None, 6, 6), (2, 2, 6)):
+        project = lab.project(f"p6 {requested} slots {slots}")
         files(project, {f"proofs/P{i:02}.lean": PROOF for i in range(12)})
         base = project.parent / "overlap"
         for name in ("inside", "done", "free"):
             (base / name).mkdir(parents=True)
-        r = lab.fake_run(["verify", "--jobs", str(jobs), "."], project, {"overlap": {"jobs": jobs, "total": 12}}, {"FAKE_OVERLAP": str(base)})
-        require(r.returncode == 0 and "12 passed" in r.stdout, shown(r))
+        argv = ["verify", *(["--jobs", str(requested)] if requested else []), "."]
+        env = {"FAKE_OVERLAP": str(base)}
+        if slots:
+            env["RAVEN_VERIFY_SLOTS"] = str(slots)
+        settings = {"jobs": jobs, "total": 12, "wait": 120}
+        r = lab.fake_run(argv, project, {"overlap": settings}, env)
+        if r.returncode != 0:
+            details = "\n".join(logs(project, r).values())
+            raise Failed(f"--jobs {requested}, slots {slots}\n{shown(r)}\n{details}")
+        require("12 passed" in r.stdout, shown(r))
         seen = [int(v) for f in base.glob("seen.*") for v in f.read_text().split()]
-        require(max(seen) == jobs, f"--jobs {jobs}: at most {max(seen)} overlapped")
+        require(max(seen) == jobs, f"--jobs {requested}: at most {max(seen)} overlapped")
 
 
 def goes_on_project(lab: Lab, name: str) -> Path:
@@ -1507,6 +1516,7 @@ SOURCE_EDITS = {
     'M4': ('cli/lean.odin', 'if same_bindings_text(checked_in, out, basename(bindings), generated) {return 0}', 'if true {return 0}'),
     'M5': ('cli/verify.odin', 'if failed > 0 || blocked > 0 || ', 'if results[len(results) - 1].state == .Failed || '),
     'M7': ('cli/verify_run_posix.odin', 'if empty {', 'if false && empty {'),
+    'M9': ('cli/verify.odin', 'clamp(pool, 1, 64)', 'clamp(pool, 1, 4)'),
     'M8': ('formal/replay.odin', 'if s.kind == .Manifest && path_dir(s.path) == dir', 'if false && path_dir(s.path) == dir'),
 }
 
@@ -1554,6 +1564,17 @@ def m8(lab: Lab) -> None:
     require(r.returncode != 0 and "f4_discovery" in r.stdout + r.stderr, shown(r))
 
 
+def m9(lab: Lab) -> None:
+    tree = mutant_tree(lab, "m9", *SOURCE_EDITS["M9"])
+    control = binary(lab, tree)
+    try:
+        p6(control)
+    except Failed as error:
+        require("--jobs None, slots 6" in str(error) and "overlap: the pool never filled" in str(error), str(error))
+        return
+    raise Failed("the mutant passes P6")
+
+
 def unchanged(lab: Lab) -> None:
     """The copies the mutants are made from pass what each mutant must fail."""
     tree = mutant_tree(lab, "control", "formal/schedule.odin", "jobs:    int,", "jobs:    int,")
@@ -1569,7 +1590,7 @@ def unchanged(lab: Lab) -> None:
 CASES = {f.__name__.upper(): f for f in (
     p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p15, p16, p17, p18, p19, p20, p21, p22,
 )}
-MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8)}}
+MUTANTS = {"M0": unchanged, **{f.__name__.upper(): f for f in (m1, m2, m3, m4, m5, m6, m7, m8, m9)}}
 
 
 def run_cases(lab: Lab, cases: dict) -> list:
@@ -1624,6 +1645,8 @@ def main(argv: list) -> int:
         else:
             unknown = [n for n in named if n not in CASES and n not in MUTANTS]
             require(not unknown, f"unknown cases: {unknown}")
+            if any(n in SOURCE_EDITS for n in named):
+                require(controls(), "set ODIN_CHECK_CONTROLS=1 to run source controls")
             failures = run_cases(lab, {n: CASES.get(n) or MUTANTS[n] for n in named})
     finally:
         if os.environ.get("RAVEN_KEEP_TEST_SCRATCH") != "1":

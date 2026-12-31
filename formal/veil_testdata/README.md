@@ -21,3 +21,10 @@ from the adversarial review. Compile the properties in
 For the two coverage recordings, copy `coverage.qnt.txt` to `coverage.qnt`.
 Compile `safe` with the default selectors for `coverage-step.json`, or with
 `--init incompleteInit --step completeStep` for `coverage-init.json`.
+
+Copy `simulated.qnt.txt` to `simulated.qnt` and record the simulator's
+violating run (exit 1) with Quint 0.35.0:
+
+```sh
+quint run simulated.qnt --main r --backend rust --invariant falseProperty --max-samples 1 --max-steps 2 --seed 42 --out simulated.json
+```

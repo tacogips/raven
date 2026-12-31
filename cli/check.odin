@@ -302,14 +302,16 @@ cmd_refute :: proc(args: []string) -> int {
 	text, _ := read_text(out)
 	verdict := formal.quint_verdict(code, text, request.invariants, simulator = true)
 	if verdict.status == .Violated {
-		compiled := join_path(dir, "compiled.json")
-		compile_code := refute_run(quint_compile_args(quint, request, source, compiled), settings, dir, quiet)
-		compile_text, _ := read_text(compiled)
-		if compile_code != 0 || compile_text == "" {
-			return report_quint_error("compile", compile_code, compile_text, "", source.mirror)
-		}
-		if !formal.refute_definition(compile_text, request.invariants[0]) {
-			return fail(EXIT_NO_VERDICT, "no verdict: expected a named definition in %s", request.invariants[0])
+		if !formal.simulated_definition(text, request.main, request.invariants[0]) {
+			compiled := join_path(dir, "compiled.json")
+			compile_code := refute_run(quint_compile_args(quint, request, source, compiled), settings, dir, quiet)
+			compile_text, _ := read_text(compiled)
+			if compile_code != 0 || compile_text == "" {
+				return report_quint_error("compile", compile_code, compile_text, "", source.mirror)
+			}
+			if !formal.refute_definition(compile_text, request.invariants[0]) {
+				return fail(EXIT_NO_VERDICT, "no verdict: expected a named definition in %s", request.invariants[0])
+			}
 		}
 		return 0 if quint_result_line(verdict, request.invariants, "simulator", simulation.seed) == 0 else EXIT_NO_VERDICT
 	}

@@ -6,10 +6,12 @@ import "core:slice"
 import "core:strings"
 import "../formal"
 
+VERIFY_FIXED_ENV :: [3][2]string{{"LANG", "C.UTF-8"}, {"LC_ALL", "C.UTF-8"}, {"TZ", "UTC"}}
+
 verify_environment :: proc(plan: formal.Plan) -> int {
 	for name in VERIFY_REMOVED_ENV {os.unset_env(name)}
 	os.unset_env("LANGUAGE")
-	for setting in ([3][2]string{{"LANG", "C.UTF-8"}, {"LC_ALL", "C.UTF-8"}, {"TZ", "UTC"}}) {
+	for setting in VERIFY_FIXED_ENV {
 		if err := os.set_env(setting[0], setting[1]); err != nil {
 			return fail(EXIT_FAILURE, "cannot set %s: %v", setting[0], err)
 		}

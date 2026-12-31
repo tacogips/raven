@@ -163,6 +163,7 @@ lean_source_imports :: proc(text: string, allocator: mem.Allocator) -> ([]string
 			end = list[j+2].start + len(list[j+2].text)
 			j += 2
 		}
+		if strings.contains(text[start:end], "«") {return nil, false, nil}
 		_, push_err := append(&paths, text[start:end])
 		if push_err != nil {return nil, false, push_err}
 	}

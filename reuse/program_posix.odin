@@ -103,3 +103,33 @@ program_product :: proc(lock: File_Lock, name: string) -> rule.Product {
 	if posix.fstat(fd, &after) != .OK || !rule.same_digest(stat_witness(before), stat_witness(after)) {return {}}
 	return {finish_hash(&h), u64(offset)}
 }
+
+@(private)
+program_size :: proc(lock: File_Lock) -> u64 {
+	st: posix.stat_t
+	if posix.fstat(posix.FD(i32(lock)-1), &st) != .OK || st.st_size <= 0 {return 0}
+	return u64(st.st_size)
+}
+
+// lifetime: bytes borrow caller storage for the duration of the read.
+@(private)
+program_bytes :: proc(lock: File_Lock, name: string, bytes: []byte) -> rule.Product {
+	fd := posix.FD(i32(lock)-1)
+	before, after: posix.stat_t
+	if posix.fstat(fd, &before) != .OK || before.st_size != posix.off_t(len(bytes)) {return {}}
+	offset := 0
+	for offset < len(bytes) {
+		remaining := len(bytes)-offset
+		n := posix.pread(fd, &bytes[offset], uint(remaining), posix.off_t(offset))
+		if n < 0 && posix.errno() == .EINTR {continue}
+		if n <= 0 {return {}}
+		offset += int(n)
+	}
+	if posix.fstat(fd, &after) != .OK || !rule.same_digest(stat_witness(before), stat_witness(after)) {return {}}
+	h: sha2.Context_256
+	sha2.init_256(&h)
+	sha2.update(&h, transmute([]byte)name)
+	sha2.update(&h, {0})
+	sha2.update(&h, bytes)
+	return {finish_hash(&h), u64(offset)}
+}

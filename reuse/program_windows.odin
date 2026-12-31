@@ -17,3 +17,8 @@ program_mode :: proc(lock: File_Lock) -> bool {return false}
 program_executable :: proc(lock: File_Lock) -> bool {return false}
 @(private)
 program_product :: proc(lock: File_Lock, name: string) -> rule.Product {return {}}
+
+@(private)
+program_size :: proc(lock: File_Lock) -> u64 {return 0}
+@(private)
+program_bytes :: proc(lock: File_Lock, name: string, bytes: []byte) -> rule.Product {return {}}

@@ -300,12 +300,21 @@ Its records **are** the records of the passes: `store_begin` takes the optional 
 appear beside the records; `store_prune` skips directories. This is no second store. `rule.may_reuse_program`
 decides, which is already proven.
 
-Measured sizes on this machine: 1.2 to 8.4 MB for the traces of a model, 0.8 to 0.9 MB for a replay program.
+Measured sizes on this machine were 0.8 to 0.9 MB for a replay program. The
+trace measurements below supersede the earlier 1.2 to 8.4 MB estimate. See
+[raven-cut §1.1](raven-cut.md#11-products) for the compression timings.
+
+| Emaki model | Raw | Zlib level 1 | Zlib level 6 |
+| --- | ---: | ---: | ---: |
+| `pdf_source/pdf.qnt` | 11.2 MB | 0.30 MB | 0.18 MB |
+| `protocol/protocol.qnt` | 32.5 MB | 0.82 MB | 0.51 MB |
 
 The brief suggests the shared program store for the replay program. Rejected: its key describes another command
 (`raven builds odin`), so an entry says nothing about the program of this part.
 
 ### 5.2 Which products
+
+See [raven-cut §4.1](raven-cut.md#41-which-cliverify_productsodin) for the current retention rule.
 
 A Model or Build that at least one Replay of the plan needs stores its product when it passes. This also covers
 replays with a key: after a change in Odin code only the build and the replay run, not the simulation.
@@ -334,6 +343,8 @@ dot, and has no `/`, no byte below 32 and no 127. So a bundle can never write ou
 Encode refuses with the same name check and returns empty.
 
 ### 5.4 Store and restore (new file `cli/verify_products.odin`)
+
+See [raven-cut §4](raven-cut.md#4-products) for the compressed format, bounds and single-read restore.
 
 ```odin
 part_product_name :: proc(plan: formal.Plan, index: int) -> string // "" when no replay needs it

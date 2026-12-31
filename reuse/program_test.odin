@@ -131,3 +131,65 @@ program_record_pass_bytes :: proc(t: ^testing.T) {
 	sum := hex_digest(content_digest(body))
 	testing.expect(t, strings.compare(string(data), fmt.tprintf("%ssum %s\n", body, string(sum[:]))) == 0)
 }
+
+@(test)
+program_read_checks_stored_bytes :: proc(t: ^testing.T) {
+	a := context.allocator
+	dir, dir_err := os.make_directory_temp(".raven", "program-read.", a)
+	if !testing.expect(t, dir_err == nil) {return}
+	defer delete(dir, a)
+	defer os.remove_all(dir)
+	store := Program_Store{dir, 4096}
+	now := rule.Inputs{known = true, key = content_digest("read")}
+	record := rule.record_of(.Passed, now)
+	work, work_err := work_begin(store, "app", a)
+	if !testing.expect(t, work_err == .None) {return}
+	defer work_discard(&work)
+	if !testing.expect(t, os.write_entire_file(work.program, "fixture") == nil) {return}
+	program, publish_err := program_publish(store, &work, record, "app", "fixture", a)
+	if !testing.expect(t, publish_err == .None) {return}
+	defer program_close(&program)
+	for at in 1..=32 {
+		fault := Fault{allocator = a, at = at}
+		// lifetime: fault lives through program_read and deletion of its result.
+		failing := mem.Allocator{fail_alloc, &fault}
+		bytes, ok := program_read(store, false, now, "app", failing)
+		testing.expect_value(t, ok, fault.calls < at)
+		if ok {testing.expect_value(t, string(bytes), "fixture")}
+		delete(bytes, failing)
+		if ok {break}
+	}
+
+	other := rule.Inputs{known = true, key = content_digest("other")}
+	s := Store{dir}
+	path, path_err := record_path(s, now.key, a)
+	if !testing.expect(t, path_err == nil) {return}
+	defer delete(path, a)
+	other_path, other_err := record_path(s, other.key, a)
+	if !testing.expect(t, other_err == nil) {return}
+	defer delete(other_path, a)
+	if !testing.expect(t, os.copy_file(other_path, path) == nil) {return}
+	testing.expect(t, !program_present(store, false, other, "app", a))
+	wrong_key, wrong_key_ok := program_read(store, false, other, "app", a)
+	defer delete(wrong_key, a)
+	testing.expect(t, wrong_key == nil && !wrong_key_ok)
+
+	huge := rule.Product{program.product.digest, max(u64)}
+	pending, pending_err := store_begin(s, rule.record_of(.Passed, other), "huge", a, huge)
+	if !testing.expect(t, pending_err == .None) {return}
+	defer store_discard(&pending)
+	if !testing.expect(t, store_publish(&pending) == .None) {return}
+	testing.expect(t, !program_present(store, false, other, "app", a))
+	oversize, oversize_ok := program_read(store, false, other, "app", a)
+	defer delete(oversize, a)
+	testing.expect(t, oversize == nil && !oversize_ok)
+
+	if !testing.expect(t, os.chmod(program.path, {.Read_User, .Write_User, .Execute_User}) == nil) {return}
+	for text in ([?]string{"changed", "short"}) {
+		if !testing.expect(t, os.write_entire_file(program.path, text) == nil) {return}
+		testing.expect_value(t, program_present(store, false, now, "app", a), text == "changed")
+		bytes, ok := program_read(store, false, now, "app", a)
+		defer delete(bytes, a)
+		testing.expect(t, bytes == nil && !ok)
+	}
+}

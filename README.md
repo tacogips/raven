@@ -138,7 +138,10 @@ or the inputs change during compilation. Raven trusts the compiler's bundled
 LLVM and system libraries and frameworks identified by the platform release
 and SDK. A failed compile publishes nothing. Use `--fresh` to compile again.
 Use `--verbose` to see when Raven waits for another compilation and whether it
-compiled or reused the program.
+compiled or reused the program. The compiler receives the compiler and loader
+settings that Raven keys, plus a small set of shell settings. Raven fixes
+`LANG` and `LC_ALL` to `C.UTF-8` and `TZ` to `UTC` for compilation. The test
+program receives the caller’s environment.
 
 `--slots N` overrides `RAVEN_COMPILE_SLOTS`. Participating callers using the
 same slot directory coordinate across projects. A caller using a limit of N
@@ -211,10 +214,13 @@ Verify sets `LANG` and `LC_ALL` to `C.UTF-8` and `TZ` to `UTC`.
 It removes `NODE_*`, `DENO_*`, and unrelated `ODIN_*` settings from
 reusable tools and replays.
 
-A replay can run using traces and a runner restored from earlier passes.
-The pass store checks the size and digest before restoring either product.
-If a product cannot be restored, its model or build runs again. Stored
-products have a 512 MiB per-checkout limit and a 64 MiB per-product limit.
+Raven stores traces and runners for replays that run every time, and saves a
+missing product when a reusable dependency has to run again for a replay.
+It compresses stored traces and checks the size and digest of the bytes it
+restores. If a product cannot be restored, its model or build runs again.
+`--list` checks product metadata without reading the contents.
+The store allows 512 MiB per checkout, 64 MiB per stored product and
+128 MiB per unpacked trace bundle. Raven names products that exceed their limit.
 
 Both stores key on the sources and behavior settings embedded when Raven was
 built. Rebuilding or moving Raven, or selecting a different optimization level
@@ -426,7 +432,8 @@ Raven reports the child status and log path.
 
 `raven verify` shares a limit on active parts across checkouts. The default
 uses five eighths of the logical cores and budgets 3 GiB per slot, with a
-minimum of two and a maximum of 64. `--jobs` still caps one run.
+minimum of two and a maximum of 64. Each run defaults to the shared slot
+count, capped at 64. Use `--jobs N` to set the per-run limit explicitly.
 Set `RAVEN_VERIFY_SLOTS` to an integer from 1 through 1024 to override the
 shared limit. The slot directory defaults to `~/.cache/raven/verify-slots`.
 Set `RAVEN_VERIFY_SLOT_DIR` to an absolute path to use a different pool.

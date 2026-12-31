@@ -118,7 +118,14 @@ if verb == "run":
     verdict = case.get("simulate", "ok")
     if verdict == "missing":
         sys.exit(1)
-    output.write_text(json.dumps({"status":verdict,"trace":trace if verdict == "violation" else []}))
+    result = {"status": verdict, "trace": trace if verdict == "violation" else []}
+    if case.get("simulation_modules"):
+        name = args[args.index("--invariant") + 1]
+        qualifier = "action" if name in case.get("action_names", []) else "val"
+        result["modules"] = [{"name": "counter", "declarations": [
+            {"kind": "def", "name": name, "qualifier": qualifier, "expr": {"kind": "bool", "value": False}}
+        ]}]
+    output.write_text(json.dumps(result))
     if case.get("signal_after_simulation"):
         signal.signal(signal.SIGHUP, signal.SIG_DFL)
         os.kill(os.getpid(), signal.SIGHUP)
@@ -694,6 +701,16 @@ def refute(area):
     assert compile["argv"][:2] == ["compile", run["argv"][1]]
     for flag, value in (("--seed", "42"), ("--max-samples", "20000"), ("--max-steps", "60")):
         assert run["argv"][run["argv"].index(flag) + 1] == value
+    for name, code, verbs in (("safe", 0, ["--version", "run"]),
+                              ("badAction", 3, ["--version", "run", "compile"])):
+        lab.configure(simulate="violation", simulation_modules=True, action_names=["badAction"])
+        result = lab.call("quint", "refute", "model.qnt", name, *opts)
+        if code == 0:
+            expect(result, 0, "violated safe: simulator")
+        else:
+            expect(result, 3, err="expected a named definition")
+            assert result.stdout == ""
+        assert [entry["argv"][0] for entry in lab.events()] == verbs, lab.events()
     fake_home(lab.root, {"control": str(lab.control), "log": str(lab.log)})
     for outcome, code, line in [("violation", 0, "violated safe: veil"), ("ok", 1, "holds safe: veil"),
                                 ("failure", 3, ""), ("missing", 3, "")]:

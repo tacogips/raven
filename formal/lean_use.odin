@@ -9,6 +9,18 @@ Lean_Use :: struct {
 	runs:    string,
 }
 
+@(private = "file")
+lean_quotes_closed :: proc(text: string) -> bool {
+	rest := text
+	for {
+		start := strings.index(rest, "«")
+		end := strings.index(rest, "»")
+		if start < 0 {return end < 0}
+		if end < start {return false}
+		rest = rest[end+len("»"):]
+	}
+}
+
 // lifetime: the result borrows text.
 lean_use :: proc(text: string, allocator: mem.Allocator) -> (out: Lean_Use, err: mem.Allocator_Error) {
 	list := tokens(text, .Lean, allocator) or_return
@@ -33,7 +45,7 @@ lean_use :: proc(text: string, allocator: mem.Allocator) -> (out: Lean_Use, err:
 			switch {
 			case t.text == "":
 				result.outside = "string interpolation"
-			case strings.contains(t.text, "«") || strings.contains(t.text, "»"):
+			case !lean_quotes_closed(t.text):
 				result.outside = "quoted identifier"
 			case t.text == "r" && t.start+1 < len(text) &&
 			     (text[t.start+1] == '"' || text[t.start+1] == '#'):

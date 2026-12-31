@@ -53,3 +53,55 @@ bundle_round_trip :: proc(t: ^testing.T) {
 	defer delete(no_files, failing)
 	testing.expect(t, len(no_files) == 0 && !no_files_ok)
 }
+
+@(test)
+bundle_pack_limits :: proc(t: ^testing.T) {
+	allocator := context.allocator
+	payload, alloc_err := make([]byte, 1024*1024, allocator)
+	if !testing.expect(t, alloc_err == nil) {return}
+	defer delete(payload, allocator)
+	wire, encode_err := bundle_encode({{"random/one.itf.json", payload}}, allocator)
+	if !testing.expect(t, encode_err == nil) {return}
+	defer delete(wire, allocator)
+	packed, result := bundle_pack(wire, len(wire), allocator)
+	if !testing.expect(t, result == .Done) {return}
+	defer delete(packed)
+	testing.expect(t, len(packed) < len(wire))
+	unpacked, ok := bundle_unpack(packed[:], len(wire), allocator)
+	defer delete(unpacked)
+	testing.expect(t, ok && string(unpacked[:]) == string(wire))
+	for limit in ([?]int{len(wire)-1, 0, -1}) {
+		out, accepted := bundle_unpack(packed[:], limit, allocator)
+		defer delete(out)
+		testing.expectf(t, !accepted && out == nil, "accepted output limit %d", limit)
+	}
+	small, small_result := bundle_pack(wire, 8, allocator)
+	defer delete(small)
+	testing.expect(t, small_result == .Too_Large && small == nil)
+	packed[len(packed)-1] ~= 1
+	for damaged in ([?][]byte{nil, packed[:len(packed)-1], packed[:]}) {
+		out, accepted := bundle_unpack(damaged, len(wire), allocator)
+		defer delete(out)
+		testing.expect(t, !accepted && out == nil)
+	}
+	packed[len(packed)-1] ~= 1
+	for pack in ([?]bool{true, false}) {
+		for at in 1..=150 {
+			fault := Fault{allocator = allocator, at = at}
+			// lifetime: fault lives through compression and deletion of any output.
+			failing := mem.Allocator{fail_alloc, &fault}
+			out: [dynamic]byte
+			accepted: bool
+			if pack {
+				pack_result: Pack_Result
+				out, pack_result = bundle_pack(wire, len(wire), failing)
+				accepted = pack_result == .Done
+			} else {
+				out, accepted = bundle_unpack(packed[:], len(wire), failing)
+			}
+			testing.expect(t, accepted == (fault.calls < at))
+			delete(out)
+			if fault.calls < at {break}
+		}
+	}
+}
