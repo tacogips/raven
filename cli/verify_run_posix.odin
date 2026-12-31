@@ -24,6 +24,7 @@ Running :: struct {
 	start:   time.Tick,
 	cpu_us:  i64,
 	log:     string,
+	manifest: string,
 	slot:    reuse.Slot,
 	borrowed_slot: bool,
 	environment, removed: []string,
@@ -167,7 +168,7 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 		copy(command, argv)
 		command[0] = program
 		desc := os.Process_Desc{command = command, stdin = null_in, stdout = log, stderr = log}
-		extra, extra_err := make([dynamic]string, 0, len(step.env)+2)
+		extra, extra_err := make([dynamic]string, 0, len(step.env)+3)
 		if extra_err != nil {
 			os.close(null_in)
 			os.close(log)
@@ -187,8 +188,9 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 			}
 		}
 		if slot_path != "" {append(&extra, strings.concatenate({"RAVEN_VERIFY_SLOT=", slot_path}))}
-		if r.audits != "" && program == r.raven && len(argv) > 1 && argv[1] == "lean" {
-			append(&extra, strings.concatenate({"RAVEN_AUDIT_RESULTS=", r.audits}))
+		if program == r.raven && len(argv) > 1 && argv[1] == "lean" {
+			if r.audits != "" {append(&extra, strings.concatenate({"RAVEN_AUDIT_RESULTS=", r.audits}))}
+			append(&extra, strings.concatenate({LEAN_VERIFIED_ENV, "=", p.manifest}))
 		}
 		if len(extra) > 0 || len(p.removed) > 0 {
 			env_err: mem.Allocator_Error
@@ -307,6 +309,7 @@ fill :: proc(r: ^Run) {
 				}
 			}
 		}
+		p.manifest = lean_share_for(r.reuse_state, r.dirs, part)
 		p.steps = part_steps(r.plan.parts[part], r.plan, r.dirs, part, r.raven, r.odin_env)
 		done, code := advance(r, &p)
 		if done {
@@ -340,13 +343,19 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 		fail(EXIT_FAILURE, "cannot locate the running binary: %v", exe_err)
 		return nil, false
 	}
-	after := make([][]int, len(plan.parts))
+	after, after_err := make([][]int, len(plan.parts), context.allocator)
+	imported, imported_err := make([][]int, len(plan.parts), context.allocator)
+	if after_err != nil || imported_err != nil {return nil, false}
 	dirs := make([]string, len(plan.parts))
 	for part, i in plan.parts {
 		after[i] = part.after
+		imported[i] = part.imported
 		dirs[i] = part_directory(dir, plan, i)
 	}
-	schedule, made := formal.schedule_make(after, jobs, context.allocator)
+	order, ordered := formal.schedule_order(after, imported, verify_times_read(reuse_state), context.allocator)
+	if !ordered {order = {}}
+	defer formal.schedule_order_destroy(&order, context.allocator)
+	schedule, made := formal.schedule_make(after, jobs, context.allocator, order)
 	if !made {
 		fail(EXIT_FAILURE, "cannot make the schedule")
 		return nil, false
@@ -437,6 +446,7 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 	for state, i in r.schedule.states {
 		if state == .Blocked {r.results[i] = Part_Result{state = .Blocked}}
 	}
+	verify_times_write(reuse_state, r.results)
 	return r.results, true
 }
 

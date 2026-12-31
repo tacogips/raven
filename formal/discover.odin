@@ -120,6 +120,7 @@ Part :: struct {
 	detail:       string,   // text in parentheses, "" for none
 	inputs:       []string, // for the selection
 	after:        []int,    // indexes of parts, always smaller than its own
+	imported:     []int,    // local Lean imports whose parts must settle first
 	tool:         Tool,
 	config:       Model_Config, // Model, Check, Refute: defaults filled in
 	property:     string,       // name selected by a Refute part
@@ -906,6 +907,19 @@ finish :: proc(w: ^Work, selection: []string) -> (plan: Plan, err: mem.Allocator
 		for need, k in p.after {needs[k] = place[need]}
 		slice.sort(needs)
 		p.after = needs
+		count := 0
+		for previous in p.imported {
+			if wanted[previous] {count += 1}
+		}
+		imported := make([]int, count, w.allocator) or_return
+		next := 0
+		for previous in p.imported {
+			if wanted[previous] {
+				imported[next] = place[previous]
+				next += 1
+			}
+		}
+		p.imported = imported
 		parts[i] = p
 	}
 	plan.parts = parts
@@ -940,6 +954,7 @@ discover :: proc(sources: []Source, config: Config, selection: []string, allocat
 	model_parts(&w) or_return
 	lean_parts(&w) or_return
 	bindings_parts(&w) or_return
+	lean_order_parts(&w) or_return
 	codegen_parts(&w) or_return
 	replay_directories(&w) or_return
 	checked_traces(&w) or_return

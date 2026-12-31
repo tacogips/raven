@@ -280,6 +280,8 @@ audit_lines :: proc(lines: []string) -> []string {
 		case fields[0] == "env":
 		case strings.has_suffix(line, "RavenAudited.lean"):
 			append(&out, "audit compile")
+		case len(fields) == 6 && strings.has_suffix(fields[4], "/RavenAudited.olean"):
+			append(&out, strings.join({fields[0], fields[1], fields[2], fields[3], "<audit>/RavenAudited.olean", fields[5]}, "\t"))
 		case len(fields) > 3 && fields[1] == "--run":
 			append(&out, fmt.aprintf("audit run %s", fields[3]))
 		case:
@@ -702,13 +704,10 @@ test_inputs :: proc() {
 	check(os.is_file(cached), "proof check preserves other compiled modules")
 	wl := []string {
 		fmt.aprintf("fake-lean\t-DwarningAsError=true\t--root=%s\t-o\t%s/sub/C.olean\t%s/sub/C.lean", src, olean, src),
-		"audit compile",
 		"audit run defs",
 		fmt.aprintf("fake-lean\t-DwarningAsError=true\t--root=%s\t-o\t%s/B.olean\t%s/B.lean", src, olean, src),
-		"audit compile",
 		"audit run defs",
-		fmt.aprintf("fake-lean\t-DwarningAsError=true\t%s/A.lean", src),
-		"audit compile",
+		fmt.aprintf("fake-lean\t-DwarningAsError=true\t--root=%s\t-o\t<audit>/RavenAudited.olean\t%s/A.lean", src, src),
 		"audit run axioms",
 	}
 	got_lines := audit_lines(lines)
@@ -748,7 +747,7 @@ test_inputs :: proc() {
 		fmt.aprintf("RAVEN_FAKE_MISE_PREFIX=%s", prefix),
 	}, dir)
 	check_int(r.code, 0, "lean prove with mise discovery")
-	check_contains(read(log), fmt.aprintf("%s\t-DwarningAsError=true\tOutside.lean", lean_name), "proof uses mise Lean")
+	check_contains(strings.join(audit_lines(log_lines(log)), "\n"), fmt.aprintf("%s\t-DwarningAsError=true\t--root=.\t-o\t<audit>/RavenAudited.olean\tOutside.lean", lean_name), "proof uses mise Lean")
 	seen := read(fmt.aprintf("%s/audit-env", prefix))
 	check(seen == fmt.aprintf("%s/bin:%s\n%s\n", prefix, path, lean), "Lean receives its own directory before the original PATH, and the selected Lean", seen)
 }

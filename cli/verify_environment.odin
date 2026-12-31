@@ -9,6 +9,7 @@ import "../formal"
 verify_environment :: proc(plan: formal.Plan) -> int {
 	for name in VERIFY_REMOVED_ENV {os.unset_env(name)}
 	os.unset_env("LANGUAGE")
+	os.unset_env(LEAN_VERIFIED_ENV)
 	for setting in ([3][2]string{{"LANG", "C.UTF-8"}, {"LC_ALL", "C.UTF-8"}, {"TZ", "UTC"}}) {
 		if err := os.set_env(setting[0], setting[1]); err != nil {
 			return fail(EXIT_FAILURE, "cannot set %s: %v", setting[0], err)
@@ -56,7 +57,7 @@ env_use :: proc(policy: Env_Policy, name: string) -> Env_Use {
 	case "LANG", "LC_ALL", "TZ", "PATH", "HOME", "USER", "LOGNAME", "TMPDIR":
 		return .Inherit
 	case "RAVEN_VERIFY_FRESH", "RAVEN_KEEP_TEST_SCRATCH", "RAVEN_QUINT_KEEP_ALL", "RAVEN_OUTPUT_DIR",
-	     "RAVEN_LEAN_AUDIT_DIR", "RAVEN_AUDIT_RESULTS", "RAVEN_VERIFY_SLOTS",
+	     "RAVEN_LEAN_AUDIT_DIR", "RAVEN_AUDIT_RESULTS", LEAN_VERIFIED_ENV, "RAVEN_VERIFY_SLOTS",
 	     "RAVEN_VERIFY_SLOT_DIR", "RAVEN_VERIFY_SLOT", "RAVEN_AUDIT_LEAN_PATH",
 	     "RAVEN_BUILD_ROOT", "RAVEN_VEIL_HOME", "RAVEN_VEIL_CACHE_GB", "RAVEN_ODIN_FLAGS",
 	     "RAVEN_COMPILE_SLOTS", "RAVEN_COMPILE_SLOT_DIR", "RAVEN_PROGRAM_STORE_MB", "QUINT_HOME":

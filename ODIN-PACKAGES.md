@@ -17,7 +17,10 @@ without a process, which package main cannot offer.
 
 Keep formal apart from cli for the same reason: it holds the scanners, the discovery
 and schedule of `raven verify`, plus engine selection, Quint IR validation and verdict decoding.
-It imports only core. The CLI owns the Veil processes, installation lock and filesystem cache.
+Its scheduler distinguishes requirements that must pass from Lean imports that
+must settle, and computes priority from durations supplied by the CLI.
+It imports only core. The CLI owns duration history, verified Lean artifacts,
+Veil processes, the installation lock and the filesystem cache.
 
 Keep `reuse/rule` free of imports so Raven IR can extract its decisions for Lean.
 The `reuse` package owns dependency captures, pass records, stored programs and

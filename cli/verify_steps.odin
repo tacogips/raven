@@ -152,14 +152,16 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 	case .Vectors:
 		if part.lean {
 			olean := join_path(d, "olean")
-			root := formal.path_dir(part.path)
+			root := part.root
+			stem := strings.trim_suffix(formal.lean_module_relative(root, part.path), ".lean")
+			module, _ := strings.replace_all(stem, "/", ".")
 			env := make([dynamic]string)
 			append(&env, fmt.aprintf("RAVEN_LEAN_SRC=%s", root), fmt.aprintf("RAVEN_LEAN_OLEAN=%s", olean))
 			append(&steps, Step{argv = arguments(raven, "lean", "olean", part.path), env = env[:]})
 			vectors := join_path(d, "Vectors.lean")
 			append(&argv, raven, "ir", "lean-vectors")
 			append(&argv, ..part.flags)
-			append(&argv, "--module", part.module, "--import", strings.trim_suffix(basename(part.path), ".lean"), part.source, "-o", vectors)
+			append(&argv, "--module", part.module, "--import", module, part.source, "-o", vectors)
 			append(&steps, Step{argv = argv[:]})
 			lean_env := make([dynamic]string)
 			append(&lean_env, fmt.aprintf("LEAN_PATH=%s", absolute(olean)))

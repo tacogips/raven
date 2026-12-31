@@ -5,6 +5,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "../formal"
 
 LEAN_USAGE :: `raven-lean prove [file]            compile with warnings as errors, then audit axioms
 raven-lean audit [file]            axiom audit only
@@ -20,6 +21,7 @@ raven-lean bindings-file MODULE.c EXPORTS.json [ODIN_PACKAGE [LIBRARY]]
 prove and audit first build every local module the file imports (import proofs.extracted.X ->
 proofs/extracted/X.lean), audit its definitions (no sorry, no axiom, no code-replacing attribute) and
 put the .olean files on LEAN_PATH, so a proof file can import an extraction from raven-ir.
+Verify can supply already compiled and audited local imports from its pass store.
 Environment (defaults keep the starter layout):
 		RAVEN_LEAN_SRC       root that local imports are resolved in (.)
 		RAVEN_LEAN_OLEAN     where local .olean files go           (output directory/olean)
@@ -40,6 +42,8 @@ Lean_Ctx :: struct {
 	src_root:  string,
 	olean_dir: string, // absolute
 	built:     map[string]bool,
+	verified: Lean_Verified,
+	taken: map[string]bool,
 }
 
 // Select the same Lean executable for Raven and the audit. Keep PATH
@@ -86,14 +90,27 @@ skip_word :: proc(s, word: string) -> (rest: string, found: bool) {
 // Only the explicit olean command publishes artifacts. Each compilation uses
 // its own search directory so unrecognised imports cannot resolve to previously
 // generated local modules, and another verifier cannot remove our dependencies.
+LEAN_SPLIT_SUFFIXES :: [4]string{".olean.server", ".olean.private", ".ir.sig", ".ir"}
+
+lean_copy :: proc(source, target: string) -> bool {
+	data, err := read_file(source)
+	return err.kind == "" && publish_files({{target, string(data)}}).kind == ""
+}
+
 publish_oleans :: proc(root, scratch: string, validate: bool) -> int {
 	files := make([dynamic]string)
 	if !walk_files(scratch, ".olean", &files) || len(files) == 0 {
 		return fail(EXIT_FAILURE, "no Lean modules produced in %s", scratch)
 	}
-	if validate {
-		for rel in files {
-			if !lean_output_safe(root, rel) {return fail(EXIT_USAGE, "unsafe managed Lean output")}
+	for rel in files {
+		if validate && !lean_output_safe(root, rel) {return fail(EXIT_USAGE, "unsafe managed Lean output")}
+		stem := join_path(root, strings.trim_suffix(rel, ".olean"))
+		for suffix in LEAN_SPLIT_SUFFIXES {
+			dst := strings.concatenate({stem, suffix})
+			info, err := os.lstat(dst, context.allocator)
+			if err == nil && info.type == .Directory {
+				return fail(EXIT_FAILURE, "cannot publish %s: path is a directory", dst)
+			}
 		}
 	}
 	for rel in files {
@@ -101,8 +118,27 @@ publish_oleans :: proc(root, scratch: string, validate: bool) -> int {
 		if !mkdir_p(dirname(dst)) {
 			return fail(EXIT_FAILURE, "cannot create %s", dirname(dst))
 		}
+		stem := strings.trim_suffix(rel, ".olean")
+		moved: [len(LEAN_SPLIT_SUFFIXES)]bool
+		for suffix, i in LEAN_SPLIT_SUFFIXES {
+			src_split := join_path(scratch, strings.concatenate({stem, suffix}))
+			if !path_lexists(src_split) {continue}
+			dst_split := join_path(root, strings.concatenate({stem, suffix}))
+			if err := os.rename(src_split, dst_split); err != nil {
+				return fail(EXIT_FAILURE, "cannot publish %s: %v", dst_split, err)
+			}
+			moved[i] = true
+		}
 		if err := os.rename(join_path(scratch, rel), dst); err != nil {
 			return fail(EXIT_FAILURE, "cannot publish %s: %v", dst, err)
+		}
+		for suffix, i in LEAN_SPLIT_SUFFIXES {
+			stale := join_path(root, strings.concatenate({stem, suffix}))
+			if !moved[i] && path_lexists(stale) {
+				if err := os.remove(stale); err != nil {
+					return fail(EXIT_FAILURE, "cannot remove %s: %v", stale, err)
+				}
+			}
 		}
 	}
 	return 0
@@ -183,7 +219,10 @@ lean_build_module :: proc(ctx: ^Lean_Ctx, rel: string) -> int {
 	if rel in ctx.built {
 		return 0
 	}
-	ctx.built[rel] = true
+	if _, err := map_insert(&ctx.built, rel, true); err != nil {
+		return fail(EXIT_FAILURE, "cannot track Lean module %s", rel)
+	}
+	if lean_take_verified(ctx, rel) {return 0}
 	source := join_path(ctx.src_root, rel)
 	if code := lean_build_imports(ctx, source); code != 0 {
 		return code
@@ -197,22 +236,21 @@ lean_build_module :: proc(ctx: ^Lean_Ctx, rel: string) -> int {
 	if code != 0 {
 		return code
 	}
-	return audit_file("defs", source, "", modules = ctx.olean_dir)
+	directory, dir_code := audit_directory()
+	if dir_code != 0 {return dir_code}
+	defer os.remove_all(directory)
+	if !audit_take(directory, olean) {
+		return audit_fail("cannot copy compiled module ", olean)
+	}
+	value, audit_code := audit_artifact(directory, source, "defs", ctx.olean_dir)
+	if audit_code != 0 {return audit_code}
+	_, result := validate_audit(value, "defs", source)
+	return result
 }
 
 // `^[A-Za-z][A-Za-z0-9_/]*$`, no "//" and no trailing "/".
 valid_module_path :: proc(module: string) -> bool {
-	m := strings.trim_prefix(module, ".raven/")
-	if len(m) == 0 || !((m[0] >= 'A' && m[0] <= 'Z') || (m[0] >= 'a' && m[0] <= 'z')) {
-		return false
-	}
-	for c in transmute([]byte)m {
-		ok := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '/'
-		if !ok {
-			return false
-		}
-	}
-	return !strings.contains(module, "//") && !strings.has_suffix(module, "/")
+	return formal.lean_module_stem_valid(module)
 }
 
 // Odin's Windows absolute-path helper is lexical. Use the same physical
@@ -305,6 +343,7 @@ lean_operands_valid :: proc(args: []string, max_operands: int) -> bool {
 
 cmd_lean :: proc(args: []string) -> int {
 	audit_read_environment()
+	verified := lean_verified_read()
 	command := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
 	switch command {
@@ -348,7 +387,7 @@ cmd_lean :: proc(args: []string) -> int {
 	}
 	source := lean_source(file)
 	if command == "olean" || command == "prove" || command == "audit" {
-		return cmd_lean_modules(command, source)
+		return cmd_lean_modules(command, source, verified)
 	}
 	package_dir := rest[1] if len(rest) > 1 && rest[1] != "" else "src"
 	return cmd_lean_native(command, source, package_dir, check_bindings)
@@ -397,7 +436,7 @@ lean_escapes_run :: proc(s: Lean_Source) -> bool {
 	return false
 }
 
-cmd_lean_modules :: proc(command: string, source: Lean_Source) -> int {
+cmd_lean_modules :: proc(command: string, source: Lean_Source, verified: Lean_Verified) -> int {
 	file, canonical, run_root := source.file, source.canonical, source.run_root
 	managed, in_output, location := source.in_run, source.in_output, source.location
 	explicit_src, explicit_out := source.explicit_src, source.explicit_out
@@ -410,6 +449,7 @@ cmd_lean_modules :: proc(command: string, source: Lean_Source) -> int {
 	if managed {default_output = join_path(run_root, "olean")}
 	ctx := Lean_Ctx {
 		src_root  = env_or("RAVEN_LEAN_SRC", default_root),
+		verified = verified,
 		olean_dir = absolute(env_or("RAVEN_LEAN_OLEAN", default_output)),
 	}
 	module_rel := ""
@@ -462,6 +502,25 @@ cmd_lean_modules :: proc(command: string, source: Lean_Source) -> int {
 		return code
 	}
 	if command == "prove" {
+		if root, ok := lean_real_path(ctx.src_root); ok && source.canonical_ok &&
+		   lean_inside(canonical, root) && strings.has_suffix(canonical, ".lean") {
+			directory, dir_code := audit_directory()
+			if dir_code != 0 {return dir_code}
+			defer os.remove_all(directory)
+			olean := join_path(directory, AUDIT_MODULE + ".olean")
+			operand := canonical if managed else file
+			if code := run({"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", ctx.src_root), "-o", olean, operand}); code != 0 {
+				return code
+			}
+			if info, stat_err := os.lstat(olean, context.allocator); stat_err != nil || info.type != .Regular {
+				return fail(EXIT_FAILURE, "Lean wrote no module for %s", file)
+			}
+			value, audit_code := audit_artifact(directory, file, "axioms", ctx.olean_dir)
+			if audit_code != 0 {return audit_code}
+			_, result_code := validate_audit(value, "axioms", file)
+			if result_code == 0 {lean_keep(&ctx, output, root, canonical, olean)}
+			return result_code
+		}
 		compile_args := []string{"lean", "-DwarningAsError=true", file}
 		if managed && !explicit_src {compile_args = {"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", run_root), canonical}}
 		if code := run(compile_args); code != 0 {
@@ -556,19 +615,16 @@ cmd_lean_native :: proc(command: string, source: Lean_Source, package_dir: strin
 	if read_err.kind != "" {return report_uncaught(read_err)}
 	if err := publish_files({{snapshot, string(content)}}); err.kind != "" {return report_uncaught(err)}
 
-	value, audit_code := audit_compile(audit_root, snapshot_root, snapshot, file, "bindings")
+	// Keep the audited C input private through the ABI check and linking.
+	private_c := join_path(directory, basename(c_file))
+	value, printed, audit_code := audit_compile(audit_root, snapshot_root, snapshot, file, "bindings", c_file = private_c)
 	if audit_code != 0 {return audit_code}
 	table, result_code := validate_audit(value, "bindings", file)
 	if result_code != 0 {return result_code}
 	exports_text := audit_exports_text(table)
 	if err := encode_error(exports_text); err.kind != "" {return report_uncaught(err)}
 
-	// Keep the C input to the ABI check and native linker private until both
-	// consumers finish. Published artifacts can be replaced by another run.
-	private_c := join_path(directory, basename(c_file))
-	if code := run({"lean", "-DwarningAsError=true", fmt.aprintf("--root=%s", snapshot_root), "-c", private_c, snapshot}); code != 0 {
-		return code
-	}
+	if printed != "" {write_stdout(printed)}
 	c_bytes, c_err := read_file(private_c)
 	if c_err.kind != "" {return report_uncaught(c_err)}
 	c_text, decode_err := decode_output(c_bytes)

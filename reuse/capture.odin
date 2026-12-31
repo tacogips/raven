@@ -61,6 +61,12 @@ cache_make :: proc(allocator: mem.Allocator) -> (out: Cache, err: mem.Allocator_
 	return Cache{entries = entries, allocator = allocator}, nil
 }
 
+// The cache owns the captured entry, which is never refreshed by this lookup.
+captured_digest :: proc(cache: ^Cache, path: string) -> (rule.Digest, bool) {
+	entry, found := cache.entries[path]
+	return entry.digest, found && entry.kind == .Regular
+}
+
 capture_make :: proc(cache: ^Cache, allocator: mem.Allocator) -> (out: Capture, err: mem.Allocator_Error) {
 	facts := make([dynamic]Fact, allocator) or_return
 	seen, seen_err := make(map[string]bool, 16, allocator)

@@ -406,8 +406,8 @@ SCOPE_MUTATIONS = {
     "N-drop-selected": ("same-alias", (
         ("formal/program.odin", "copy(result.selected, selected[:])", "_ = result.selected"),)),
     "N-compile-vectors": ("vectors", (
-        ("cli/verify_reuse.odin", "if part.lean {lean_part_inputs(state, &c, dirname(part.path), part.path)}",
-         "if part.lean {lean_part_inputs(state, &c, dirname(part.path), part.path, compiled_only = true)}"),)),
+        ("cli/verify_reuse.odin", "if part.lean {lean_part_inputs(state, &c, part.root, part.path)}",
+         "if part.lean {lean_part_inputs(state, &c, part.root, part.path, compiled_only = true)}"),)),
 }
 
 

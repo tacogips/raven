@@ -320,7 +320,7 @@ f5_partition :: proc(t: ^testing.T) {
 	}
 }
 
-@(private = "file")
+@(private)
 Exhaustive :: struct {
 	after:    [][]int,
 	outcomes: int,
@@ -332,12 +332,12 @@ Exhaustive :: struct {
 }
 
 // Every order of completion: start all that may start, then finish each running part in turn.
-@(private = "file")
+@(private)
 explore :: proc(x: ^Exhaustive, s: Schedule) {
 	cur := s
 	states: [4]State
 	copy(states[:], cur.states)
-	cur.states = states[:]
+	cur.states = states[:len(cur.states)]
 	for {
 		part, ok := schedule_next(&cur)
 		if !ok {break}
@@ -354,7 +354,7 @@ explore :: proc(x: ^Exhaustive, s: Schedule) {
 		next := cur
 		copy_states: [4]State
 		copy(copy_states[:], cur.states)
-		next.states = copy_states[:]
+		next.states = copy_states[:len(cur.states)]
 		if !schedule_finish(&next, i, x.outcomes & (1 << uint(i)) != 0) {x.ok = false}
 		explore(x, next)
 	}

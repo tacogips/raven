@@ -15,6 +15,7 @@ State :: enum {
 Schedule :: struct {
 	states:  []State, // owned
 	after:   [][]int, // lifetime: borrowed from the caller until schedule_destroy
+	order:   Schedule_Order, // lifetime: caller retains its edges and chains until schedule_destroy
 	jobs:    int,
 	running: int,
 	first_waiting: int,
@@ -22,8 +23,14 @@ Schedule :: struct {
 }
 
 // ok is false for jobs < 1, an index in after that is not smaller than its part, or no memory.
-schedule_make :: proc(after: [][]int, jobs: int, allocator: mem.Allocator) -> (s: Schedule, ok: bool) {
-	if jobs < 1 {return {}, false}
+schedule_make :: proc(after: [][]int, jobs: int, allocator: mem.Allocator, order: Schedule_Order = {}) -> (s: Schedule, ok: bool) {
+	if jobs < 1 || (order.imported != nil && len(order.imported) != len(after)) ||
+	   (order.chain != nil && len(order.chain) != len(after)) {return {}, false}
+	for edges in order.imported {
+		for previous in edges {
+			if previous < 0 || previous >= len(after) {return {}, false}
+		}
+	}
 	for needs, part in after {
 		for need in needs {
 			if need < 0 || need >= part {return {}, false}
@@ -31,7 +38,7 @@ schedule_make :: proc(after: [][]int, jobs: int, allocator: mem.Allocator) -> (s
 	}
 	states, err := make([]State, len(after), allocator)
 	if err != nil {return {}, false}
-	return Schedule{states = states, after = after, jobs = jobs}, true
+	return Schedule{states = states, after = after, order = order, jobs = jobs}, true
 }
 
 schedule_destroy :: proc(s: ^Schedule, allocator: mem.Allocator) {
@@ -58,17 +65,24 @@ schedule_candidate :: proc(s: ^Schedule) -> (part: int, ready: bool) {
 	for s.first_waiting < len(s.states) && s.states[s.first_waiting] != .Waiting {
 		s.first_waiting += 1
 	}
+	best := -1
 	outer: for i in s.first_waiting ..< len(s.states) {
 		if s.states[i] != .Waiting {continue}
 		for need in s.after[i] {
 			if s.states[need] != .Passed {continue outer}
 		}
-		return i, true
+		if s.order.imported != nil {
+			for previous in s.order.imported[i] {
+				if s.states[previous] < .Passed {continue outer}
+			}
+		}
+		if s.order.chain == nil {return i, true}
+		if best < 0 || s.order.chain[i] > s.order.chain[best] {best = i}
 	}
-	return 0, false
+	return best, best >= 0
 }
 
-// The first waiting part whose needs all passed, now Running.
+// The highest priority ready part, now Running.
 schedule_next :: proc(s: ^Schedule) -> (part: int, ok: bool) {
 	s.started = true
 	next, ready := schedule_candidate(s)

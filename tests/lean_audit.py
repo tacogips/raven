@@ -113,8 +113,6 @@ if args == ["--version"]:
     print("slot-test Lean")
 elif args[:1] == ["--run"]:
     Path(args[-1]).write_text(json.dumps({"declarations": 1, "theorems": 1, "problems": [], "exports": []}))
-elif "-o" in args:
-    Path(args[args.index("-o") + 1]).write_text("olean")
 elif name.startswith("P"):
     with (c / "events").open("a") as log:
         log.write("start " + name + "\\n")
@@ -127,6 +125,8 @@ elif name.startswith("P"):
             time.sleep(.02)
     with (c / "events").open("a") as log:
         log.write("end " + name + "\\n")
+if "-o" in args:
+    Path(args[args.index("-o") + 1]).write_text("olean")
 """
 
 
@@ -479,7 +479,8 @@ def l11(lab):
                 (("definitions", "X"), ("proof", "P"), ("proof", "Q"))), text)
     require(lab.audits() == 3, f"expected 3 audits, saw {lab.audits()}")
     logs = [p.read_text() for p in Path(env["RAVEN_BUILD_ROOT"]).rglob("log.txt")]
-    require(sum(log.count("definition audit ok: ./X.lean") for log in logs) >= 3, str(logs))
+    require(sum(log.count("definition audit ok: ./X.lean") for log in logs) == 1, str(logs))
+    require(sum(log.count("verified import: X.lean") for log in logs) == 2, str(logs))
     require(not list(Path(env["RAVEN_BUILD_ROOT"]).rglob("audits")), "run kept its private result store")
 
 

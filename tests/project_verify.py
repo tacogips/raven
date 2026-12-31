@@ -132,7 +132,7 @@ if name == "lean":
         if "overlap" in cfg:
             overlap(False)
         sys.exit(0)
-    if "overlap" in cfg and "-o" not in args:
+    if "overlap" in cfg and os.path.basename(args[-1]) != "RavenAudited.lean":
         overlap(True)
     if "-o" in args:
         with open(args[args.index("-o") + 1], "w") as f:
@@ -1442,7 +1442,12 @@ def coverage() -> int:
 def replay() -> int:
     env = dict(os.environ, RAVEN_RUNNER="tests/verify_schedule/replay")
     argv = [str(RAVEN), "quint", "test", MODEL, "safe", "200", "30", "42", "--after-replay", sys.executable, "-B", str(Path(__file__)), "coverage"]
-    return subprocess.run(argv, cwd=ROOT, env=env, timeout=TIMEOUT).returncode
+    result = subprocess.run(argv, cwd=ROOT, env=env, timeout=TIMEOUT)
+    if result.returncode:
+        return result.returncode
+    env["RAVEN_RUNNER"] = "tests/verify_order/replay"
+    return subprocess.run([str(RAVEN), "quint", "test", "specs/verify_order.qnt", "safe", "200", "30", "42"],
+                          cwd=ROOT, env=env, timeout=1800).returncode
 
 
 # ------------------------------------------------------------------ mutation controls
@@ -1483,10 +1488,12 @@ def binary(lab: Lab, tree: Path) -> Lab:
     return lab.with_raven(tree / "raven")
 
 
-def caught(case, lab: Lab, what: str) -> None:
+def caught(case, lab: Lab, what: str, reason: str = "") -> None:
     try:
         case(lab)
-    except Failed:
+    except Failed as error:
+        if reason and reason not in str(error):
+            raise Failed(f"{what} failed without the expected {reason!r} diagnostic: {error}") from error
         return
     raise Failed(f"the mutant passes {what}")
 
@@ -1517,7 +1524,7 @@ def m1(lab: Lab) -> None:
 
 def m2(lab: Lab) -> None:
     tree = schedule_mutant(lab, "m2", *SOURCE_EDITS["M2"][1:])
-    caught(p6, binary(lab, tree), "P6")
+    caught(p6, binary(lab, tree), "P6", reason="overlapped")
 
 
 def m3(lab: Lab) -> None:
@@ -1562,7 +1569,7 @@ def unchanged(lab: Lab) -> None:
     r = model_replay(lab, tree)
     require(r.returncode == 0, shown(r))
     control = binary(lab, tree)
-    for case in (p4, p7):
+    for case in (p4, p6, p7):
         case(control)
 
 

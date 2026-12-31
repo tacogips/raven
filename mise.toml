@@ -380,6 +380,7 @@ depends = ["test:prepare", "test:formal-unit"]
 description = "raven verify for projects: discovery, schedule model, native replay, stale files, selection and mutants"
 run = [
   "python -B tests/java_free.py python -B tests/veil_real.py model specs/verify_schedule.qnt 212",
+  "python -B tests/java_free.py python -B tests/veil_real.py model specs/verify_order.qnt 494",
   "python -B tests/java_free.py python -B tests/project_verify.py replay",
   "python -B tests/java_free.py python -B tests/project_verify.py",
 ]
@@ -442,9 +443,12 @@ run = "mise run test"
 
 
 [tasks."test:verify-reuse"]
-depends = ["test:formal-unit", "test:reuse-unit", "test:reuse-proof"]
-description = "Verify pass reuse with Lean, Quint, native replay, input changes and mutants"
-run = "python -B tests/java_free.py python -B tests/verify_reuse.py --shared-baseline"
+depends = ["test:formal-unit", "test:reuse-unit", "test:reuse-proof", "test:cli-unit"]
+description = "Verify pass reuse, single Lean compilation, and scheduling with Lean, Quint, native replay, input changes and mutants"
+run = [
+  "python -B tests/java_free.py python -B tests/lean_once.py",
+  "python -B tests/java_free.py python -B tests/verify_reuse.py --shared-baseline",
+]
 
 [tasks."test:build-reuse"]
 depends = ["test:formal-unit", "test:reuse-unit", "test:reuse-proof"]

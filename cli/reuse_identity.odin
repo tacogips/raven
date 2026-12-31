@@ -67,6 +67,9 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/ir.odin", #load("ir.odin")},
 		{"cli/ir_link_posix.odin", #load("ir_link_posix.odin")},
 		{"cli/lean.odin", #load("lean.odin")},
+		{"cli/lean_once_test.odin", #load("lean_once_test.odin")},
+		{"cli/lean_share.odin", #load("lean_share.odin")},
+		{"cli/lean_verified.odin", #load("lean_verified.odin")},
 		{"cli/main.odin", #load("main.odin")},
 		{"cli/odin_runner.odin", #load("odin_runner.odin")},
 		{"cli/output.odin", #load("output.odin")},
@@ -110,6 +113,7 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/verify_slots_posix.odin", #load("verify_slots_posix.odin")},
 		{"cli/verify_sources.odin", #load("verify_sources.odin")},
 		{"cli/verify_steps.odin", #load("verify_steps.odin")},
+		{"cli/verify_times.odin", #load("verify_times.odin")},
 	}
 	dirs := [?]Raven_Source_Directory{
 		{"formal/", #load_directory("../formal")},

@@ -78,7 +78,7 @@ if name == "runner" and "FAKE_CONTROL" in os.environ:
                               for arg in args]) + "\n")
     if (control / "runner-fails").exists():
         sys.exit(1)
-if name == "lean" and any(Path(a).name == "Q.lean" for a in args) and "-o" not in args:
+if name == "lean" and any(Path(a).name == "Q.lean" for a in args) and args[:1] != ["--run"]:
     control = Path(os.environ["FAKE_CONTROL"])
     if (control / "hold").exists():
         (control / ("inside." + str(os.getppid()))).touch()

@@ -203,6 +203,18 @@ run and which inputs differ from the latest stored pass. Use `--fresh` or
 fresh runs. You can safely delete `verify-store/v1` from the checkout’s
 Raven output directory.
 
+Lean proofs and definitions audit the artifact produced by their compilation.
+Verify waits for an import's part to settle before starting its importer, then
+shares a matching compiled module from the run or the pass store. Both the
+source and artifact digests are checked, and the entry audit still checks all
+imports. If a shared artifact is unavailable, the importing part compiles and
+audits that source itself. Split Lean modules are published with their sidecars
+and compiled locally by importers.
+
+Among ready parts, verify starts the part with the longest estimated remaining
+chain, using timings from earlier passes. You can delete `verify-store/v1/times`
+to restore inventory priority among ready parts. Timings do not affect reuse.
+
 Compiler settings such as `SDKROOT`, `CPATH`, and `ODIN_ROOT` affect keys
 for parts that compile or link. `LEAN_*` and `ELAN_*` affect Lean parts.
 `QUINT_*` affects Quint parts, with the evaluator identified by its files.

@@ -30,6 +30,7 @@ Verify_Reuse :: struct {
 	plan: formal.Plan,
 	allocator: mem.Allocator, // owns everything the state keeps for the whole command
 	store: reuse.Store,
+	lean: Lean_Share,
 	fresh, write_failed, wrote: bool,
 	root, system, embedded, lean_path: string,
 	raven_source: support.Hash,
@@ -326,7 +327,7 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 			reuse.add_required_file(&c, part.path)
 		case .Vectors:
 			part_odin_inputs(state, &c, part)
-			if part.lean {lean_part_inputs(state, &c, dirname(part.path), part.path)}
+			if part.lean {lean_part_inputs(state, &c, part.root, part.path)}
 			else {
 				reuse.add_quint(&c, part.path)
 				reuse_add_tool(state, &c, .Quint)
@@ -451,6 +452,7 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 			}
 		}
 	}
+	state.lean = lean_share_make(&state)
 	return state
 }
 
@@ -486,7 +488,7 @@ verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool, di
 	recapture_part(state, &cache, choices, done, index, describe = true)
 	if !rule.may_store(outcome, before, choices[index].before) {return}
 	record := rule.record_of(outcome, before)
-	if !product_publish(state, index, dir, record) {
+	if !lean_share_passed(state, &cache, index, dir, record) && !product_publish(state, index, dir, record) {
 		pending, begin_err := reuse.store_begin(state.store, record, part_label(state.plan, index), context.allocator)
 		if begin_err != .None || reuse.store_publish(&pending) != .None {
 			reuse.store_discard(&pending)
