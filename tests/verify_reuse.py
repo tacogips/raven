@@ -704,8 +704,12 @@ def u21(lab):
     for label in live_products | MODEL_M | BUILD:
         present = "\nprogram " in record_for(lab, label).read_text()
         require(present == (label in live_products), f"unexpected product retention for {label}: {present}")
-    objects = list((lab.store / "objects").iterdir())
-    require(len(objects) == 2, f"expected two live products, got {objects}")
+    # Only the live replay's two products and the compiled import of the proof are stored.
+    objects = sorted(item.name for entry in (lab.store / "objects").iterdir() for item in entry.iterdir()
+                     if item.name in {"olean", "runner", "traces"})
+    entries = len(list((lab.store / "objects").iterdir()))
+    require(objects == ["olean", "runner", "traces"] and entries == 3, f"unexpected products: {entries}, {objects}")
+    require("\nprogram " in record_for(lab, "definitions proofs/L.lean").read_text(), "the import's record names no product")
 
     trace_log = lab.control / "traces.log"
     first = [json.loads(line) for line in trace_log.read_text().splitlines()]
