@@ -72,14 +72,14 @@ def exceptions(lab, first, later, pieces):
 def integration(directory):
     lab = seed(directory)
     success(lab, ALL)  # T1
-    for name, content in (
+    for index, (name, content) in enumerate((
         ("dep/dep_test.odin", DORMANT + "// edit\n"),
         ("only/only.odin", ONLY + "// edit\n"),
         ("only/more.odin", "package only\nB :: 2\n"),
         ("dep/words.txt", "new words"),
-    ):
+    )):
         edit(lab.project, {name: content})
-        success(lab, BUILD_REPLAYS)  # T2
+        success(lab, BOTH if index == 0 else BUILD_REPLAYS)  # T2
     edit(lab.project, {
         "dep/dep.odin": DEP + '@(private="file") ' + MAX + "value :: proc() {local := 1; _ = local}\n",
         "dep/dep_test.odin": DORMANT + "table := [2]u64{1, max(u64)}\nx := transmute(f32)u32(1)\n",
@@ -312,7 +312,7 @@ def scope_reuse(directory):
                        "r/main.odin": REPLAY.replace("{}", "{dep.f()}")})
     success(lab, ALL)
     edit(lab.project, {"dep/dep_test.odin": "package dep\nev :: 4"})
-    success(lab, BUILD_REPLAYS)
+    success(lab, BOTH)
     edit(lab.project, {"dep/dep.odin": DEP + "f :: proc() {ev := 2; _ = ev}"})
     success(lab, BUILD_REPLAYS)
 

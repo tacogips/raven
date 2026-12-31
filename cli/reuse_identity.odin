@@ -1,6 +1,8 @@
 package main
 
 import "base:runtime"
+import "core:compress"
+import "core:compress/deflate"
 import "core:encoding/json"
 import "core:fmt"
 import "core:slice"
@@ -136,6 +138,8 @@ raven_source_files :: proc() -> []support.File {
 		{"odin/core/bytes/", #load_directory("core:bytes")},
 		{"odin/core/c/", #load_directory("core:c")},
 		{"odin/core/c/libc/", #load_directory("core:c/libc")},
+		{"odin/core/compress/", #load_directory("core:compress")},
+		{"odin/core/compress/deflate/", #load_directory("core:compress/deflate")},
 		{"odin/core/container/queue/", #load_directory("core:container/queue")},
 		{"odin/core/crypto/", #load_directory("core:crypto")},
 		{"odin/core/crypto/_subtle/", #load_directory("core:crypto/_subtle")},
@@ -145,6 +149,7 @@ raven_source_files :: proc() -> []support.File {
 		{"odin/core/encoding/hex/", #load_directory("core:encoding/hex")},
 		{"odin/core/encoding/json/", #load_directory("core:encoding/json")},
 		{"odin/core/fmt/", #load_directory("core:fmt")},
+		{"odin/core/hash/", #load_directory("core:hash")},
 		{"odin/core/io/", #load_directory("core:io")},
 		{"odin/core/log/", #load_directory("core:log")},
 		{"odin/core/math/", #load_directory("core:math")},
@@ -211,6 +216,7 @@ raven_source_files :: proc() -> []support.File {
 		#config(ODIN_NET_TCP_NODELAY_DEFAULT, true),
 		#config(POSIX_FD_SETSIZE, 256 when ODIN_OS == .NetBSD else 1024),
 		#config(ODIN_CRYPTO_COMPACT, false),
+		compress.COMPRESS_OUTPUT_ALLOCATE_MAX, compress.COMPRESS_MEMORY_MAX, deflate.SMALL_INPUT_OPTIMIZATION,
 	})
 	if _, err := append(&files,
 		support.File{"@compiler/options", transmute([]byte)options},

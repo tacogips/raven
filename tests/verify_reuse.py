@@ -18,6 +18,7 @@ from check_modes import controls
 from fault_controls import Anchor, gate
 import tempfile
 import time
+import zlib
 
 from init_run import computed_output
 from project_verify import FAKE, model, require, real_tool, shown, write
@@ -73,6 +74,8 @@ if "FAKE_CONTROL" in os.environ and not (name == "quint" and len(args) > 1 and P
 if name == "runner" and "FAKE_CONTROL" in os.environ:
     import hashlib
     control = Path(os.environ["FAKE_CONTROL"])
+    if (control / "skip-trace-hash").exists():
+        sys.exit(0)
     with open(control / "traces.log", "a") as log:
         log.write(json.dumps([(Path(arg).name, hashlib.sha256(Path(arg).read_bytes()).hexdigest())
                               for arg in args]) + "\n")
@@ -91,6 +94,21 @@ if name == "lean" and any(Path(a).name == "Q.lean" for a in args) and args[:1] !
         os.kill(os.getpid(), signal.SIGTERM)
     if os.environ.get("FAKE_Q_EXIT"):
         sys.exit(int(os.environ["FAKE_Q_EXIT"]))
+
+if "FAKE_CONTROL" in os.environ:
+    import atexit
+    control = Path(os.environ["FAKE_CONTROL"])
+    if name == "quint" and "--out-itf" in args and (control / "large-trace").exists():
+        pattern = args[args.index("--out-itf") + 1]
+        if Path(args[1]).name == "m.qnt" and args[0] != "test":
+            atexit.register(os.truncate, pattern.replace("{seq}", "0"), 129 * 1024 * 1024)
+    if name == "odin" and (control / "large-runner").exists():
+        def extend_runner(path):
+            with open(path, "ab") as runner:
+                runner.write(b"\n#" + b" " * (65 * 1024 * 1024) + b"\n")
+        for arg in args:
+            if arg.startswith("-out:"):
+                atexit.register(extend_runner, arg[5:])
 '''
 
 
@@ -206,15 +224,15 @@ def u2(lab):
     write(lab.project / "raven.json", json.dumps(lab.config(), indent=4))
     check(set())
     cases = [
-        ("specs/base.qnt", {"model specs/base.qnt"} | MODEL_M | REPLAY_MODEL),
+        ("specs/base.qnt", {"model specs/base.qnt"} | MODEL_M | REPLAY_MODEL | BUILD),
         ("specs/m.qnt", MODEL_M | REPLAY_MODEL),
         ("specs/other.qnt", {"model specs/other.qnt"}),
         ("proofs/L.lean", LEAN-Q),
         ("r/saved.itf.json", REPLAY_TRACE),
-        ("r/table.txt", BUILD_REPLAYS), ("vendor/v/v.odin", BUILD_REPLAYS), ("vendor/v/libv.a", BUILD_REPLAYS),
-        ("vendor/v/w.odin", BUILD_REPLAYS), ("@odin", BUILD_REPLAYS), ("@quint", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL),
-        ("@core", BUILD_REPLAYS), ("@evaluator", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL),
-        ("@lean-version", LEAN), ("@odin-version", BUILD_REPLAYS),
+        ("r/table.txt", BOTH), ("vendor/v/v.odin", BUILD_REPLAYS), ("vendor/v/libv.a", BUILD_REPLAYS),
+        ("vendor/v/w.odin", BUILD_REPLAYS), ("@odin", BUILD_REPLAYS), ("@quint", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL | BUILD),
+        ("@core", BOTH), ("@evaluator", {"model specs/base.qnt", "model specs/other.qnt"} | MODEL_M | REPLAY_MODEL | BUILD),
+        ("@lean-version", LEAN), ("@odin-version", BOTH),
     ]
     for name, want in cases:
         special = {
@@ -277,9 +295,9 @@ def u5(lab):
     runner = lab.project / "r/main.odin"
     source = runner.read_text()
     write(runner, source.replace('#load("table.txt")', "#load(NAME)"))
-    for _ in range(2):
+    for ran in (BOTH, BUILD_REPLAYS):
         result = lab.run()
-        expect(result, BUILD_REPLAYS, ALL-BUILD_REPLAYS)
+        expect(result, ran, ALL-ran)
         require("cannot resolve Odin load" in result.stdout, shown(result))
     write(runner, source)
     for _ in range(2):
@@ -325,7 +343,7 @@ def u6(lab):
     fixture = lab.project / "r/fixtures/f"
     write(fixture, "a")
     lab.config(lambda cfg: cfg["replays"]["r"].update(inputs=["r/fixtures"]))
-    expect(lab.run(), REPLAYS, ALL-REPLAYS)
+    expect(lab.run(), BOTH, ALL-BOTH)
     write(fixture, "b")
     expect(lab.run(), REPLAYS, ALL-REPLAYS)
     expect(lab.run(), set(), ALL)
@@ -488,9 +506,9 @@ def u16(lab):
         write(path, "before")
     expect(lab.run(), ALL, set())
     expect(lab.run(), set(), ALL)
-    for path in paths:
+    for path, ran in zip(paths, (BOTH, BUILD_REPLAYS, BUILD_REPLAYS)):
         write(path, "after")
-        expect(lab.run(), BUILD_REPLAYS, ALL-BUILD_REPLAYS)
+        expect(lab.run(), ran, ALL-ran)
         expect(lab.run(), set(), ALL)
     lab.config(lambda cfg: cfg["replays"]["r"].pop("flags"))
     for _ in range(2):
@@ -512,8 +530,8 @@ def u17(lab):
     start(lab)
     for env in [{key: value} for key, value in SHELL.items()] + [SHELL]:
         expect(lab.run(env=env), set(), ALL)
-    for env, ran in [({"SDKROOT": "/other"}, BUILD_REPLAYS), ({LEAN_ENV: "1"}, LEAN),
-                     ({QUINT_ENV: "1"}, MODELS | REPLAY_MODEL), ({"LD_X": "1"}, ALL)]:
+    for env, ran in [({"SDKROOT": "/other"}, BOTH), ({LEAN_ENV: "1"}, LEAN),
+                     ({QUINT_ENV: "1"}, MODELS | REPLAY_MODEL | BUILD), ({"LD_X": "1"}, ALL)]:
         expect(lab.run(env=env), ran, ALL-ran)
 
 
@@ -610,14 +628,24 @@ def u20(lab):
     write(lab.project / "specs/m.qnt", model("m", '  import base.* from "./base"\n  run one = init\n'))
     trace_log = lab.control / "traces.log"
 
-    def run(ran):
+    def run(ran, env=None):
         trace_log.unlink(missing_ok=True)
-        expect(lab.run(), ran, ALL-ran)
+        expect(lab.run(env=env), ran, ALL-ran)
         traces = [json.loads(line) for line in trace_log.read_text().splitlines()]
         require(len(traces) == 2, str(traces))
         return sorted(traces, key=lambda row: row[0][0])
 
-    expected = run(ALL)
+    expected = run(ALL, {"RAVEN_KEEP_TEST_SCRATCH": "1"})
+    first_run, = lab.output.glob("verify.*")
+    # Identify the model directory by the named run that only m declares.
+    model_dir, = {path.parent.parent for path in first_run.glob("*/runs/one.itf.json")}
+    traces = sorted(path for area in ("random", "runs") for path in (model_dir / area).glob("*.itf.json"))
+    bundle = bytearray(f"raven-bundle 1 {len(traces)}\n".encode())
+    for path in traces:
+        payload = path.read_bytes()
+        bundle.extend(f"{len(payload)} {path.relative_to(model_dir).as_posix()}\n".encode())
+        bundle.extend(payload)
+    shutil.rmtree(first_run)
     require(any(name == "one.itf.json" for row in expected for name, _ in row), "named run trace missing")
     for _ in range(2):
         require(run(REPLAYS) == expected, "restored traces differ from the first run")
@@ -633,7 +661,10 @@ def u20(lab):
         product = lab.store / "objects" / digest / name
         good = product.read_bytes()
         if name == "traces":
-            bad = good.replace(b'"#bigint": "1"', b'"#bigint": "2"', 1)
+            require(zlib.decompress(good) == bundle and len(good) < len(bundle),
+                    "stored zlib stream differs from independently encoded traces")
+            middle = len(good) // 2
+            bad = good[:middle] + bytes([good[middle] ^ 1]) + good[middle+1:]
         else:
             bad = good[:-1] + bytes([good[-1] ^ 1])
         require(bad != good and len(bad) == len(good), "same-size corruption was not applied")
@@ -661,7 +692,55 @@ def u20(lab):
     require(len(list(remaining.iterdir())) == 4, str(list(remaining.iterdir())))
 
 
-CASES = (u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20)
+def u21(lab):
+    lab.setup()
+    write(lab.project / "live/main.odin", 'package main\nimport "core:sys/posix"\nmain :: proc() {}\n')
+    write(lab.project / "specs/live.qnt", model("live", "  run liveInput = init\n"))
+    lab.config(lambda cfg: cfg["replays"].update(live={"models": ["specs/live.qnt"]}))
+    live_products = {"model specs/live.qnt", "build live"}
+    live_replay = {"replay live"}
+    all_parts = ALL | live_products | live_replay
+    expect(lab.run(), all_parts, set())
+    for label in live_products | MODEL_M | BUILD:
+        present = "\nprogram " in record_for(lab, label).read_text()
+        require(present == (label in live_products), f"unexpected product retention for {label}: {present}")
+    objects = list((lab.store / "objects").iterdir())
+    require(len(objects) == 2, f"expected two live products, got {objects}")
+
+    trace_log = lab.control / "traces.log"
+    first = [json.loads(line) for line in trace_log.read_text().splitlines()]
+    live_inputs = next(row for row in first if any(name == "liveInput.itf.json" for name, _ in row))
+    for _ in range(2):
+        lab.log.unlink()
+        trace_log.unlink()
+        expect(lab.run(), live_replay, all_parts-live_replay)
+        calls = [json.loads(line) for line in lab.log.read_text().splitlines()]
+        require(all(call["args"] == ["--version"] for call in calls if call["tool"] == "quint"), str(calls))
+        require([json.loads(line) for line in trace_log.read_text().splitlines()] == [live_inputs],
+                "live replay inputs changed after restore")
+    for value, ran in (("first", BOTH), ("second", BUILD_REPLAYS)):
+        write(lab.project / "r/table.txt", value)
+        expect(lab.run(), ran | live_replay, all_parts-ran-live_replay)
+
+
+def u22(lab):
+    for control, label, limit in (("large-trace", "model specs/m.qnt", 128),
+                                  ("large-runner", "build r", 64)):
+        case = Lab(lab.directory / control, lab.binary)
+        case.setup()
+        case.config(lambda cfg: cfg["replays"]["r"].pop("inputs"))
+        write(case.project / "r/main.odin", 'package main\nimport "core:sys/posix"\nmain :: proc() {}\n')
+        (case.control / control).touch()
+        # Skip payload hashing in the fake runner for this sparse-file limit fixture.
+        write(case.control / "skip-trace-hash", "")
+        for ran in (ALL, REPLAYS | {label}):
+            result = case.run()
+            expect(result, ran, ALL-ran)
+            require(f"of {label} " in result.stdout and f"{limit} MiB" in result.stdout, shown(result))
+            require("\nprogram " not in record_for(case, label).read_text(), f"{label} stored an oversized product")
+
+
+CASES = (u1, u2, u3, u4, u5, u6, u7, u8, u9, u10, u11, u12, u13, u14, u15, u16, u17, u18, u19, u20, u21, u22)
 
 
 def real_environment(directory):
@@ -894,8 +973,15 @@ INPUT_EDITS.update({
             "return .Remove"),
     "M11": ("reuse/described.odin", "if !old_ok || !inputs_live(s, key, allocator)",
             "_ = key\n\tif !old_ok"),
-    "M12": ("reuse/program.odin", "named, program_product(lock, name))",
-            "named, rule.Product{named.digest, program_product(lock, name).size})"),
+    "M12": ("reuse/program.odin", "found := program_bytes(p.lock, name, bytes)",
+            "found := program_bytes(p.lock, name, bytes)\n\tfound.digest = named.digest"),
+    "M13": ("cli/verify_products.odin", "!state.choices[i].before.known ||",
+            "true || !state.choices[i].before.known ||"),
+    "M14": ("reuse/bundle.odin", "packed, -1, {max_output_size = limit}",
+            "packed, -1, {max_output_size = 0}"),
+    "M15": ("formal/simulated.odin", ' && qualifier != "action"', ""),
+    "M16": ("formal/scan.odin", 'if language == .Lean && strings.has_prefix(text[i:], "«") {',
+            'if false && language == .Lean && strings.has_prefix(text[i:], "«") {'),
 })
 
 
@@ -904,6 +990,21 @@ def input_mutant(directory, odin, env, name):
                                            "lean-odin", "tests/parity_native/spec", "tests/verify_reuse/closure"))
     path, old, new = INPUT_EDITS[name]
     replace(tree / path, old, new)
+    unit_cases = {"M14": ("reuse", "bundle_pack_limits", "accepted output limit"),
+                  "M15": ("formal", "simulated_definitions", 'accepted "never"'),
+                  "M16": ("formal", "closure_lean_use", "expected use")}
+    if name in unit_cases:
+        package, test, diagnostic = unit_cases[name]
+        binary = directory / f"{name}-unit"
+        memory = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
+        command([odin, "check", tree / package, "-vet", "-no-entry-point", memory], ROOT, None, directory)
+        command([odin, "build", tree / package, "-build-mode:test", "-o:none", memory, f"-out:{binary}"],
+                ROOT, None, directory)
+        result = command([binary, f"-tests:{test}"], ROOT, None, directory, 1)
+        require(f"{package}.{test}" in result.stdout + result.stderr and
+                diagnostic in result.stdout + result.stderr, shown(result))
+        print(f"{name} rejected", flush=True)
+        return
     mutant = native_build(directory, odin, tree / "cli", name+"-raven")
     command([mutant, "install", tree / "bin"], tree, env, directory)
     lab = Lab(directory / (name+"-project"), tree / "bin/raven")
@@ -927,7 +1028,8 @@ def input_mutant(directory, odin, env, name):
             "M9": (u18, "unexpected child environment"),
             "M10": (u17, "got (set()"),
             "M11": (u19, "last description refers to a missing pass"),
-            "M12": (u20, "model specs/m.qnt did not rerun with its replays after product damage"),
+            "M12": (u20, "build r did not rerun with its replays after product damage"),
+            "M13": (u21, "unexpected product retention"),
         }[name]
         try:
             case(lab)
@@ -953,7 +1055,7 @@ def mutations(directory, odin, replay_info, selected=None):
         pending = [pool.submit(native_mutant, directory, odin, traces, env, mutant)
                    for mutant in NATIVE_MUTANTS if selected is None or mutant[0] in selected]
         pending.extend(pool.submit(input_mutant, directory, odin, env, name)
-                       for name in ("M5", "M8", "M9", "M10", "M11", "M12") if selected is None or name in selected)
+                       for name in ("M5", "M8", "M9", "M10", "M11", "M12", "M13", "M14", "M15", "M16") if selected is None or name in selected)
         if selected is None or "M7" in selected:
             pending.append(pool.submit(model_mutant, directory, env))
         for result in pending:

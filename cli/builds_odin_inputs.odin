@@ -27,25 +27,32 @@ compile_env_name :: proc(name: string) -> bool {
 }
 
 odin_build_env_key :: proc(name: string) -> bool {
-	return compile_env_name(name) || name == "LANG" || name == "LC_ALL" || name == "LC_CTYPE" ||
-	       name == "TZ" || strings.has_prefix(name, "ODIN_") || strings.has_prefix(name, "LD_") ||
-	       strings.has_prefix(name, "DYLD_")
+	return !strings.has_prefix(name, "RAVEN_") && env_use({.Tools, {.Compile}}, name) == .Key
 }
 
 odin_build_environment :: proc(clang: string, allocator: mem.Allocator) -> []string {
 	current, err := os.environ(allocator)
 	if err != nil {out_of_memory()}
-	env, alloc_err := make([dynamic]string, 0, len(current)+1, allocator)
+	env, alloc_err := make([dynamic]string, 0, len(current)+len(VERIFY_FIXED_ENV)+1, allocator)
 	if alloc_err != nil {out_of_memory()}
 	for entry in current {
 		name, _, _ := strings.partition(entry, "=")
 		if name == "ODIN_CLANG_PATH" && clang != "" {continue}
 		if odin_build_env_key(name) || name == "PATH" || name == "HOME" || name == "USER" ||
 		   name == "LOGNAME" || name == "TMPDIR" || name == "TERM" || name == "NO_COLOR" || name == "COLORTERM" {
-			append(&env, entry)
+			if _, err := append(&env, entry); err != nil {out_of_memory()}
 		}
 	}
-	if clang != "" {append(&env, fmt.aprintf("ODIN_CLANG_PATH=%s", clang))}
+	for setting in VERIFY_FIXED_ENV {
+		entry, err := strings.concatenate({setting[0], "=", setting[1]}, allocator)
+		if err != nil {out_of_memory()}
+		if _, push_err := append(&env, entry); push_err != nil {out_of_memory()}
+	}
+	if clang != "" {
+		entry, err := strings.concatenate({"ODIN_CLANG_PATH=", clang}, allocator)
+		if err != nil {out_of_memory()}
+		if _, push_err := append(&env, entry); push_err != nil {out_of_memory()}
+	}
 	return env[:]
 }
 

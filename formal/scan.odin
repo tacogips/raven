@@ -122,7 +122,14 @@ tokens :: proc(text: string, language: Language, allocator: mem.Allocator) -> (o
 			}
 		case word_byte(c, language):
 			start := i
-			for i < len(text) && (word_byte(text[i], language) || (language == .Lean && text[i] == '\'')) {i += 1}
+			for i < len(text) && (word_byte(text[i], language) || (language == .Lean && text[i] == '\'')) {
+				if language == .Lean && strings.has_prefix(text[i:], "«") {
+					end := strings.index(text[i+len("«"):], "»")
+					i = len(text) if end < 0 else i + len("«") + end + len("»")
+				} else {
+					i += 1
+				}
+			}
 			append(&list, Token{text[start:i], false, start, false}) or_return
 		case c == ' ' || c == '\t' || c == '\r' || c == '\n':
 			i += 1

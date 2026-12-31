@@ -784,10 +784,8 @@ application_condition :: proc(w: ^Defined_Walk, e: Quint_Object, env: ^Scope) ->
 
 @(private)
 is_selected_definition :: proc(node, decl: Quint_Object, action: bool) -> bool {
-	qualifier := qstr(decl, "qualifier")
-	return qstr(node, "kind") == "name" && qstr(decl, "kind") == "def" &&
-		qstr(qobj(decl, "expr"), "kind") != "lambda" &&
-		action == (qualifier == "action")
+	return qstr(node, "kind") == "name" && is_parameterless_definition(decl) &&
+	       action == (qstr(decl, "qualifier") == "action")
 }
 
 @(private)
@@ -831,7 +829,7 @@ refute_definition :: proc(compiled, name: string) -> bool {
 		for value in qarray(module, "declarations") {
 			decl := value.(Quint_Object) or_else nil
 			if ir_id(decl) == id {
-				return is_selected_definition(node, decl, false) && is_qualifier(qstr(decl, "qualifier"))
+				return qstr(node, "kind") == "name" && is_value_definition(decl)
 			}
 		}
 	}

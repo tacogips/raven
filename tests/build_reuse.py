@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from check_modes import controls
 from fault_controls import Anchor, gate
 import tempfile
 import time
@@ -49,6 +50,9 @@ def mark(event):
         log.write(json.dumps([event, os.getpid(), args]) + "\n")
 
 mark("start")
+with (control / "compiler-environment.jsonl").open("a") as log:
+    names = ("LANG", "LC_ALL", "LC_CTYPE", "TZ", "ODIN_X", "ODIN_CHECK_JOBS")
+    log.write(json.dumps({name: os.environ.get(name) for name in names}) + "\n")
 try:
     if (control / "hold").exists():
         deadline = time.monotonic() + 1800
@@ -309,7 +313,7 @@ def b2(p):
     check()
     env["LIBRARY_PATH"] = str(p.project)
     check()
-    env["ODIN_X"] = "1"
+    env["SOURCE_DATE_EPOCH"] = "1"
     check()
     with p.wrapper.open("a") as f:
         f.write("\n")
@@ -663,7 +667,29 @@ def b18(p):
     p.must_compile(1, path="small", args=None, env=env)
 
 
-CASES = (b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18)
+def b19(p):
+    path = p.project / "app/main.odin"
+    with path.open("a") as file:
+        file.write('''
+@(test)
+environment :: proc(t: ^testing.T) {
+    fmt.printfln("test environment %s %s", os.get_env_alloc("ODIN_X", context.temp_allocator),
+                os.get_env_alloc("LANG", context.temp_allocator))
+}
+''')
+    p.must_compile(1)
+    env = {"LANG": "ja_JP.UTF-8", "LC_ALL": "ja_JP.UTF-8", "LC_CTYPE": "en_US.UTF-8",
+           "TZ": "Asia/Tokyo", "ODIN_X": "caller", "ODIN_CHECK_JOBS": "3"}
+    for settings in [{name: value} for name, value in env.items()] + [env]:
+        p.must_compile(0, env=settings)
+    result = p.must_compile(1, env=env, flags=("--fresh",), args=("-tests:environment",))
+    require("test environment caller ja_JP.UTF-8" in result.stdout, shown(result))
+    observed = json.loads((p.directory / "compiler-environment.jsonl").read_text().splitlines()[-1])
+    require(observed == {"LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC", "LC_CTYPE": None,
+                         "ODIN_X": None, "ODIN_CHECK_JOBS": None}, str(observed))
+
+
+CASES = (b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19)
 
 
 def units_and_proof(directory, shared_baseline):
@@ -709,6 +735,9 @@ NATIVE_MUTATIONS = {
     "n5": ("reuse/odin_walk.odin", "for name in add_directory(c, path, false) {",
            "for name in ([]string{}) {"),
     "n6": ("cli/odin_runner.odin", "if !found { missing = true", "if !found { _ = &missing"),
+    "n9": ("cli/builds_odin_inputs.odin",
+           '!strings.has_prefix(name, "RAVEN_") && env_use({.Tools, {.Compile}}, name) == .Key',
+           '(!strings.has_prefix(name, "RAVEN_") && env_use({.Tools, {.Compile}}, name) == .Key) || strings.has_prefix(name, "ODIN_")'),
     "n7": ("cli/builds_odin_inputs.odin", 'reuse.add_value(c, fmt.aprintf("flag.%d", i), arg)',
            '_ = i'),
 }
@@ -738,6 +767,13 @@ def lean_mutant(tree, logs, theorem):
 
 
 def mutation_case(project, key):
+    if key == "n9":
+        try:
+            b19(project)
+        except Exception as error:
+            require("expected 0 compiles, got 1" in str(error), str(error))
+            return
+        raise AssertionError("n9 survived")
     if key == "n1":
         project.must_compile(1)
         product = project.records()[0].read_text().split("program ")[1].split()[0]
@@ -783,8 +819,10 @@ LIMIT_MUTATION = ("size <= limit && used <= limit - size", "used + size <= limit
 DEPENDENCY_MUTATION = ('reason = odin_compiler_witness(&before, work.dir, odin.root)', 'reason = ""')
 
 
-def mutants(directory, traces):
+def mutants(directory, traces, selected=None):
     for key, (file, old, new) in NATIVE_MUTATIONS.items():
+        if selected is not None and key not in selected:
+            continue
         tree = directory / key
         packages = ("cli", "reuse", "formal", "quint-odin", "ir", "support", "lean-odin",
                     "tests/parity_native/spec", "tests/build_reuse/replay")
@@ -805,6 +843,9 @@ def mutants(directory, traces):
         mutation_case(Project(directory / f"{key}-project", binary), key)
         print(f"{key.upper()} rejected", flush=True)
 
+    if selected is not None:
+        return
+
     tree = directory / "n2"
     shutil.copytree(ROOT / "reuse/rule", tree / "reuse/rule")
     replace(tree / "reuse/rule/program.odin", *LIMIT_MUTATION)
@@ -824,7 +865,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--shared-baseline", action="store_true",
                         help="formal and reuse unit tests and the reuse proof passed as mise dependencies")
-    parser.add_argument("cases", nargs="*", help="b1 through b18, model, unit, or mutants")
+    parser.add_argument("cases", nargs="*", help="b1 through b19, model, unit, mutants, or n9")
     args = parser.parse_args()
     directory = Path(tempfile.mkdtemp(prefix="build reuse ", dir=ROOT / ".raven"))
     print(f"Complete command logs under {directory.resolve()}", flush=True)
@@ -833,6 +874,13 @@ def main():
         case(Project(directory / case.__name__))
         print(f"{case.__name__.upper()} passed", flush=True)
 
+    if args.cases == ["n9"]:
+        require(controls(), "set ODIN_CHECK_CONTROLS=1 to run source controls")
+        acceptance(b19)
+        mutants(directory, None, {"n9"})
+        return
+    if "mutants" in args.cases:
+        require(controls(), "set ODIN_CHECK_CONTROLS=1 to run source controls")
     selected = [case for case in CASES if not args.cases or case.__name__ in args.cases or "mutants" in args.cases]
     valid = {case.__name__ for case in CASES} | {"model", "unit", "mutants"}
     require(set(args.cases) <= valid, f"unknown selection: {set(args.cases) - valid}")

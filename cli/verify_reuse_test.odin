@@ -83,3 +83,22 @@ env_lists_leave_no_gap :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+test_verify_jobs :: proc(t: ^testing.T) {
+	for sample in ([?][3]int{{0, 6, 6}, {0, 1024, 64}, {0, 1, 1}, {2, 6, 2}, {64, 2, 64}}) {
+		testing.expect_value(t, verify_jobs(sample[0], sample[1]), sample[2])
+	}
+	testing.expect_value(t, verify_pool_size(5), 5)
+}
+
+@(test)
+test_odin_build_env_key :: proc(t: ^testing.T) {
+	for name in ([?]string{"SDKROOT", "CPATH", "CLANG_TEST", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "ODIN_ROOT",
+	                       "ODIN_CLANG_PATH", "ODIN_LLD_PATH", "ODIN_NASM_PATH", "ODIN_ANDROID_TEST", "SOURCE_DATE_EPOCH"}) {
+		testing.expectf(t, odin_build_env_key(name), "missing %s", name)
+	}
+	for name in ([?]string{"LANG", "LC_ALL", "LC_CTYPE", "TZ", "ODIN_X", "ODIN_CHECK_JOBS", "RAVEN_X", "RAVEN_SPEC_ROOT"}) {
+		testing.expectf(t, !odin_build_env_key(name), "unexpected %s", name)
+	}
+}

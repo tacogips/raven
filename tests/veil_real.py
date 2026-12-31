@@ -206,12 +206,16 @@ action init = all { n' = 0, flag' = false }
 action step = all { n' = n, flag' = flag }
 action never = all { n > 0, n' = n, flag' = flag }
 val falseProperty = flag""")
-        for name in ("never", "flag"):
-            result = command(RAVEN, "quint", "refute", spec, name)
-            expect(result, 3, stderr="expected a named definition")
-            assert not result.stdout
-        expect(command(RAVEN, "quint", "refute", spec, "falseProperty"), 0,
-               "violated falseProperty: simulator")
+        spec.write_text('module lib { val far = false }\n' +
+                        spec.read_text().replace("module m {", "module m {\nimport lib.*", 1))
+        for selectors in ((), ("--main", "m")):
+            for name in ("never", "flag"):
+                result = command(RAVEN, "quint", "refute", spec, name, *selectors)
+                expect(result, 3, stderr="expected a named definition")
+                assert not result.stdout
+            for name in ("falseProperty", "far"):
+                expect(command(RAVEN, "quint", "refute", spec, name, *selectors), 0,
+                       f"violated {name}: simulator")
     elif case == "source-snapshot":
         quint = os.environ.get("RAVEN_TOOL_QUINT") or str(Path(subprocess.check_output(
             ["mise", "which", "quint"], text=True).strip()))

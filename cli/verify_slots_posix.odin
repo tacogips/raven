@@ -2,10 +2,8 @@
 package main
 
 import "core:fmt"
-import "core:os"
 import "core:strconv"
 import "core:strings"
-import "core:sys/info"
 import "core:time"
 import "../reuse"
 
@@ -22,12 +20,8 @@ Verify_Slots :: struct {
 }
 
 verify_slots :: proc(configured: int, inherited: string) -> Verify_Slots {
-	count := configured
+	count := verify_pool_size(configured)
 	dir := trim_trailing_slashes(audit_cache_dir("RAVEN_VERIFY_SLOT_DIR", ".cache/raven/verify-slots"))
-	if count == 0 {
-		memory, _, _, _, known := info.ram_stats()
-		count = reuse.slot_count(os.get_processor_core_count(), memory if known else 0)
-	}
 	valid := ""
 	prefix := join_path(dir, "slot.")
 	if is_absolute(dir) && strings.has_prefix(inherited, prefix) {

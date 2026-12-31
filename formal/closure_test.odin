@@ -80,7 +80,7 @@ virtual.arena_init_growing(&a)`, ""},
 	word, err = lean_reads_outside(`def x := s!"{IO.FS.readFile path}"`, context.allocator)
 	testing.expect(t, err == nil && word == "IO")
 	word, err = lean_reads_outside("def x := «IO».println", context.allocator)
-	testing.expect(t, err == nil && word == "quoted identifier")
+	testing.expect(t, err == nil && word == "IO")
 }
 
 @(test)
@@ -118,6 +118,16 @@ closure_lean_use :: proc(t: ^testing.T) {
 		{`def x := s!"{x`, {outside = "string interpolation"}},
 		{`import all Lean.Elab`, {runs = "Lean"}},
 		{`import Lake`, {runs = "Lake"}},
+		{`inductive K | «end» | «from» | «begin»`, {}},
+		{`def x := «IO».println`, {effect = "IO"}},
+		{`def «a -- b» := IO.x`, {effect = "IO"}},
+		{`def «a "q» := IO.x`, {effect = "IO"}},
+		{`def «/-» := IO.x`, {effect = "IO"}},
+		{`def x := s!"{«}» IO.x}"`, {effect = "IO"}},
+		{`@[«init»] def z := 1`, {runs = "init"}},
+		{`def «include_str» := 1`, {outside = "include_str"}},
+		{`def «y := 1`, {outside = "quoted identifier"}},
+		{`def y» := 1`, {outside = "quoted identifier"}},
 		{`@[scoped init setup] def x := unsafeIO y`, {runs = "init"}},
 		{`example : True := by decide +native`, {runs = "native"}},
 		{"#print axioms x\n#check x\n#eval x\nrun_cmd pure ()", {runs = "#eval"}},
@@ -127,5 +137,14 @@ closure_lean_use :: proc(t: ^testing.T) {
 		use, err := lean_use(sample.text, context.allocator)
 		testing.expect_value(t, err, mem.Allocator_Error.None)
 		testing.expect_value(t, use, sample.use)
+	}
+}
+
+@(test)
+closure_quoted_imports :: proc(t: ^testing.T) {
+	for source in ([?]string{"import «sub».L", "import sub.«L»"}) {
+		imports, certain, err := lean_source_imports(source, context.allocator)
+		defer delete(imports)
+		testing.expect(t, !certain && err == nil)
 	}
 }

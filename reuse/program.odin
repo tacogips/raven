@@ -81,27 +81,64 @@ object_path :: proc(s: Program_Store, digest: rule.Digest, suffix: string, alloc
 	return strings.concatenate({s.dir, "/objects/", string(wire[:]), suffix}, allocator)
 }
 
-program_open :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64), touch := true) -> (Program, bool) {
-	if fresh || !now.known {return {}, false}
+@(private)
+program_locate :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64)) -> (Program, rule.Record, bool) {
+	if fresh || !now.known {return {}, {}, false}
 	record, named := store_lookup_program(Store{s.dir}, now.key, allocator)
-	if !record.intact || named.size == 0 || named.size > max_size {return {}, false}
+	if !rule.may_reuse(fresh, now, record) || named.size == 0 || named.size > max_size {return {}, {}, false}
 	suffix, err := strings.concatenate({"/", name}, allocator)
-	if err != nil {return {}, false}
+	if err != nil {return {}, {}, false}
 	defer delete(suffix, allocator)
 	dir, dir_err := object_path(s, named.digest, "", allocator)
-	if dir_err != nil {return {}, false}
+	if dir_err != nil {return {}, {}, false}
 	defer delete(dir, allocator)
 	objects, _ := os.split_path(dir)
-	if !program_is_directory(objects, allocator) || !program_is_directory(dir, allocator) {return {}, false}
+	if !program_is_directory(objects, allocator) || !program_is_directory(dir, allocator) {return {}, {}, false}
 	path, path_err := object_path(s, named.digest, suffix, allocator)
-	if path_err != nil {return {}, false}
+	if path_err != nil {return {}, {}, false}
 	lock, result := lock_fd(path, true, true, false, false, allocator)
 	p := Program{path, named, lock, allocator}
-	if result != .Locked || !program_executable(lock) || !rule.may_reuse_program(fresh, now, record, named, program_product(lock, name)) || (touch && !program_touch(lock)) {
+	if result != .Locked || !program_executable(lock) {
+		program_close(&p)
+		return {}, {}, false
+	}
+	return p, record, true
+}
+
+program_open :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64), touch := true) -> (Program, bool) {
+	p, record, ok := program_locate(s, fresh, now, name, allocator, max_size)
+	if !ok {return {}, false}
+	if !rule.may_reuse_program(fresh, now, record, p.product, program_product(p.lock, name)) ||
+	   (touch && !program_touch(p.lock)) {
 		program_close(&p)
 		return {}, false
 	}
 	return p, true
+}
+
+program_present :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64)) -> bool {
+	p, _, ok := program_locate(s, fresh, now, name, allocator, max_size)
+	if !ok {return false}
+	defer program_close(&p)
+	return program_size(p.lock) == p.product.size
+}
+
+// lifetime: bytes belong to allocator and are exactly those whose digest was checked.
+program_read :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64)) -> ([]byte, bool) {
+	p, record, ok := program_locate(s, fresh, now, name, allocator, max_size)
+	if !ok {return nil, false}
+	defer program_close(&p)
+	named := p.product
+	if named.size > u64(max(int)) || named.size != program_size(p.lock) {return nil, false}
+	bytes, err := make([]byte, int(named.size), allocator)
+	if err != nil {return nil, false}
+	found := program_bytes(p.lock, name, bytes)
+	if !rule.may_reuse_program(fresh, now, record, named, found) ||
+	   !program_touch(p.lock) {
+		delete(bytes, allocator)
+		return nil, false
+	}
+	return bytes, true
 }
 
 program_printed :: proc(p: Program) -> Program_Error {

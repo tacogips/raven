@@ -7,14 +7,16 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:sys/info"
 import "../formal"
+import "../reuse"
 
 VERIFY_USAGE :: `raven verify [--list] [--fresh] [--jobs N] [PATH...]   run the formal work of a project
 raven verify --starter                      run the four starter steps
 Without raven.json and without arguments the starter steps run; "raven verify ." checks the
 project. PATH selects files or directories below the root. --list only prints what would run.
 --fresh runs every part. RAVEN_VERIFY_FRESH=1 does the same.
---jobs N runs at most N parts at a time (1 to 64, default: cores, at most 4).
+--jobs N runs at most N parts at a time (1 to 64, default: the verification slots of this machine).
 Exit 0 all passed; 1 a part failed or was blocked, something is unresolved or nothing was found;
 2 usage or an invalid raven.json.
 raven.json accepts verify and refute lists of invariant names. Checks use Veil by default.
@@ -337,8 +339,14 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	return 0
 }
 
-default_jobs :: proc() -> int {
-	return clamp(os.get_processor_core_count(), 1, 4)
+verify_pool_size :: proc(configured: int) -> int {
+	if configured > 0 {return configured}
+	memory, _, _, _, known := info.ram_stats()
+	return reuse.slot_count(os.get_processor_core_count(), memory if known else 0)
+}
+
+verify_jobs :: proc(requested, pool: int) -> int {
+	return requested if requested > 0 else clamp(pool, 1, 64)
 }
 
 cmd_verify :: proc(args: []string) -> int {
@@ -427,5 +435,5 @@ cmd_verify :: proc(args: []string) -> int {
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}
 		return EXIT_FAILURE if len(project.plan.unresolved) > 0 else 0
 	}
-	return run_project(project, selection[:], default_jobs() if jobs == 0 else jobs, fresh, slot_count)
+	return run_project(project, selection[:], verify_jobs(jobs, verify_pool_size(slot_count)), fresh, slot_count)
 }

@@ -1,0 +1,14 @@
+module lib {
+  val far = false
+}
+module r {
+  import lib.*
+  var n: int
+  var flag: bool
+  action init = all { n' = 0, flag' = false }
+  action step = all { n' = n, flag' = flag }
+  action never = all { n > 0, n' = n, flag' = flag }
+  val falseProperty = flag
+  def lam(k) = n > k
+  temporal tp = flag
+}
