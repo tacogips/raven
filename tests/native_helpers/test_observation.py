@@ -76,7 +76,7 @@ class ObservationTests(unittest.TestCase):
             return result
 
         self.enterContext(patch.object(helper, "ROOT", self.root))
-        self.enterContext(patch.object(helper, "static_checks", return_value=[]))
+        self.enterContext(patch.object(helper, "static_checks", side_effect=list))
         self.enterContext(patch.object(helper, "load_golden", return_value=self.expected))
         self.enterContext(patch.object(helper.cases, "golden_cases", return_value=[self.fixture]))
         self.enterContext(patch.object(helper.cases, "repository_cases", return_value=[self.lean, self.quint]))
