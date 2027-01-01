@@ -304,7 +304,10 @@ run = "python tests/adversarial/frontend/run.py"
 
 [tasks."test:adversarial-quint"]
 depends = ["test:prepare"]
-run = "python tests/adversarial/quint/run.py"
+run = [
+  "python -I -B tests/adversarial/quint/test_repl_evidence.py",
+  "python tests/adversarial/quint/run.py",
+]
 
 [tasks."test:adversarial-lean"]
 depends = ["test:prepare"]

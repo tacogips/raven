@@ -57,6 +57,7 @@ finally:
     _scratch_sys.dont_write_bytecode = _scratch_bytecode
 Scratch = _scratch_module.Scratch
 import time
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -86,6 +87,7 @@ FILTERS: list[str] = sys.argv[1:]
 # state set by prepare()/compare()
 P_STATE = ""
 P_DETAIL = ""
+P_REPL_DETAIL: tuple[str, ...] = ()
 P_MOD = ""
 P_NATIVE = 0
 D_N = 0
@@ -301,18 +303,119 @@ def sed_s(expr: str, text: str) -> str:
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def repl_raw(qnt: str, mod: str, inp: str, backend: str, out: str) -> None:
-    """One normalised answer per input line. The REPL prints '>>> ' before each answer."""
+@dataclass(frozen=True)
+class ReplResult:
+    phase: str
+    backend: str
+    inp: str
+    out: str
+    raw: str
+    status: int | None = None
+    submitted: int | None = None
+    prompts: int | None = None
+    terminated: bool | None = None
+    answers: tuple[str, ...] = ()
+    raw_text: str | None = None
+    reasons: tuple[str, ...] = ()
+
+
+def status_text(status: int | None) -> str:
+    if status is None:
+        return "unavailable"
+    if status == 124:
+        return "124 (harness timeout value, also a possible child exit status)"
+    if status == 127:
+        return "127 (harness launch failure value, also a possible child exit status)"
+    return str(status)
+
+
+def submitted_lines(inp: str) -> int:
+    with open(inp, "rb") as stream:
+        return sum(1 for _ in stream)
+
+
+def repl_raw(qnt: str, mod: str, inp: str, backend: str, out: str, *, phase: str) -> ReplResult:
+    """Capture status and framing for exactly one invocation."""
     inp = str(ROOT / inp) if not os.path.isabs(inp) else inp
+    result = ReplResult(phase, backend, inp, out, out + ".raw")
+    try:
+        Path(out).unlink(missing_ok=True)
+        Path(result.raw).unlink(missing_ok=True)
+        submitted = submitted_lines(inp)
+    except OSError as exc:
+        return replace(result, reasons=(f"REPL setup failed: {exc}",))
+    result = replace(result, submitted=submitted)
+    if not submitted:
+        return replace(result, reasons=("no submitted lines",))
+
     qnt_dir, qnt_base = os.path.split(qnt)
-    run(["quint", "repl", "--backend", backend, "-r", f"{qnt_base}::{mod}"],
-        out=out + ".raw", stdin=inp, cwd=qnt_dir or ".")
-    text = _ANSI.sub("", rd(out + ".raw"))
-    parts = text.split(">>> ")
-    parts = parts[1:]  # banner
-    if parts and parts[-1].strip() == "":
-        parts.pop()  # prompt at EOF
-    wr(out, [" ".join(p.split()) for p in parts])
+    reasons = []
+    try:
+        status = run(["quint", "repl", "--backend", backend, "-r", f"{qnt_base}::{mod}"],
+                     out=result.raw, stdin=inp, cwd=qnt_dir or ".")
+    except OSError as exc:
+        status = None
+        reasons.append(f"REPL setup failed: {exc}")
+    if status is not None and status != 0:
+        reasons.append("REPL returned nonzero status")
+
+    result = replace(result, status=status)
+    try:
+        raw_text = Path(result.raw).read_bytes().decode("utf-8", errors="replace")
+    except OSError as exc:
+        reasons.append(f"cannot read raw transcript: {exc}")
+        return replace(result, reasons=tuple(reasons))
+
+    parts = _ANSI.sub("", raw_text).split(">>> ")[1:]  # discard banner
+    prompts = len(parts)
+    terminated = bool(parts) and not parts[-1].strip()
+    if not prompts:
+        reasons.append("no prompt")
+    if not terminated:
+        reasons.append("no terminal prompt after the last answer")
+    answers = tuple(" ".join(part.split()) for part in (parts[:-1] if terminated else parts))
+    if len(answers) < submitted:
+        reasons.append("too few answers")
+    elif len(answers) > submitted:
+        reasons.append("too many answers")
+    if "" in answers:
+        reasons.append(f"blank answer at index {answers.index('') + 1}")
+    try:
+        wr(out, answers)
+    except OSError as exc:
+        reasons.append(f"cannot save normalized answers: {exc}")
+    return replace(result, prompts=prompts, terminated=terminated, answers=answers,
+                   raw_text=raw_text, reasons=tuple(reasons))
+
+
+def repl_failure_detail(name: str, result: ReplResult, detail: str) -> tuple[str, ...]:
+    submitted = "unavailable" if result.submitted is None else result.submitted
+    prompts = "unavailable" if result.prompts is None else result.prompts
+    answers = "unavailable" if result.prompts is None else len(result.answers)
+    terminated = {True: "yes", False: "no", None: "unavailable"}[result.terminated]
+    lines = [
+        f"{name}: backend={result.backend}, phase={result.phase}, status={status_text(result.status)}, "
+        f"submitted={submitted}, prompts={prompts}, answers={answers}, terminal prompt={terminated}. "
+        + ". ".join(result.reasons),
+        f"input={result.inp}, normalized={result.out}, raw={result.raw}",
+    ]
+    raw = result.raw_text
+    if raw is None:
+        lines.append("raw transcript: <missing or unreadable>")
+    elif not raw:
+        lines.append("raw transcript: <empty>")
+    elif len(raw) <= 800:
+        lines.append(f"raw transcript: {ascii(raw)}")
+    else:
+        lines.extend([f"raw transcript start: {ascii(raw[:400])}",
+                      f"<{len(raw) - 800} characters omitted>",
+                      f"raw transcript end: {ascii(raw[-400:])}"])
+    try:
+        Path(detail).unlink(missing_ok=True)
+        wr(detail, lines)
+    except OSError as exc:
+        lines.append(f"cannot write REPL detail {detail}: {exc}")
+    return tuple(lines)
 
 
 def _tsv_cols(path):
@@ -328,43 +431,74 @@ def _nows(s: str) -> str:
     return s.replace(" ", "").replace("\t", "")
 
 
-def repl_eval(qnt: str, mod: str, exprs: str, want: str, backend: str, out: str) -> None:
-    """Tuples of BATCH calls first; calls of tuples that differ are re-run one by one,
-    so OUT holds what Quint printed per call."""
-    wr(out, [])
-    e = rdlines(exprs)
-    w = rdlines(want)
+def repl_eval(qnt: str, mod: str, exprs: str, want: str, backend: str, out: str) -> ReplResult | None:
+    """Compare complete tuples, then evaluate each call in the differing tuples."""
+    batch_in = out + ".batch.in"
+    batch_out = out + ".batch.got"
+    result = ReplResult("batch", backend, batch_in, batch_out, batch_out + ".raw")
+    try:
+        for suffix in ("", ".redo.in", ".redo.got", ".redo.got.raw", ".redo.got.x",
+                       ".redo.batches", ".batch.in", ".batch.want", ".batch.got", ".batch.got.raw"):
+            Path(out + suffix).unlink(missing_ok=True)
+        e = Path(exprs).read_text(encoding="utf-8", errors="replace").splitlines()
+        w = Path(want).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        return replace(result, reasons=(f"batch setup failed: {exc}",))
+    if len(e) != len(w):
+        return replace(result, reasons=(f"{len(e)} expressions in {exprs}, {len(w)} expectations in {want}",))
+
     bi, bw = [], []
     for i in range(0, len(e), BATCH):
         j = min(i + BATCH - 1, len(e) - 1)
         bi.append("(" + ", ".join(e[i:j + 1]) + ", true)")
         bw.append("(" + ", ".join(w[i:j + 1]) + ", true)")
-    wr(out + ".batch.in", bi)
-    wr(out + ".batch.want", bw)
-    repl_raw(qnt, mod, out + ".batch.in", backend, out + ".batch.got")
-    if nlines(out + ".batch.got") != nlines(out + ".batch.in"):
-        return
-    wr(out + ".redo.in", [])
-    got = rdlines(out + ".batch.got")
-    bad = [k + 1 for k in range(len(bw)) if _nows(bw[k]) != _nows(got[k])]
-    wr(out + ".redo.batches", [str(k) for k in bad])
-    if bad:
-        badset = set(bad)
-        wr(out + ".redo.in", [x for k, x in enumerate(e) if (k // BATCH + 1) in badset])
-        repl_raw(qnt, mod, out + ".redo.in", backend, out + ".redo.got")
-        if nlines(out + ".redo.got") != nlines(out + ".redo.in"):
-            return
-    redo = rdlines(out + ".redo.got") if Path(out + ".redo.got").exists() else []
-    wr(out + ".redo.got.x", redo)
+    try:
+        wr(batch_in, bi)
+        wr(out + ".batch.want", bw)
+    except OSError as exc:
+        return replace(result, reasons=(f"batch setup failed: {exc}",))
+    result = repl_raw(qnt, mod, batch_in, backend, batch_out, phase="batch")
+    if result.reasons:
+        return result
+
+    bad = [k + 1 for k, (expected, actual) in enumerate(zip(bw, result.answers))
+           if _nows(expected) != _nows(actual)]
     badset = set(bad)
+    redo_in = out + ".redo.in"
+    redo_out = out + ".redo.got"
+    redo_exprs = [x for k, x in enumerate(e) if (k // BATCH + 1) in badset]
+    try:
+        wr(out + ".redo.batches", [str(k) for k in bad])
+        wr(redo_in, redo_exprs)
+    except OSError as exc:
+        return ReplResult("redo", backend, redo_in, redo_out, redo_out + ".raw",
+                          reasons=(f"redo setup failed: {exc}",))
+    redo = ()
+    if bad:
+        result = repl_raw(qnt, mod, redo_in, backend, redo_out, phase="redo")
+        if result.reasons:
+            return result
+        redo = result.answers
+
+    if len(redo) != len(redo_exprs):
+        return replace(result, phase="final",
+                       reasons=(f"assembly needs {len(redo_exprs)} redo answers, got {len(redo)}",))
     it = iter(redo)
     res = []
     for k, line in enumerate(w):
         if (k // BATCH + 1) in badset:
-            res.append(next(it, ""))
+            res.append(next(it))
         else:
             res.append(line)
-    wr(out, res)
+    try:
+        wr(out + ".redo.got.x", redo)
+        wr(out, res)
+        count = Path(out).read_bytes().count(b"\n")
+    except OSError as exc:
+        return replace(result, phase="final", reasons=(f"cannot assemble {out}: {exc}",))
+    if count != len(e):
+        return replace(result, phase="final", reasons=(f"{out}: expected {len(e)} final lines, got {count}",))
+    return None
 
 
 def compare(base: str, backend: str) -> None:
@@ -390,8 +524,9 @@ def compare(base: str, backend: str) -> None:
 # ------------------------------------------------------------------ prepare
 
 def prepare(name: str, d: str, base: str) -> None:
-    global P_STATE, P_DETAIL, P_MOD, P_NATIVE
+    global P_STATE, P_DETAIL, P_REPL_DETAIL, P_MOD, P_NATIVE
     P_STATE = P_DETAIL = ""
+    P_REPL_DETAIL = ()
     extra: list[str] = []
     mod = ""
     for ln in rdlines(f"{d}/case.odin"):
@@ -436,9 +571,10 @@ def prepare(name: str, d: str, base: str) -> None:
         P_STATE = "noexprs"
         return
     for b in BACKENDS:
-        repl_eval(f"{base}.q/{mod}.qnt", mod, base + ".exprs", base + ".want", b, f"{base}.{b}")
-        if nlines(f"{base}.{b}") != nlines(base + ".exprs"):
-            P_STATE, P_DETAIL = "repl-fail", f"{base}.{b}.raw"
+        failure = repl_eval(f"{base}.q/{mod}.qnt", mod, base + ".exprs", base + ".want", b, f"{base}.{b}")
+        if failure is not None:
+            P_STATE, P_DETAIL = "repl-fail", f"{base}.{b}.repl.fail"
+            P_REPL_DETAIL = repl_failure_detail(name, failure, P_DETAIL)
             return
     P_STATE = "measured"
 
@@ -476,7 +612,7 @@ def fixture(i: str, name: str) -> None:
     prepare(name, d, base)
     if P_STATE in ("gate-fail", "native-fail", "repl-fail"):
         broken(i, f"{name}: {P_STATE}")
-        indent_lines(head(P_DETAIL, 8))
+        indent_lines(P_REPL_DETAIL if P_STATE == "repl-fail" else head(P_DETAIL, 8))
         return
     if P_STATE == "rejected":
         if kind == "control":
@@ -539,6 +675,8 @@ def rejected(i: str, name: str, mn: int, *codes: str) -> None:
         return
     if P_STATE != "rejected":
         defect(i, f"{name}: expected a rejection ({' '.join(codes)}), got state '{P_STATE}'")
+        if P_STATE == "repl-fail":
+            indent_lines(P_REPL_DETAIL)
         return
     det = rdlines(P_DETAIL)
     n = sum(1 for ln in det if "error[" in ln)
@@ -682,15 +820,26 @@ def sensitivity(i: str, name: str, expr: str) -> None:
         broken(i, f"edit '{expr}' does not apply to the generated Quint")
         return
     # tuple level only: same inputs and expectations as the unedited module
-    repl_raw(f"{sb}.q/fx.qnt", "fx", f"{base}.rust.batch.in", "rust", f"{sb}.got")
-    lines = nlines(f"{base}.rust.batch.in")
-    want = rdlines(f"{base}.rust.batch.want")
-    got = rdlines(f"{sb}.got")
-    n = max(len(want), len(got))
-    want += [""] * (n - len(want))
-    got += [""] * (n - len(got))
-    D_N = sum(1 for k in range(n) if _nows(want[k]) != _nows(got[k]))
-    if nlines(f"{sb}.got") != lines or D_N == lines:
+    inp = f"{base}.rust.batch.in"
+    expected = f"{base}.rust.batch.want"
+    try:
+        lines = submitted_lines(inp)
+        want = Path(expected).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        broken(i, f"{name}: sensitivity inputs unavailable, status=unavailable: {exc}")
+        return
+    if not lines or lines != len(want):
+        broken(i, f"{name}: sensitivity needs equal nonzero counts, status=unavailable: "
+               f"{inp} has {lines} lines, {expected} has {len(want)}")
+        return
+    out = f"{sb}.got"
+    result = repl_raw(f"{sb}.q/fx.qnt", "fx", inp, "rust", out, phase="sensitivity")
+    if result.reasons:
+        broken(i, f"{name}: edit '{expr}': repl-fail")
+        indent_lines(repl_failure_detail(name, result, f"{sb}.repl.fail"))
+        return
+    D_N = sum(1 for wanted, actual in zip(want, result.answers) if _nows(wanted) != _nows(actual))
+    if D_N == lines:
         broken(i, f"edit '{expr}': the REPL did not answer every tuple, or every tuple differs")
     elif D_N > 0:
         pass_(i, f"detector sees the edit '{expr}' of the generated Quint ({D_N} of {lines} call tuples differ)")
@@ -737,6 +886,7 @@ def mutants(i: str, name: str) -> None:
                 continue
             if P_STATE == "repl-fail":
                 broken(f"{i}.{n}", f"mutant '{expr}': REPL failed")
+                indent_lines(P_REPL_DETAIL)
                 continue
             compare(base, "rust")
             killed = "native output unchanged"
