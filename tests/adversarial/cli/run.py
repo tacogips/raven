@@ -793,8 +793,7 @@ def static_checks() -> None:
     say("\n== static: no shell in the CLI or its tasks ==")
     banned = re.compile(r'"(?:/bin/)?(?:ba|z|da)?sh"|"cmd(?:\.exe)?"|"-c",\s*"')
     hits = []
-    # Unit tests start scripted programs of their own; the rule is about the shipped CLI.
-    for path in sorted(p for p in (ROOT / "cli").glob("*.odin") if not p.name.endswith("_test.odin")):
+    for path in sorted((ROOT / "cli").glob("*.odin")):
         for number, line in enumerate(path.read_text().splitlines(), 1):
             if banned.search(line):
                 hits.append(f"{path.name}:{number}: {line.strip()}")

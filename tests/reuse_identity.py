@@ -113,7 +113,9 @@ def source_edits(directory, odin):
         finally:
             file.write_bytes(original)
     for flag in ("-debug", "-no-bounds-check", "-disable-assert",
-                 "-define:COMPRESS_MEMORY_MAX=1048576", "-define:JSON_MAX_DEPTH=129", "-define:RAVEN_VEIL_CACHE_TICK=21"):
+                 "-define:COMPRESS_MEMORY_MAX=1048576", "-define:JSON_MAX_DEPTH=129", "-define:RAVEN_VEIL_CACHE_TICK=21",
+                 "-define:ODIN_REGEX_MAX_CAPTURE_GROUPS=11", "-define:ODIN_DEBUG_REGEX=true",
+                 "-define:RAVEN_TEST_TIME_LIMIT=2"):
         changed, _, _ = identity_probe(odin, tree, directory, flag)
         require(changed != digest, f"{flag} kept the Raven identity")
     print("Identity changes on each one-byte Raven source edit and on behavioral compiler flags", flush=True)

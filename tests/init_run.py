@@ -479,15 +479,38 @@ def i11(lab: Lab) -> None:
     project = lab.project("i11")
     installation = project.parent / "read only"
     installation.mkdir()
-    shutil.copy2(RAVEN, installation / "raven")
-    (installation / "raven").chmod(0o555)
+    raven = installation / "raven"
+    shutil.copy2(RAVEN, raven)
+    raven.chmod(0o555)
     installation.chmod(0o555)
     try:
-        r = lab.ok(["init"], project, raven=installation / "raven")
+        r = lab.ok(["init"], project, raven=raven)
         require(r.stdout == FRESH_OUTPUT, shown(r))
-        r = publish(lab, project, raven=installation / "raven")
+        r = publish(lab, project, raven=raven)
         output = computed_output(project, lab.env["RAVEN_BUILD_ROOT"])
         require(IR_WORKER_ERROR in r.stderr and (output / "support").is_dir(), shown(r))
+
+        fresh = lab.project("i11-bootstrap")
+        env = fake_python(lab, fresh.parent / "fakes")
+        script = fresh / "scripts/build_raven.py"
+        prefix = b"# Written by raven init; raven init updates it. sha256 "
+        body = (ROOT / "support/build_raven.py").read_bytes()
+        expected = prefix + hashlib.sha256(body).hexdigest().encode() + b"\n" + body
+        lab.ok(["init", "--build-script"], fresh, env, raven=raven, timeout=INIT_TIMEOUT)
+        require(script.read_bytes() == expected, "copied raven installed different bootstrap bytes")
+        lab.ok(["init", "--check"], fresh, env, raven=raven, timeout=INIT_TIMEOUT)
+
+        older = b"# older bootstrap\n"
+        managed = prefix + hashlib.sha256(older).hexdigest().encode() + b"\n" + older
+        script.write_bytes(managed)
+        r = lab.run(["init", "--check"], fresh, env, raven=raven, timeout=INIT_TIMEOUT)
+        require(r.returncode == 1 and "stale scripts/build_raven.py" in r.stderr, shown(r))
+        require(script.read_bytes() == managed, "init --check changed the older managed script")
+        lab.ok(["init"], fresh, env, raven=raven, timeout=INIT_TIMEOUT)
+        require(script.read_bytes() == expected, "copied raven did not restore the exact bootstrap bytes")
+        lab.ok(["init", "--check"], fresh, env, raven=raven, timeout=INIT_TIMEOUT)
+        invocations = python_log(env)
+        require(invocations == [], f"copied raven started python: {invocations}")
     finally:
         installation.chmod(0o755)
 

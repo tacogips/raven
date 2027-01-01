@@ -592,6 +592,13 @@ def t9(c):
 
 
 def t10(c, raven=RAVEN):
+    source = SCRIPT.read_bytes()
+    generated = SCRIPT.with_name("build_script_body.gen.odin").read_bytes()
+    expect(generated == (
+        b"// Generated from support/build_raven.py. DO NOT EDIT.\n"
+        b"// Regenerate: mise exec -- python scripts/generate_build_script_body.py\n"
+        b"package support\n\nBUILD_SCRIPT_BODY :: `" + source + b"`\n"
+    ), "embedded bootstrap source is stale")
     a = c.a
     script = a.path / "scripts/build_raven.py"
     a.command([raven, "init"])
