@@ -13,6 +13,9 @@ in the case table; a case that differs without a rule fails, and so does a rule 
 a case does not need. Everything runs in scratch directories.
 """
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, contextmanager
+import base64
+from copy import deepcopy
 import hashlib
 import json
 import os
@@ -49,6 +52,238 @@ LIVE_GOLDEN = GOLDEN / "live.json"
 SEED = 20261227
 MISSING = re.compile(r"Lean ABI error: Lean exports raven_\w+ but .* has no LEAN_EXPORT prototype for it\n")
 RANDOM_NAME = re.compile(r"(typecheck\.|run\.|shrink\.|\.move-|\.copy-)[a-z0-9_]{8}(?![a-z0-9_])")
+OBSERVATION_ENV = "RAVEN_TEST_HELPER_OBSERVATION_V1"
+OBSERVATION_FILE = "observation-v1.json"
+
+
+def physical_directory(path: Path) -> int:
+    """Open each component relative to a held parent without following links."""
+    if not path.is_absolute() or path.anchor != "/" or ".." in path.parts:
+        raise ValueError("expected a physical absolute directory")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(path.anchor, flags)
+    try:
+        for component in path.parts[1:]:
+            child = os.open(component, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def binary_identity(path: Path) -> dict:
+    def identity(fd: int) -> dict:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("expected the staged regular CLI")
+        return {"device": info.st_dev, "inode": info.st_ino, "mode": info.st_mode,
+                "links": info.st_nlink, "length": info.st_size,
+                "mtime_ns": info.st_mtime_ns, "ctime_ns": info.st_ctime_ns}
+
+    parent = physical_directory(path.parent)
+    try:
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        try:
+            before = identity(fd)
+            os.set_blocking(fd, True)
+            with os.fdopen(fd, "rb", closefd=False) as stream:
+                digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            if before != identity(fd):
+                raise ValueError("staged CLI changed while hashing")
+            return {"path": str(path), **before, "sha256": digest}
+        finally:
+            os.close(fd)
+    finally:
+        os.close(parent)
+
+
+def observation_json(value) -> bytes:
+    def encode_bytes(data):
+        if isinstance(data, bytes):
+            return {"base64": base64.b64encode(data).decode("ascii"), "length": len(data)}
+        raise TypeError(type(data).__name__)
+
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+                      allow_nan=False, default=encode_bytes).encode("ascii")
+
+
+def input_identity(entry: dict) -> dict:
+    if "data" not in entry:
+        return dict(entry)
+    data = entry["data"]
+    return {"mode": entry["mode"], "length": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+
+class ObservationRow:
+    def __init__(self, slots: list, index: int, ordinal: int, item: dict):
+        self.slots = slots
+        self.index = index
+        self.ordinal = ordinal
+        self.case_id = item["id"]
+        self.input_digest = object_digest(item)
+        self.complete = True
+        self.metadata = None
+        self.result = None
+
+    def capture(self, before, after, context, item, cwd, work, marks, env):
+        try:
+            if not self.complete:
+                return
+            changes = {name: {"before": deepcopy(before.get(name)), "after": deepcopy(after.get(name))}
+                       for name in before.keys() | after.keys() if before.get(name) != after.get(name)}
+            self.metadata = {
+                "cwd": str(cwd), "work": str(work),
+                "base": str(context.base) if context.base is not None else None,
+                "projects": list(zip(item["projects"], marks, strict=True)),
+                "tool_paths": {"PATH": env["PATH"], "RAVEN_TOOL_LEAN": env.get("RAVEN_TOOL_LEAN"),
+                               "quint_lookup": context.real.get("quint") if item["tools"] == "quint" else None},
+                "inputs": {name: input_identity(entry) for name, entry in before.items()},
+                "raw_files": changes,
+            }
+        except Exception:
+            pass
+
+    def finish(self, argv: list, process: tuple, result: dict) -> None:
+        if self.metadata is not None and argv[0] == str(ROOT / "bin/raven"):
+            try:
+                self.result = deepcopy(result)
+                self.observe(self.case_id, self.input_digest, tuple(argv), *process, self.result["files"])
+            except Exception:
+                pass
+
+    def observe(self, case_id: str, input_digest: str, argv: tuple[str, ...],
+                exit_code: int, stdout: bytes, stderr: bytes, files: dict) -> None:
+        self.slots[self.index] = observation_json({
+            "case_id": case_id, "input_digest": input_digest, "ordinal": self.ordinal,
+            **self.metadata, "argv": argv, "exit": exit_code, "stdout": stdout, "stderr": stderr,
+            "result": {**self.result, "files": files},
+        })
+
+
+class Observation:
+    """Single owner for one invocation. The coordinator excludes other writers.
+
+    V1 seals canonical JSON of payload with SHA-256. Read only after helper exit
+    and require the final file to be the directory's sole entry. The basename of
+    the private directory is the launch token the coordinator supplies.
+    """
+
+    def __init__(self, directory: Path, fd: int):
+        self.directory = directory
+        self.fd = fd
+        self.first = 0
+        self.names = ()
+        self.slots = []
+        self.binary = None
+
+    def prepare(self, first: int, repository: list) -> None:
+        try:
+            names = tuple(item["id"] for item in repository)
+            if names and len(set(names)) == len(names):
+                slots = [None] * len(names)
+                self.first, self.names, self.slots = first, names, slots
+        except Exception:
+            pass
+
+    def start(self, path: Path) -> None:
+        try:
+            if self.names and path == ROOT / "bin/raven":
+                self.binary = binary_identity(path)
+        except Exception:
+            pass
+
+    def bind(self, ordinal: int, item: dict) -> ObservationRow | None:
+        index = ordinal - self.first
+        try:
+            if self.binary is not None and 0 <= index < len(self.names) and item["id"] == self.names[index]:
+                return ObservationRow(self.slots, index, ordinal, item)
+        except Exception:
+            pass
+        return None
+
+    def publish(self, path: Path) -> None:
+        try:
+            if self.binary is None or None in self.slots or binary_identity(path) != self.binary:
+                return
+            payload = {"token": self.directory.name, "binary": self.binary,
+                       "row_count": len(self.slots), "rows": [json.loads(row) for row in self.slots]}
+            document = observation_json({
+                "version": 1, "payload": payload,
+                "sha256": hashlib.sha256(observation_json(payload)).hexdigest(),
+            }) + b"\n"
+            self.write(document)
+        except Exception:
+            pass
+
+    def write(self, document: bytes) -> None:
+        # Check the visible directory still refers to the private directory held at startup.
+        current = physical_directory(self.directory)
+        try:
+            if not os.path.samestat(os.fstat(current), os.fstat(self.fd)):
+                raise ValueError("observation directory changed")
+            require_private_directory(current)
+        finally:
+            os.close(current)
+
+        pending = ".observation-v1.pending"
+        fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=self.fd)
+        linked = False
+        try:
+            with os.fdopen(fd, "wb") as stream:
+                if stream.write(document) != len(document):
+                    raise OSError("short observation write")
+                stream.flush()
+                os.fsync(stream.fileno())
+            fd = os.open(pending, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=self.fd)
+            with os.fdopen(fd, "rb") as stream:
+                # Exact bytes through EOF also verify the constructed schema, row count and digest.
+                if stream.read(len(document) + 1) != document:
+                    raise OSError("observation readback differs")
+            os.link(pending, OBSERVATION_FILE, src_dir_fd=self.fd, dst_dir_fd=self.fd, follow_symlinks=False)
+            linked = True
+            os.unlink(pending, dir_fd=self.fd)
+        except BaseException:
+            try:
+                os.unlink(OBSERVATION_FILE if linked else pending, dir_fd=self.fd)
+            except OSError:
+                pass
+            raise
+
+
+def require_private_directory(fd: int) -> None:
+    info = os.fstat(fd)
+    if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700 or os.listdir(fd):
+        raise ValueError("expected a fresh, private observation directory")
+
+
+@contextmanager
+def observation_sink(request: str | None, scratch: Path):
+    # The caller supplies a physical directory with a unique basename recorded as
+    # the launch token. It must exclude other writers to the sink, checkout and CLI.
+    fd = None
+    observation = None
+    try:
+        if request is not None:
+            try:
+                directory = Path(request)
+                if request != str(directory) or any(
+                    directory.is_relative_to(tree) or tree.is_relative_to(directory) for tree in (ROOT, scratch)
+                ):
+                    raise ValueError("observation directory overlaps helper paths")
+                fd = physical_directory(directory)
+                require_private_directory(fd)
+                observation = Observation(directory, fd)
+            except Exception:
+                pass
+        yield observation
+    finally:
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
 
 
 class Context:
@@ -123,13 +358,15 @@ def materialize(item: dict, work: Path) -> None:
         path.chmod(mode)
 
 
-def snapshot(work: Path) -> dict:
+def snapshot(work: Path, recorder: ObservationRow | None = None) -> dict:
     out = {}
 
     def visit(directory: Path) -> None:
         try:
             entries = sorted(os.scandir(os.fsencode(directory)), key=lambda e: e.name)
         except PermissionError:
+            if recorder is not None:
+                recorder.complete = False
             return
         for entry in entries:
             path = Path(os.fsdecode(entry.path))
@@ -147,6 +384,8 @@ def snapshot(work: Path) -> dict:
                 try:
                     out[relative] = {"mode": mode, "data": path.read_bytes()}
                 except PermissionError:
+                    if recorder is not None:
+                        recorder.complete = False
                     out[relative] = {"mode": mode, "data": b"<unreadable>"}
 
     visit(work)
@@ -183,23 +422,31 @@ def environment(context: Context, item: dict, work: Path, native: bool) -> dict:
     return env
 
 
-def execute(context: Context, item: dict, native: bool, work: Path) -> dict:
+def execute(context: Context, item: dict, native: bool, work: Path,
+            recorder: ObservationRow | None = None) -> dict:
     """One run of one side; the result with placeholders."""
+    if not native:
+        recorder = None
     materialize(item, work)
     repository = item["cwd"] == "<ROOT>"
     directory = ROOT if repository else work / item["cwd"]
     directory.mkdir(parents=True, exist_ok=True)
-    before = snapshot(work)
+    before = snapshot(work, recorder)
     if native:
         argv = [str(context.raven), *item["raven"]]
     else:
         argv = [sys.executable, "-I", "-B", str(context.base / item["script"]), *item["py"]]
     argv = [value.replace("<W>", str(work)) for value in argv]
-    ran = subprocess.run(argv, cwd=directory, env=environment(context, item, work, native),
+    env = environment(context, item, work, native)
+    ran = subprocess.run(argv, cwd=directory, env=env,
                          capture_output=True, stdin=subprocess.DEVNULL, timeout=TIMEOUT)
-    after = snapshot(work)
+    if recorder is not None:
+        raw_process = ran.returncode, ran.stdout, ran.stderr
+    after = snapshot(work, recorder)
 
     marks = [digest(work / name) for name in item["projects"]]
+    if recorder is not None:
+        recorder.capture(before, after, context, item, directory, work, marks, env)
 
     def text(value: str) -> str:
         for mark in marks:
@@ -236,7 +483,10 @@ def execute(context: Context, item: dict, native: bool, work: Path) -> dict:
         stdout = f"<{len(stdout)} characters, sha256 {hashlib.sha256(stdout.encode('utf-8')).hexdigest()}>"
     if len(stderr) > LARGE:
         stderr = f"<{len(stderr)} characters, sha256 {hashlib.sha256(stderr.encode('utf-8')).hexdigest()}>"
-    return {"exit": ran.returncode, "stdout": stdout, "stderr": stderr, "files": files}
+    result = {"exit": ran.returncode, "stdout": stdout, "stderr": stderr, "files": files}
+    if recorder is not None:
+        recorder.finish(argv, raw_process, result)
+    return result
 
 
 def restore_modes(work: Path) -> None:
@@ -250,11 +500,11 @@ def restore_modes(work: Path) -> None:
                     pass
 
 
-def run_one(context: Context, item: dict, native: bool) -> dict:
+def run_one(context: Context, item: dict, native: bool, recorder: ObservationRow | None = None) -> dict:
     # Both sides use directory names of one shape, so that lengths agree.
     work = Path(os.path.realpath(tempfile.mkdtemp(prefix="w.", dir=context.scratch)))
     try:
-        return execute(context, item, native, work)
+        return execute(context, item, native, work, recorder)
     finally:
         restore_modes(work)
         shutil.rmtree(work, ignore_errors=True)
@@ -310,24 +560,34 @@ def load_golden() -> dict:
     return golden
 
 
-def all_golden_cases() -> list:
-    table = cases.golden_cases() + cases.repository_cases()
+def all_golden_cases(observation: Observation | None = None) -> list:
+    fixtures = cases.golden_cases()
+    repository = cases.repository_cases()
+    table = fixtures + repository
     names = [item["id"] for item in table]
     repeated = sorted({name for name in names if names.count(name) > 1})
     if repeated:
         raise SystemExit(f"repeated case ids: {repeated}")
+    if observation is not None:
+        observation.prepare(len(fixtures), repository)
     return table
 
 
-def check_golden(context: Context, table: list, golden: dict) -> list:
+def check_golden(context: Context, table: list, golden: dict, observation: Observation | None = None) -> list:
     failures = []
 
-    def one(item):
+    def one(item, recorder=None):
         if item["id"] not in golden:
             return item["id"], "no golden result; run --record"
-        return item["id"], compare(item, golden[item["id"]], run_one(context, item, True))
+        return item["id"], compare(item, golden[item["id"]], run_one(context, item, True, recorder))
 
-    for name, problem in parallel(one, table):
+    if observation is None:
+        outcomes = parallel(one, table)
+    else:
+        observation.start(context.raven)
+        outcomes = parallel(lambda pair: one(pair[1], observation.bind(*pair)), enumerate(table))
+        observation.publish(context.raven)
+    for name, problem in outcomes:
         if problem:
             failures.append(f"{name}\n{problem}")
     return failures
@@ -671,11 +931,14 @@ def check_live_digests(context):
 
 
 def main(argv: list) -> int:
+    request = os.environ.pop(OBSERVATION_ENV, None)
+    shared = argv == ["--shared-binary"]
     if argv == ["--tables"]:
         sys.stdout.write(tables())
         return 0
-    with tempfile.TemporaryDirectory(prefix="native helpers ", dir=ROOT / ".raven") as temporary:
+    with tempfile.TemporaryDirectory(prefix="native helpers ", dir=ROOT / ".raven") as temporary, ExitStack() as stack:
         scratch = Path(os.path.realpath(temporary))
+        observation = stack.enter_context(observation_sink(request, scratch)) if shared and request is not None else None
         base = extract_base(scratch / "base")
         if argv == ["--record"]:
             if base is None:
@@ -692,7 +955,6 @@ def main(argv: list) -> int:
             for failure in failures:
                 print("FAIL " + failure)
             return int(bool(failures))
-        shared = argv == ["--shared-binary"]
         only = None
         if len(argv) == 2 and argv[0] == "--only":
             only = re.compile(argv[1])
@@ -704,11 +966,11 @@ def main(argv: list) -> int:
         if not binary.is_file():
             raise SystemExit("shared CLI is missing")
         context = Context(scratch, binary, base)
-        table = all_golden_cases()
+        table = all_golden_cases(observation)
         if only:
             table = [item for item in table if only.search(item["id"])]
         failures = [] if only else static_checks()
-        failures += check_golden(context, table, load_golden())
+        failures += check_golden(context, table, load_golden(), observation)
         rules = {}
         for item in table:
             for rule in item["rules"]:
