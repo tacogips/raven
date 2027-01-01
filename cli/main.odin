@@ -22,6 +22,7 @@ raven install [DIR]     copy this binary to DIR/raven (default bin) and link the
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
 raven init [--check]    prepare a project: output storage and the quint-odin imports
 raven verify [--list] [--fresh] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
+raven formal places|require    inventory external formal tools and check stored coverage
 raven veil install [--check] | clean [--all]   manage the pinned Veil toolchain and cache
 raven home [--create]   print the active output directory (follows the .raven link)
 raven builds path       print the configured destination, which can differ from home
@@ -29,13 +30,14 @@ raven builds prepare    set up the output directory for this checkout
 raven builds migrate    move existing output to the destination (stop writers first)
 raven builds run -- PROGRAM [ARG...]   run one program with a private RAVEN_RUN_DIR
 raven builds odin build|test PACKAGE   share compiled Odin programs
+raven builds tests [--list] [NAME...]   prepare shared test programs
 raven home|builds path|prepare|migrate|unlink --project DIR   act on the checkout in DIR
 raven lean audit-file|bindings-file ...   run one audit or binding generation on given files
 raven builds --help     explain the builds actions and run lifecycle
 raven skill [prompt]    print the embedded raven-builds SKILL.md for agents
 raven version`
 
-BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate, unlink, run or odin (see raven builds --help)"
+BUILDS_ACTIONS :: "expected raven builds path, prepare, migrate, unlink, run, odin or tests (see raven builds --help)"
 
 BUILDS_USAGE :: `raven builds path                       print the configured destination
 raven builds prepare                    set up the output directory for this checkout
@@ -43,6 +45,7 @@ raven builds migrate                    move existing output to the destination
 raven builds unlink                     remove managed links and keep output
 raven builds run -- PROGRAM [ARG...]    run PROGRAM with a private RAVEN_RUN_DIR
 raven builds odin build|test PACKAGE    share compiled Odin programs
+raven builds tests [--list] [NAME...]   prepare shared test programs
 raven builds --help | help              print this help
 
 raven home --create creates the active output directory if needed.
@@ -399,6 +402,7 @@ dispatch :: proc(argv: []string) -> int {
 		}
 		if len(args) >= 2 && args[1] == "run" {return cmd_builds_run(args[2:])}
 		if len(args) >= 2 && args[1] == "odin" {return cmd_builds_odin(args[2:])}
+		if len(args) >= 2 && args[1] == "tests" {return cmd_builds_tests(args[2:])}
 		if len(args) < 2 {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
 		project, ok := project_option(args[2:])
 		if !ok {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
@@ -411,6 +415,8 @@ dispatch :: proc(argv: []string) -> int {
 		return cmd_init(args[1:])
 	case "veil":
 		return cmd_veil(args[1:])
+	case "formal":
+		return cmd_formal(args[1:])
 	case "verify":
 		return cmd_verify(args[1:])
 	case "self-link":

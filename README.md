@@ -974,3 +974,39 @@ After a successful simulation, `raven quint simulate --after-simulate PROGRAM [A
 Inside `raven builds run`, Quint simulation traces remain available until the outer command exits and are removed on success. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain the run, or `RAVEN_QUINT_KEEP_ALL=1` to retain simulation traces separately. Standalone simulations retain their traces.
 
 Standalone `raven quint verify` and `raven-quint verify` prepare the configured build output links before verification and reject conflicting slots. The no-argument, `help`, `--help`, and `--version` forms do not prepare output.
+
+### Shared test programs and formal ownership
+
+Add a `tests` object to `raven.json` to prepare a shared Odin test program for
+each set of compiler flags. Its `roots` list selects the search directories.
+Its `programs` object maps names to `flags` and an optional `main` package. Put
+duplicate package names and incompatible packages in `apart` with a reason.
+
+```sh
+raven builds tests --list
+raven builds tests
+raven builds odin test tests/layout -vet -o:none -- -tests:layout.wraps
+```
+
+A matching request runs its package's tests in a fresh process. A focused
+request builds the small package if its shared program is missing or stale.
+Use `RAVEN_SHARED_TESTS=off` to force small programs or `require` to diagnose a
+missing shared program for a matching request. In an opted-in project,
+macOS and Linux runners also check that the selected tests finished.
+
+Use `raven formal places --json` to populate `outside` in `raven.json`.
+Give each counted key a `reason` of `tamper`, `coverage`, `control` or
+`release` and a short `why`. Add helper names or paths to `starters` when
+their calls launch a formal tool. Run `raven formal places` to check the
+declared counts.
+
+```sh
+raven verify specs/counter.qnt proofs/Verified.lean
+raven formal require model specs/counter.qnt --samples 1000 --steps 60 and proof proofs/Verified.lean
+```
+
+`formal require` checks the plan and the stored passes for the current
+inputs. Run `raven verify` first, in the same output environment.
+`--planned` checks the plan alone for cases such as replays that cannot
+declare their runtime inputs. See `raven formal --help` for the seed, run,
+witness, proof and replay selectors.

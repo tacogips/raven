@@ -64,3 +64,6 @@ and `mise run test:extract` / `mise run test:extract-lean` for the gate controll
 State the trust boundary with the result: translators, compiler, Lean, Quint,
 Veil and the C boundary are trusted; model checking covers the harness bounds;
 theorems cover the extracted Lean text.
+
+Use `raven formal places` to account for formal tools started outside `raven verify`.
+Use `raven formal require` to require a current stored pass with explicit coverage.
