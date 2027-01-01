@@ -189,7 +189,13 @@ ensure_ir_worker :: proc(force: bool, root: string) -> (worker: string, code: in
 	stamp_path = join_path(out.dir, IR_STAMP)
 	tmp := fmt.aprintf("%s.new.%d", worker, os.get_pid())
 	defer os.remove(tmp)
-	code = run({"odin", "build", strings.concatenate({root, "/cmd"}), fmt.aprintf("-out:%s", tmp), IR_BUILD_FLAGS, IR_ATTRIBUTE})
+	apple: Apple_Tools
+	extra: []string
+	if apple_tools(&apple, context.allocator) {
+		env, alloc_err := apple_env(apple, context.allocator)
+		if alloc_err == nil {extra = env}
+	}
+	code = run({"odin", "build", strings.concatenate({root, "/cmd"}), fmt.aprintf("-out:%s", tmp), IR_BUILD_FLAGS, IR_ATTRIBUTE}, extra_env = extra)
 	if code != 0 {
 		return "", code
 	}

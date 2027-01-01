@@ -51,7 +51,7 @@ depends = [
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
   "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
-  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes",
+  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once",
 ]
 
 [tasks."test:controls"]
@@ -212,6 +212,11 @@ run = [
 [tasks."test:cli-unit"]
 depends = ["build:cli"]
 run = "odin test cli -o:none -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
+
+[tasks."test:sdk-once"]
+depends = ["test:cli-unit"]
+description = "One SDK and clang lookup: fenced compilers, memo, caller choices, changed Xcode, fallback and mutants"
+run = "python -B tests/sdk_once.py"
 
 [tasks."test:cli"]
 description = "Native CLI: unit tests and integration tests (dispatch, errors, inputs, bootstrap, real compilation)"

@@ -239,6 +239,11 @@ Compiler settings such as `SDKROOT`, `CPATH`, and `ODIN_ROOT` affect keys
 for parts that compile or link. `LEAN_*` and `ELAN_*` affect Lean parts.
 `QUINT_*` affects Quint parts, with the evaluator identified by its files.
 Loader settings such as `DYLD_*` and `LD_*` affect all reusable parts.
+On macOS, `raven builds odin` and verify's Odin builds share a per-user SDK
+and Apple toolchain memo. Raven checks the developer directory and SDK identity
+before reuse and applies the resolved tools only to compiler children. Explicit
+compiler and SDK choices keep their meaning.
+
 Verify sets `LANG` and `LC_ALL` to `C.UTF-8` and `TZ` to `UTC`.
 It removes `NODE_*`, `DENO_*`, and unrelated `ODIN_*` settings from
 reusable tools and replays.
