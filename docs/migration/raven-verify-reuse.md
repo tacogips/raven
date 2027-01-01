@@ -114,7 +114,8 @@ The key is SHA-256 over the format number, the kind and all facts, sorted and ea
 
 ### 4.1 Every part
 
-- the absolute path of the project root (traces and messages contain it);
+- the Git project identity for [shared parts](raven-shared-passes.md#3-which-verdicts-can-depend-on-the-place-point-1),
+  or the absolute root for parts that stay with their checkout;
 - the [embedded Raven source identity](raven-reuse-inputs.md#14-part-c-raven-source-identity), which covers `Audit.lean`, the embedded support files and the wrapper of Veil;
 - every step of the part: `argv`, `env`, `write_text`, the paths, `count`. Take them from `part_steps` itself, called with
   `raven` = `@raven`, the directory of the part = `@self` and the directory of its k-th need = `@need<k>`. So all options of
@@ -231,7 +232,7 @@ One identity per tool and run, computed only when a part of the plan needs it. A
 | Lean | after `use_mise_lean`: output of `lean --version` (it names the commit), hash of the executable |
 | Quint | output of `quint --version`, hash of the executable |
 | Evaluator | every regular file below `rust-evaluator-*` in `QUINT_HOME`, else in `~/.quint`. None yet: no key |
-| Veil | `.raven-ready`; per workspace `.quint-built`, `lakefile.lean`, `lake-manifest.json`, `lean-toolchain`, `Quint.lean`, `Quint/*.lean`; the evaluator below the Veil home. Without a marker: Check has no key, Refute records "no Veil" |
+| Veil | `.raven-ready`; per workspace `.quint-built`, `lakefile.lean`, `lake-manifest.json`, `lean-toolchain`, `Quint.lean`, `Quint/*.lean`; the evaluator below the Veil home. Refute also records whether the Veil lock file exists. Without a marker: Check has no key, Refute records "no Veil" |
 
 Trusted and written down in README.md: a Lean, Veil or system library that somebody edits in place without changing its version
 is not noticed. `--fresh` covers that.
@@ -326,7 +327,7 @@ Windows gives up: project mode needs POSIX.
 
 ### 6.1 The store
 
-`OUTPUT/verify-store/v1/` where OUTPUT is the directory that Raven names for the checkout. One file per key, named with its 64 hex
+The checkout store is `OUTPUT/verify-store/v1/`, where OUTPUT is the directory that Raven names for the checkout. Shareable passes use the [project store](raven-shared-passes.md#5-the-shared-store-point-3). There is one file per key, named with its 64 hex
 digits. Content, each line ended by a newline, nothing after it:
 
 ```text
@@ -568,7 +569,7 @@ and add to its step 2: `If .raven or the output directory is cached between CI j
 The request to store runners and traces was completed in [raven-env.md](raven-env.md).
 
 - Checks with TLC and Apalache always run (4.2).
-- Two checkouts do not share records: the key contains the root path.
+- Separate clones have separate records. Checkout-local parts still run once in each linked worktree. See [sharing passes between worktrees](raven-shared-passes.md).
 - The starter steps, `raven lean prove`, `raven quint verify` and the other single commands do not use the store.
 - The limits of 4.4: Lean, Veil and system libraries are identified by version and not by every file.
 - No bound for the threads of a checker (1.2). Several projects at once still compete for the cores when their inputs changed.

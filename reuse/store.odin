@@ -10,11 +10,12 @@ import "core:strings"
 import "core:time"
 import rule "rule"
 
+STORE_LIVE_SECONDS :: 7 * 24 * 3600
 STORE_LIMIT :: 4096
 RECORD_LIMIT :: 4096
 
 Store :: struct {
-	dir: string, // lifetime: borrowed from the caller
+	dir, origin: string, // lifetime: borrowed from the caller
 }
 
 Pending :: struct {
@@ -52,7 +53,7 @@ record_path :: proc(s: Store, key: rule.Digest, allocator: mem.Allocator) -> (st
 }
 
 @(private)
-parse_record :: proc(text: string) -> (rule.Record, i64, rule.Product) {
+parse_record :: proc(text: string, origin: ^string = nil) -> (rule.Record, i64, rule.Product) {
 	if len(text) > RECORD_LIMIT || len(text) < 69 {return {}, 0, {}}
 	body, sum := text[:len(text)-69], text[len(text)-69:]
 	if !strings.has_prefix(sum, "sum ") || sum[68] != '\n' {return {}, 0, {}}
@@ -79,6 +80,16 @@ parse_record :: proc(text: string) -> (rule.Record, i64, rule.Product) {
 	}
 	seconds, valid := strconv.parse_i64(at, 10)
 	if !valid {return {}, 0, {}}
+	// lifetime: origin, when supplied, points to the caller's borrowed view of text.
+	from := ""
+	if strings.has_prefix(rest, "from ") {
+		line, ended := strings.split_iterator(&rest, "\n")
+		if !ended || len(line) == len("from ") {return {}, 0, {}}
+		from = line[len("from "):]
+		for b in transmute([]byte)from {
+			if b < 32 || b == 127 {return {}, 0, {}}
+		}
+	}
 	product: rule.Product
 	if rest != "" {
 		line, ended := strings.split_iterator(&rest, "\n")
@@ -94,6 +105,7 @@ parse_record :: proc(text: string) -> (rule.Record, i64, rule.Product) {
 		if !size_ok || size == 0 {return {}, 0, {}}
 		product = {digest, size}
 	}
+	if origin != nil {origin^ = from}
 	return rule.Record{true, rule.FORMAT, .Passed, key}, seconds, product
 }
 
@@ -114,6 +126,67 @@ store_lookup_program :: proc(s: Store, key: rule.Digest, allocator: mem.Allocato
 	return record, product
 }
 
+// lifetime: the returned origin is an owned copy in allocator.
+store_lookup_from :: proc(s: Store, key: rule.Digest, allocator: mem.Allocator) -> (rule.Record, string) {
+	if s.dir == "" {return {}, ""}
+	path, err := record_path(s, key, allocator)
+	if err != nil {return {}, ""}
+	defer delete(path, allocator)
+	buf: [RECORD_LIMIT]byte
+	n, ok := read_record(path, buf[:], allocator)
+	if !ok {return {}, ""}
+	origin: string
+	record, _, _ := parse_record(string(buf[:n]), &origin)
+	if !record.intact || !rule.same_digest(record.key, key) {return {}, ""}
+	from, alloc_err := strings.clone(origin, allocator)
+	return record, "" if alloc_err != nil else from
+}
+
+@(private)
+record_store_lock :: proc(s: Store, allocator: mem.Allocator) -> (File_Lock, Lock_Result) {
+	if s.origin == "" {return 0, .Locked}
+	return store_lock({dir = s.dir}, allocator)
+}
+
+// lifetime: keys and used belong to the caller. No result is usable before its record is touched.
+store_use :: proc(s: Store, keys: []rule.Digest, used: []bool, allocator: mem.Allocator) -> Store_Error {
+	for &hit in used {hit = false}
+	if s.dir == "" || s.origin == "" || len(keys) != len(used) {return .Io}
+	guard, status := record_store_lock(s, allocator)
+	if status != .Locked {return .Io}
+	defer file_unlock(&guard)
+	complete := false
+	defer if !complete {for &hit in used {hit = false}}
+	for key, i in keys {
+		path, err := record_path(s, key, allocator)
+		if err != nil {return .Out_Of_Memory}
+		defer delete(path, allocator)
+		buf: [RECORD_LIMIT]byte
+		n, ok := read_record(path, buf[:], allocator)
+		if !ok {continue}
+		record, _, _ := parse_record(string(buf[:n]))
+		if record.intact && rule.same_digest(record.key, key) {
+			lock, locked := lock_fd(path, true, false, false, false, allocator)
+			if locked != .Locked {return .Io}
+			touched := program_touch(lock)
+			file_unlock(&lock)
+			if !touched {return .Io}
+			used[i] = true
+		}
+	}
+	complete = true
+	return .None
+}
+
+store_put :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allocator) -> Store_Error {
+	guard, status := record_store_lock(s, allocator)
+	if status != .Locked {return .Io}
+	defer file_unlock(&guard)
+	pending, err := store_begin(s, r, label, allocator)
+	if err != .None {return err}
+	return store_publish(&pending)
+}
+
 store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allocator, program: rule.Product = {}) -> (Pending, Store_Error) {
 	if !r.intact || r.format != rule.FORMAT || r.outcome != .Passed || s.dir == "" {return {}, .Io}
 	if err := os.make_directory_all(s.dir); err != nil && !os.is_directory(s.dir) {return {}, .Io}
@@ -126,6 +199,16 @@ store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allo
 	encoded: [RECORD_LIMIT]byte
 	body := fmt.bprintf(encoded[:], "raven-verify-record 1\nresult passed\nkey %s\npart %s\nat %d\n",
 		string(wire[:]), string(clean[:len(label)]), time.to_unix_seconds(time.now()))
+	if s.origin != "" && len(s.origin) <= len(encoded)-len(body)-69-6-(94 if program.size > 0 else 0) {
+		offset := len(body)
+		copy(encoded[offset:], "from ")
+		for b, i in transmute([]byte)s.origin {
+			encoded[offset+5+i] = '?' if b < 32 || b == 127 else b
+		}
+		end := offset+5+len(s.origin)
+		encoded[end] = '\n'
+		body = string(encoded[:end+1])
+	}
 	if program.size > 0 {
 		digest := hex_digest(program.digest)
 		line := fmt.bprintf(encoded[len(body):], "program %s %d\n", string(digest[:]), program.size)
@@ -164,6 +247,9 @@ store_discard :: proc(p: ^Pending) {
 }
 
 store_drop :: proc(s: Store, key: rule.Digest) -> Store_Error {
+	guard, status := record_store_lock(s, context.temp_allocator)
+	if status != .Locked {return .Io}
+	defer file_unlock(&guard)
 	path, err := record_path(s, key, context.temp_allocator)
 	if err != nil {return .Out_Of_Memory}
 	defer delete(path, context.temp_allocator)
@@ -178,6 +264,14 @@ Prune_Entry :: struct {
 }
 
 store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Allocator) -> Store_Error {
+	guard, status := record_store_lock(s, allocator)
+	if status != .Locked {return .Io}
+	defer file_unlock(&guard)
+	return prune_records_locked(s, keep, limit, allocator)
+}
+
+@(private)
+prune_records_locked :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Allocator) -> Store_Error {
 	infos, err := os.read_directory_by_path(s.dir, -1, allocator)
 	if err == .Not_Exist {return .None}
 	if err != nil {return .Io}
@@ -189,6 +283,7 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 		delete(candidates)
 	}
 	outcome := Store_Error.None
+	now := time.to_unix_seconds(time.now())
 	for info in infos {
 		if info.type != .Regular {continue}
 		temp := strings.has_prefix(info.name, ".new.")
@@ -197,7 +292,7 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 		path, join_err := strings.concatenate({s.dir, "/", info.name}, allocator)
 		if join_err != nil {return .Out_Of_Memory}
 		if temp {
-			if time.to_unix_seconds(info.modification_time) < time.to_unix_seconds(time.now()) - 3600 {
+			if time.to_unix_seconds(info.modification_time) < now - 3600 {
 				if remove_regular_record(path, allocator) != .None {outcome = .Io}
 			}
 			delete(path, allocator)
@@ -211,10 +306,14 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 			if record.intact && rule.same_digest(record.key, key) {at = recorded_at}
 		}
 		protected := false
-		if at >= 0 {
+		if at >= 0 || s.origin != "" {
 			for saved in keep {
 				if rule.same_digest(saved, key) {protected = true; break}
 			}
+		}
+		if s.origin != "" {
+			at = time.to_unix_seconds(info.modification_time)
+			protected = protected || at >= now - STORE_LIVE_SECONDS
 		}
 		if _, push_err := append(&candidates, Prune_Entry{path, protected, at}); push_err != nil {
 			delete(path, allocator)
@@ -229,6 +328,7 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 	})
 	remaining := len(candidates)
 	for entry in candidates {
+		if s.origin != "" && entry.protected {break}
 		if remaining <= (limit if entry.protected else limit*3/4) {break}
 		if remove_regular_record(entry.path, allocator) != .None {outcome = .Io}
 		remaining -= 1

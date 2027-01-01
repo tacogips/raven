@@ -13,3 +13,5 @@ remove_regular_record :: proc(path: string, allocator: mem.Allocator) -> Store_E
 
 @(private)
 replace_record :: proc(temp, final: string, allocator: mem.Allocator) -> bool {return false}
+
+private_directory :: proc(path: string, create: bool, allocator: mem.Allocator) -> bool {return false}

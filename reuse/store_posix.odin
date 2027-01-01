@@ -98,3 +98,19 @@ replace_record :: proc(temp, final: string, allocator: mem.Allocator) -> bool {
 	}
 	return os.rename(temp, final) == nil
 }
+
+// An absent directory counts as empty for a read-only listing.
+private_directory :: proc(path: string, create: bool, allocator: mem.Allocator) -> bool {
+	cp, err := strings.clone_to_cstring(path, allocator)
+	if err != nil {return false}
+	defer delete(cp, allocator)
+	st: posix.stat_t
+	if posix.lstat(cp, &st) != .OK {
+		if posix.errno() != .ENOENT {return false}
+		if !create {return true}
+		if posix.mkdir(cp, {.IRUSR, .IWUSR, .IXUSR}) != .OK && posix.errno() != .EEXIST {return false}
+		if posix.lstat(cp, &st) != .OK {return false}
+	}
+	return posix.S_ISDIR(st.st_mode) && st.st_uid == posix.geteuid() &&
+	       .IWGRP not_in st.st_mode && .IWOTH not_in st.st_mode
+}

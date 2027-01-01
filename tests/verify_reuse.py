@@ -121,7 +121,8 @@ class Lab:
         self.control.mkdir()
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_")}
         self.env.pop("LEAN_PATH", None)
-        self.env.update(RAVEN_BUILD_ROOT=str(directory / "builds"),
+        self.env.update(GIT_CEILING_DIRECTORIES=str(directory),
+                        RAVEN_BUILD_ROOT=str(directory / "builds"),
                         RAVEN_VERIFY_SLOT_DIR=str(directory / "verify-slots"),
                         RAVEN_VERIFY_SLOTS="4",
                         FAKE_LOG=str(directory / "fake.log"), FAKE_CONTROL=str(self.control),

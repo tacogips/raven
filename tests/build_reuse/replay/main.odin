@@ -157,7 +157,7 @@ step :: proc(s: ^State, row: q.Row) -> bool {
 }
 
 matches :: proc(s: ^State, row: q.Row) -> bool {
-	_, product := reuse.store_lookup_program(reuse.Store{s.store.dir}, INPUTS.key, context.allocator)
+	_, product := reuse.store_lookup_program(reuse.Store{dir = s.store.dir}, INPUTS.key, context.allocator)
 	if which(s, product) != value(row, "entry") || s.needless != value(row, "needless") {
 		fmt.eprintln("record names program", which(s, product), "needless", s.needless)
 		return false
@@ -195,7 +195,7 @@ replay_trace :: proc(root, trace: string) -> bool {
 	dir, err := os.make_directory_temp(root, "program-replay.", context.allocator)
 	if err != nil {return false}
 	defer os.remove_all(dir)
-	state := State{store = {dir, 2*MIB}}
+	state := State{store = {dir = dir, limit = 2*MIB}}
 	defer for &c in state.callers {clear_caller(&c)}
 	model := q.Model(State){selector = "op", actions = {
 		"init" = step, "hit" = step, "want" = step, "share" = step, "begin" = step, "compile" = step,

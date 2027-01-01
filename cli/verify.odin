@@ -277,7 +277,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	if setup_code != 0 {return setup_code}
 	inherited_slot := os.get_env_alloc("RAVEN_VERIFY_SLOT", context.allocator)
 	if code := verify_environment(plan); code != 0 {return code}
-	state := make_verify_reuse(plan, out, fresh)
+	state := make_verify_reuse(plan, out, fresh, create = true)
 	dir := ""
 	results: []Part_Result
 	if reuse_runs(&state) {
@@ -429,7 +429,7 @@ cmd_verify :: proc(args: []string) -> int {
 		if env_code := verify_environment(project.plan); env_code != 0 {return env_code}
 		attempt: Attempt
 		out, _ := find_output(&attempt, ".")
-		state := make_verify_reuse(project.plan, out, fresh)
+		state := make_verify_reuse(project.plan, out, fresh, create = false)
 		reuse_list(&state, project.config.replays)
 		print_note(project.plan)
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}

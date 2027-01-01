@@ -21,7 +21,7 @@ part_product_name :: proc(state: ^Verify_Reuse, index: int) -> string {
 	for replay, i in plan.parts {
 		if replay.kind != .Replay {continue}
 		for need in replay.after {
-			if need == index && (!state.choices[i].before.known ||
+			if need == index && (!state.choices[index].is_local || !state.choices[i].before.known ||
 			   (state.choices[index].reusable && !state.choices[i].reusable)) {
 				return verify_product_name(kind)
 			}
@@ -30,10 +30,10 @@ part_product_name :: proc(state: ^Verify_Reuse, index: int) -> string {
 	return ""
 }
 
-@(private = "file")
-// lifetime: the command arena owns state and its store path.
-product_store :: proc(state: ^Verify_Reuse) -> reuse.Program_Store {
-	return {state.store.dir, VERIFY_PRODUCT_LIMIT}
+// lifetime: the command arena owns state and its store paths.
+product_store :: proc(state: ^Verify_Reuse, index: int) -> reuse.Program_Store {
+	store := part_store(state, index)
+	return {dir = store.dir, limit = VERIFY_PRODUCT_LIMIT, origin = store.origin}
 }
 
 @(private = "file")
@@ -44,8 +44,8 @@ verify_product_name :: proc(kind: formal.Part_Kind) -> string {
 // lifetime: state belongs to the command arena.
 product_held :: proc(state: ^Verify_Reuse, index: int) -> bool {
 	choice := state.choices[index]
-	if !choice.reusable || state.store.dir == "" {return false}
-	return reuse.program_present(product_store(state), state.fresh, choice.before,
+	if !choice.reusable || part_store(state, index).dir == "" {return false}
+	return reuse.program_present(product_store(state, index), state.fresh, choice.before,
 	                             verify_product_name(state.plan.parts[index].kind), context.allocator,
 	                             max_size = VERIFY_PRODUCT_MAX)
 }
@@ -61,7 +61,7 @@ product_file_size :: proc(path: string, limit: int) -> (int, reuse.Pack_Result) 
 }
 
 @(private = "file")
-write_trace_bundle :: proc(dir, destination: string) -> (reuse.Pack_Result, int) {
+write_trace_bundle :: proc(state: ^Verify_Reuse, index: int, dir, destination: string) -> (reuse.Pack_Result, int) {
 	files, err := make([dynamic]reuse.Bundle_File)
 	if err != nil {return .Failed, 0}
 	total := 0
@@ -89,6 +89,7 @@ write_trace_bundle :: proc(dir, destination: string) -> (reuse.Pack_Result, int)
 	bundle, bundle_err := reuse.bundle_encode(files[:], context.allocator, VERIFY_TRACES_MAX, &too_large)
 	if too_large {return .Too_Large, VERIFY_TRACES_MAX}
 	if bundle_err != nil {return .Failed, 0}
+	if !product_portable(state, index, bundle) {return .Failed, 0}
 	packed, result := reuse.bundle_pack(bundle, VERIFY_PRODUCT_MAX, context.allocator)
 	if result != .Done {return result, VERIFY_PRODUCT_MAX}
 	return .Done if os.write_entire_file(destination, packed[:]) == nil else .Failed, 0
@@ -97,8 +98,8 @@ write_trace_bundle :: proc(dir, destination: string) -> (reuse.Pack_Result, int)
 // lifetime: state belongs to the command arena. The part directory belongs to the run.
 product_publish :: proc(state: ^Verify_Reuse, index: int, dir: string, record: rule.Record) -> bool {
 	name := part_product_name(state, index)
-	if name == "" || state.store.dir == "" {return false}
-	store := product_store(state)
+	if name == "" || part_store(state, index).dir == "" {return false}
+	store := product_store(state, index)
 	work, err := reuse.work_begin(store, name, context.allocator)
 	if err != .None {return false}
 	defer reuse.work_discard(&work)
@@ -111,7 +112,7 @@ product_publish :: proc(state: ^Verify_Reuse, index: int, dir: string, record: r
 		size, result = product_file_size(path, limit)
 		if result == .Done && (size == 0 || os.copy_file(work.program, path) != nil) {return false}
 	} else {
-		result, limit = write_trace_bundle(dir, work.program)
+		result, limit = write_trace_bundle(state, index, dir, work.program)
 	}
 	if result == .Too_Large {
 		verb := "is" if name == "runner" else "are"
@@ -163,7 +164,7 @@ product_restore :: proc(state: ^Verify_Reuse, index: int, dirs: []string) -> boo
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 	name := verify_product_name(state.plan.parts[index].kind)
-	bytes, ok := reuse.program_read(product_store(state), state.fresh, state.choices[index].before,
+	bytes, ok := reuse.program_read(product_store(state, index), state.fresh, state.choices[index].before,
 	                                name, context.allocator, max_size = VERIFY_PRODUCT_MAX)
 	if !ok || !mkdir_p(dirs[index]) {return false}
 	if name == "runner" {

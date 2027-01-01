@@ -39,13 +39,18 @@ replay_input_advice :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Confi
 }
 
 reuse_list :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config) {
+	if state.unshared != "" {fmt.printfln("note: passes are not shared: %s", state.unshared)}
 	ran, reused := 0, 0
 	for part, i in state.plan.parts {
 		if part.kind == .Tool {continue}
 		label := part_label(state.plan, i)
 		choice := state.choices[i]
 		if !state.run_parts[i] {
-			fmt.printfln("would reuse  %s", label)
+			if choice.from != "" && choice.from != state.root {
+				fmt.printfln("would reuse  %s (passed in %s)", label, choice.from)
+			} else {
+				fmt.printfln("would reuse  %s", label)
+			}
 			reused += 1
 			continue
 		}
@@ -55,6 +60,9 @@ reuse_list :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Config) {
 		else if choice.reason != "" {reason = fmt.aprintf("cannot be reused: %s", choice.reason)}
 		else if choice.reusable {reason = "a replay that runs needs it"}
 		else {reason = fmt.aprintf("%s%s", reason, input_changes(state, i, label))}
+		if state.shared.dir != "" && !kind_is_local(part.kind) && choice.local != "" {
+			reason = fmt.aprintf("%s; its pass stays with its checkout: %s", reason, choice.local)
+		}
 		fmt.printfln("would run    %s: %s", label, reason)
 		if !state.fresh {replay_input_advice(state, replays, i)}
 	}
@@ -86,6 +94,7 @@ reuse_announcements :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Confi
 input_name :: proc(state: ^Verify_Reuse, index: int, tag: string) -> (string, int) {
 	switch tag {
 	case "raven-source-v1": return "Raven itself", 0
+	case "veil-lock": return "the Veil lock file", 5
 	case "sdk": return "the SDK", 5
 	case "system": return "the operating system", 5
 	case "lean-audit-program": return "the Lean audit program", 5
@@ -109,7 +118,7 @@ input_name :: proc(state: ^Verify_Reuse, index: int, tag: string) -> (string, in
 @(private = "file")
 input_changes :: proc(state: ^Verify_Reuse, index: int, label: string) -> string {
 	choice := verify_part_inputs(state, &state.cache, index, state.choices, describe = true)
-	diff, ok := reuse.inputs_difference(state.store, label, choice.inputs, context.allocator)
+	diff, ok := reuse.inputs_difference(part_store(state, index), label, choice.inputs, context.allocator)
 	if !ok || len(diff) == 0 {return ""}
 	Change :: struct {name: string, rank: int}
 	changes, err := make([]Change, len(diff))

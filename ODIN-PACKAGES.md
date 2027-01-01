@@ -26,7 +26,8 @@ Keep `reuse/rule` free of imports so Raven IR can extract its decisions for Lean
 The `reuse` package owns dependency captures, pass records, stored programs and
 the locks protecting publication and use. It imports `formal` for source scanning
 and `reuse/rule` for the decision types. The CLI supplies the verification plan,
-selects the compiler, patches the test runner and manages compilation slots.
+decides which parts share passes between Git worktrees, selects the compiler,
+patches the test runner and manages compilation slots.
 The CLI holds a verification slot for the lifetime of a part and lends it to
 the child. Native replay drives the same store and slot APIs.
 

@@ -166,7 +166,7 @@ replay_trace :: proc(model: q.Model(State), root, trace: string) -> bool {
 	dir, err := os.make_directory_temp(root, "native-reuse.", context.allocator)
 	if err != nil {return false}
 	defer os.remove_all(dir)
-	state := State{dir = dir, input = fmt.aprintf("%s/input", dir), store = {fmt.aprintf("%s/store", dir)}}
+	state := State{dir = dir, input = fmt.aprintf("%s/input", dir), store = {dir = fmt.aprintf("%s/store", dir)}}
 	defer for &r in state.runs {reuse.store_discard(&r.pending)}
 	return q.replay(model, &state, trace)
 }

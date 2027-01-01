@@ -116,6 +116,9 @@ inputs_path :: proc(s: Store, label: string, allocator: mem.Allocator) -> (strin
 
 inputs_save :: proc(s: Store, label, text: string, allocator: mem.Allocator) -> Store_Error {
 	if text == "" || s.dir == "" {return .Io}
+	guard, status := record_store_lock(s, allocator)
+	if status != .Locked {return .Io}
+	defer file_unlock(&guard)
 	path, err := inputs_path(s, label, allocator)
 	if err != nil {return .Out_Of_Memory}
 	temp, write_err := write_record_temp(s.dir, transmute([]byte)text, allocator)

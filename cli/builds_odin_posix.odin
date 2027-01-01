@@ -27,7 +27,7 @@ odin_compile_slot :: proc(slots: int) -> (reuse.File_Lock, bool) {
 			if status == .Locked {return lock, true}
 			if status == .Failed {fail(1, "cannot lock %s", path); return 0, false}
 		}
-		if !waited {
+		if !waited && posix.isatty(2) {
 			fmt.eprintfln("raven: waiting for one of %d compilations", slots)
 			waited = true
 		}

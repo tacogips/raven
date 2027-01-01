@@ -50,7 +50,7 @@ description_round_trip :: proc(t: ^testing.T) {
 	if !testing.expect(t, dir_err == nil) {return}
 	defer delete(dir, allocator)
 	defer os.remove_all(dir)
-	store := Store{dir}
+	store := Store{dir = dir}
 	pending, begin_err := store_begin(store, rule.record_of(.Passed, before), "part", allocator)
 	if !testing.expect_value(t, begin_err, Store_Error.None) {return}
 	defer store_discard(&pending)

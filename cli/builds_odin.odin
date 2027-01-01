@@ -281,7 +281,7 @@ cmd_builds_odin :: proc(args: []string) -> int {
 	out, code := use_output()
 	if code != 0 {return code}
 	store_root := join_path(out.dir, "program-store")
-	s := reuse.Program_Store{join_path(store_root, "v1"), limit << 20}
+	s := reuse.Program_Store{dir = join_path(store_root, "v1"), limit = limit << 20}
 	destination := ""
 	if opts.out != "" {
 		destination = build_odin_destination(opts.out, store_root)

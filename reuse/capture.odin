@@ -19,7 +19,7 @@ Entry :: struct {
 	// lifetime: the cache allocator owns source bytes and directory names.
 	text: string,
 	names: []string,
-	has_text: bool,
+	has_text, linked: bool,
 	refs: formal.Odin_References,
 	program: formal.Program_File,
 	has_refs, has_program: bool,
@@ -44,7 +44,8 @@ Capture :: struct {
 	// lifetime: the caller owns the cache until the capture ends.
 	cache: ^Cache,
 	allocator: mem.Allocator,
-	reason: string,
+	reason, local: string,
+	lean_toolchain: bool,
 	failed: bool,
 	facts: [dynamic]Fact,
 	group: string, // lifetime: add_tree owns this while walking the tree.
@@ -240,8 +241,22 @@ entry_of :: proc(c: ^Capture, path: string, text: bool = false, tool: bool = fal
 	return item
 }
 
+// lifetime: the capture arena owns the locality reason like the capture diagnostic.
+stay_local :: proc(c: ^Capture, reason: ..string) {
+	if !c.failed && c.local == "" {c.local = cat(c, ..reason)}
+}
+
 @(private)
 file_fact :: proc(c: ^Capture, path: string, item: Entry) {
+	if path != "" && path[0] != '/' {
+		start := 0
+		for i in 0..=len(path) {
+			if i < len(path) && path[i] != '/' {continue}
+			if path[start:i] == ".." {stay_local(c, path, " is outside the project"); break}
+			start = i+1
+		}
+		if item.linked && c.local == "" {stay_local(c, path, " is behind a symbolic link")}
+	}
 	switch item.kind {
 	case .Missing:
 		put_fact(c, cat(c, "absent:", path), "", item.witness)
@@ -347,6 +362,9 @@ add_quint :: proc(c: ^Capture, spec: string, depth := 0) {
 }
 
 add_lean :: proc(c: ^Capture, root, file: string, depth := 0, compiled_only := false) {
+	defer if depth == 0 && !c.failed && c.lean_runs != "" && c.lean_toolchain && c.local == "" {
+		stay_local(c, c.lean_runs_file, " runs Lean code that can name its file")
+	}
 	defer if depth == 0 && !c.failed && c.lean_effect != "" && c.lean_runs != "" {
 		problem_at(c, c.lean_effect_file, cat(c, "Lean uses ", c.lean_effect, " and ", c.lean_runs_file, " runs ", c.lean_runs))
 	}
@@ -382,6 +400,8 @@ add_lean :: proc(c: ^Capture, root, file: string, depth := 0, compiled_only := f
 		first := module[:dot] if dot >= 0 else module
 		if item.kind != .Missing || (first != "Init" && first != "Std" && first != "Lean" && first != "Lake") {
 			problem_at(c, path, "cannot resolve Lean import")
+		} else {
+			c.lean_toolchain = true
 		}
 	}
 }

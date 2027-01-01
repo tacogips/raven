@@ -51,7 +51,7 @@ depends = [
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
   "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
-  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths",
+  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes",
 ]
 
 [tasks."test:controls"]
@@ -460,3 +460,8 @@ run = "python -B tests/java_free.py python -B tests/build_reuse.py --shared-base
 depends = ["test:prepare"]
 description = "Reuse without a declaration: dormant Odin files, compiled-only Lean, embedded Raven identity and mutants"
 run = "python -B tests/java_free.py python -B tests/reuse_inputs.py"
+
+[tasks."test:shared-passes"]
+depends = ["test:prepare", "test:formal-unit", "test:reuse-unit", "test:cli-unit"]
+description = "Shared pass models and native replay, key facts, local rules, products, lock, pruning bound and mutants"
+run = "python -B tests/java_free.py python -B tests/shared_passes.py"

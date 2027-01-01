@@ -56,7 +56,7 @@ capture_entry :: proc(path: string, text: bool, previous: Entry, project_root: s
 	cpath, err := strings.clone_to_cstring(path, allocator)
 	if err != nil {return {}}
 	defer delete(cpath, allocator)
-	ancestry := lexical_witness(cpath, path, project_root)
+	ancestry, linked := lexical_witness(cpath, path, project_root)
 	fd := posix.open(cpath, {.NONBLOCK, .CLOEXEC})
 	if fd < 0 {
 		if posix.errno() == .ENOENT || posix.errno() == .ENOTDIR {
@@ -70,7 +70,7 @@ capture_entry :: proc(path: string, text: bool, previous: Entry, project_root: s
 				st: posix.stat_t
 				code := posix.stat(cp, &st)
 				delete(cp, allocator)
-				if code == .OK {return Entry{kind = .Missing, witness = joined_witness(stat_witness(st), ancestry)}}
+				if code == .OK {return Entry{kind = .Missing, witness = joined_witness(stat_witness(st), ancestry), linked = linked}}
 				if parent == "." || parent == "/" {return {}}
 			}
 		}
@@ -83,7 +83,9 @@ capture_entry :: proc(path: string, text: bool, previous: Entry, project_root: s
 	}
 	if posix.S_ISDIR(before.st_mode) {
 		directory := directory_entry(fd, before, allocator)
-		if !rule.same_digest(ancestry, lexical_witness(cpath, path, project_root)) {return {}}
+		after_ancestry, _ := lexical_witness(cpath, path, project_root)
+		if !rule.same_digest(ancestry, after_ancestry) {return {}}
+		directory.linked = linked
 		directory.witness = joined_witness(directory.witness, ancestry)
 		return directory
 	}
@@ -92,7 +94,7 @@ capture_entry :: proc(path: string, text: bool, previous: Entry, project_root: s
 	if !posix.S_ISREG(before.st_mode) || before.st_size < 0 || u64(before.st_size) > u64(max(int)) {return {}}
 	file_witness := stat_witness(before)
 	witness := joined_witness(file_witness, ancestry)
-	result := Entry{kind = .Regular, witness = witness, has_text = text}
+	result := Entry{kind = .Regular, witness = witness, has_text = text, linked = linked}
 	if !text && previous.kind == .Regular && rule.same_digest(witness, previous.witness) {
 		result.digest = previous.digest
 	} else {
@@ -123,7 +125,8 @@ capture_entry :: proc(path: string, text: bool, previous: Entry, project_root: s
 	stable := posix.fstat(fd, &after) == .OK && rule.same_digest(file_witness, stat_witness(after))
 	close_code := posix.close(fd)
 	closed = true
-	if !stable || close_code != .OK || !rule.same_digest(ancestry, lexical_witness(cpath, path, project_root)) {return {}}
+	after_ancestry, _ := lexical_witness(cpath, path, project_root)
+	if !stable || close_code != .OK || !rule.same_digest(ancestry, after_ancestry) {return {}}
 	return result
 }
 
@@ -141,7 +144,8 @@ joined_witness :: proc(a, b: rule.Digest) -> rule.Digest {
 // A descriptor identifies the object read. Record local ancestor directories and
 // symlinks as well, since a rename can briefly make that object unreachable by its path.
 @(private)
-lexical_witness :: proc(path: cstring, spelling, project_root: string) -> rule.Digest {
+lexical_witness :: proc(path: cstring, spelling, project_root: string) -> (rule.Digest, bool) {
+	linked := false
 	h: sha2.Context_256
 	sha2.init_256(&h)
 	// lifetime: capture_entry owns the mutable nul-terminated clone throughout this call.
@@ -159,12 +163,13 @@ lexical_witness :: proc(path: cstring, spelling, project_root: string) -> rule.D
 		local := spelling[0] != '/' || (project_root != "" &&
 			(prefix == project_root || (len(prefix) > len(project_root) &&
 			 strings.has_prefix(prefix, project_root) && prefix[len(project_root)] == '/')))
+		if posix.S_ISLNK(st.st_mode) && spelling[0] != '/' {linked = true}
 		if posix.S_ISLNK(st.st_mode) || (!last && local) {
 			witness := digest_bytes(stat_witness(st))
 			sha2.update(&h, witness[:])
 		}
 	}
-	return finish_hash(&h)
+	return finish_hash(&h), linked
 }
 
 @(private)

@@ -112,6 +112,8 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/verify_reuse_test.odin", #load("verify_reuse_test.odin")},
 		{"cli/verify_run_posix.odin", #load("verify_run_posix.odin")},
 		{"cli/verify_run_windows.odin", #load("verify_run_windows.odin")},
+		{"cli/verify_shared.odin", #load("verify_shared.odin")},
+		{"cli/verify_shared_test.odin", #load("verify_shared_test.odin")},
 		{"cli/verify_slots_posix.odin", #load("verify_slots_posix.odin")},
 		{"cli/verify_sources.odin", #load("verify_sources.odin")},
 		{"cli/verify_steps.odin", #load("verify_steps.odin")},

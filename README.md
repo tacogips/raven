@@ -206,6 +206,23 @@ run and which inputs differ from the latest stored pass. Use `--fresh` or
 fresh runs. You can safely delete `verify-store/v1` from the checkout’s
 Raven output directory.
 
+Linked worktrees of one Git repository share passes for Model, Codegen, Proof,
+Definitions, Bindings, and Refute. A part stays with its checkout when its
+inputs use a relative path outside the project, traverse a symbolic link, run
+Lean code that can inspect its location, or need a checkout-local part.
+Build, Replay, Extraction, Vectors, and Veil Check passes stay with their
+checkout. Separate clones have their own stores. When `--list` finds a pass
+from another worktree it adds `(passed in PATH)`. It also explains when an
+otherwise shareable part stays with its checkout.
+
+The shared store is private to the current user and lives at
+`BASE/shared/PROJECT/v1` beside the per-checkout output directories. `BASE`
+is `RAVEN_BUILD_ROOT` or the configured build root. When no verification
+run is active, you can delete `BASE/shared/PROJECT`. Above 4096 records Raven
+prunes older records toward 3072, keeping records used or stored in the last
+seven days and the current run's keys. Stored products have a separate
+512 MiB bound. A replay that needs missing traces reruns its model.
+
 Lean proofs and definitions audit the artifact produced by their compilation.
 Verify waits for an import's part to settle before starting its importer, then
 shares a matching compiled module from the run or the pass store. Both the

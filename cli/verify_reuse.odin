@@ -12,8 +12,8 @@ import "../support"
 
 Reuse_Choice :: struct {
 	before: rule.Inputs,
-	reusable: bool,
-	reason: string,
+	reusable, is_local: bool,
+	reason, local, from: string,
 	odin_runtime: string,
 	inputs: string,
 }
@@ -29,9 +29,10 @@ Reuse_Tool_Info :: struct {
 Verify_Reuse :: struct {
 	plan: formal.Plan,
 	allocator: mem.Allocator, // owns everything the state keeps for the whole command
-	store: reuse.Store,
+	store, shared: reuse.Store,
+	project, unshared, failed_store, output: string,
 	lean: Lean_Share,
-	fresh, write_failed, wrote: bool,
+	fresh, wrote, wrote_shared: bool,
 	root, system, embedded, lean_path: string,
 	raven_source: support.Hash,
 	environment, odin_env: []string,
@@ -134,6 +135,10 @@ reuse_add_tool :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, tool: Reuse_Tool
 	case .Evaluator:
 		evaluator_inputs(c, info.root)
 	case .Veil:
+		if refute {
+			lock := "present" if path_lexists(info.veil.lock) else "absent"
+			reuse.add_value(c, "veil-lock", lock)
+		}
 		marker := veil_marker(info.veil)
 		if !veil_real_directory(info.veil.home) || !os.is_file(marker) {
 			if refute {
@@ -277,13 +282,13 @@ step_inputs :: proc(c: ^reuse.Capture, steps: []Step) {
 verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int,
                            choices: []Reuse_Choice, describe := false) -> Reuse_Choice {
 	part := state.plan.parts[index]
-	if part.kind == .Setup {return {reason = "setup checks the checkout"}}
+	if part.kind == .Setup {return {is_local = true, reason = "setup checks the checkout"}}
 	if part.kind == .Tool {return {}}
 	c, err := reuse.capture_make(cache, context.allocator)
-	if err != nil {return {reason = "out of memory"}}
+	if err != nil {return {is_local = true, reason = "out of memory"}}
 	defer reuse.capture_destroy(&c)
 	reuse.add_value(&c, "kind", kind_word(part.kind))
-	reuse.add_value(&c, "project", state.root)
+	is_local := state.shared.dir == "" || kind_is_local(part.kind)
 	reuse.add_value(&c, "system", state.system)
 	if state.system == "" {reuse.give_up(&c, "cannot identify the operating system")}
 	if state.root == "" {reuse.give_up(&c, "cannot identify the project root")}
@@ -293,6 +298,9 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 	for need, j in part.after {
 		dirs[need] = fmt.aprintf("@need%d", j)
 		if state.plan.parts[need].kind == .Tool {continue}
+		if !is_local && c.local == "" && choices[need].is_local {
+			reuse.stay_local(&c, "it needs ", part_label(state.plan, need))
+		}
 		inputs := choices[need].before
 		if !inputs.known {
 			reuse.give_up(&c, fmt.aprintf("dependency %s has no key", part_label(state.plan, need)))
@@ -390,24 +398,27 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 			delete(tag)
 		}
 	}
+	is_local = is_local || c.local != ""
+	reuse.add_value(&c, "project", state.root if is_local else state.project)
 	before := reuse.capture_end(&c)
 	inputs := reuse.capture_describe(&c, before.key, context.allocator) if describe && before.known else ""
-	return Reuse_Choice{before = before, reason = c.reason, odin_runtime = runtime, inputs = inputs}
+	return Reuse_Choice{before = before, reason = c.reason, is_local = is_local, local = c.local, odin_runtime = runtime, inputs = inputs}
 }
 
-make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify_Reuse {
+make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh, create: bool) -> Verify_Reuse {
 	cache, cache_err := reuse.cache_make(context.allocator)
 	state := Verify_Reuse{
 		plan = plan,
 		allocator = context.allocator,
-		store = reuse.Store{join_path(out.dir, "verify-store/v1")} if out.dir != "" else {},
-		fresh = fresh, cache = cache,
+		store = reuse.Store{dir = join_path(out.dir, "verify-store/v1")} if out.dir != "" else {},
+		fresh = fresh, cache = cache, output = out.dir,
 		choices = make([]Reuse_Choice, len(plan.parts)), run_parts = make([]bool, len(plan.parts)),
 		restore = make([]bool, len(plan.parts)),
 		odin_env = split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)),
 		lean_path = os.get_env_alloc("LEAN_PATH", context.allocator),
 	}
 	state.root, _ = os.get_working_directory(context.allocator)
+	shared_open(&state, out, create)
 	state.cache.project_root = state.root
 	state.raven_source = raven_source_identity()
 	state.system = verify_system()
@@ -425,17 +436,15 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 	}
 	for part, i in plan.parts {
 		if part.kind == .Tool {continue}
-		choice := Reuse_Choice{reason = "cannot capture environment or allocate input cache"}
+		choice := Reuse_Choice{is_local = true, reason = "cannot capture environment or allocate input cache"}
 		if cache_err == nil && env_err == nil {
 			choice = verify_part_inputs(&state, &state.cache, i, state.choices)
 		}
-		record: rule.Record
-		if !fresh && choice.before.known {
-			record = reuse.store_lookup(state.store, choice.before.key, context.allocator)
-		}
-		choice.reusable = rule.may_reuse(fresh, choice.before, record)
 		state.choices[i] = choice
-		state.run_parts[i] = rule.must_run(choice.reusable, false)
+	}
+	if !fresh {shared_lookup(&state, create)}
+	for choice, i in state.choices {
+		if plan.parts[i].kind != .Tool {state.run_parts[i] = rule.must_run(choice.reusable, false)}
 	}
 	for i := len(plan.parts)-1; i >= 0; i -= 1 {
 		part := plan.parts[i]
@@ -468,9 +477,10 @@ recapture_part :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, choices: []Reu
 verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool, dir: string) {
 	before := state.choices[index].before
 	if !before.known {return}
+	store := part_store(state, index)
 	outcome := rule.outcome_of(i32(code))
 	if slow || outcome != .Passed {
-		if reuse.store_drop(state.store, before.key) != .None {state.write_failed = true}
+		if reuse.store_drop(store, before.key) != .None {state.failed_store = store.dir}
 	}
 	if slow || !rule.may_store(outcome, before, before) {return}
 	// lifetime: local arena owns the post-run capture until the decision below.
@@ -489,24 +499,31 @@ verify_after_part :: proc(state: ^Verify_Reuse, index, code: int, slow: bool, di
 	if !rule.may_store(outcome, before, choices[index].before) {return}
 	record := rule.record_of(outcome, before)
 	if !lean_share_passed(state, &cache, index, dir, record) && !product_publish(state, index, dir, record) {
-		pending, begin_err := reuse.store_begin(state.store, record, part_label(state.plan, index), context.allocator)
-		if begin_err != .None || reuse.store_publish(&pending) != .None {
-			reuse.store_discard(&pending)
-			state.write_failed = true
+		if reuse.store_put(store, record, part_label(state.plan, index), context.allocator) != .None {
+			state.failed_store = store.dir
 			return
 		}
 	}
-	reuse.inputs_save(state.store, part_label(state.plan, index), choices[index].inputs, context.allocator)
-	state.wrote = true
+	reuse.inputs_save(store, part_label(state.plan, index), choices[index].inputs, context.allocator)
+	if store.origin == "" {state.wrote = true} else {state.wrote_shared = true}
 }
 
 reuse_finish :: proc(state: ^Verify_Reuse) {
-	if state.wrote {
-		keep := make([dynamic]rule.Digest)
+	for store, i in ([2]reuse.Store{state.store, state.shared}) {
+		if !(state.wrote if i == 0 else state.wrote_shared) {continue}
+		keep, err := make([dynamic]rule.Digest, 0, len(state.choices))
+		if err != nil {state.failed_store = store.dir; continue}
+		complete := true
 		for choice in state.choices {
-			if choice.before.known {append(&keep, choice.before.key)}
+			if !choice.before.known || choice.is_local != (i == 0) {continue}
+			if _, push_err := append(&keep, choice.before.key); push_err != nil {
+				complete = false
+				break
+			}
 		}
-		if reuse.store_prune(state.store, keep[:], reuse.STORE_LIMIT, context.allocator) != .None {state.write_failed = true}
+		if !complete || reuse.store_prune(store, keep[:], reuse.STORE_LIMIT, context.allocator) != .None {
+			state.failed_store = store.dir
+		}
 	}
-	if state.write_failed {fmt.printfln("note: cannot store passes in %s", state.store.dir)}
+	if state.failed_store != "" {fmt.printfln("note: cannot store passes in %s", state.failed_store)}
 }

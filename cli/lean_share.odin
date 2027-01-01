@@ -56,7 +56,8 @@ lean_share_passed :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int,
 	data, read_ok := lean_read_regular(path, VERIFY_PRODUCT_MAX)
 	if !read_ok || !lean_share_ready(state, index, source, data, path) {return false}
 
-	store := reuse.Program_Store{state.store.dir, VERIFY_PRODUCT_LIMIT}
+	store := product_store(state, index)
+	if !product_portable(state, index, data) {return false}
 	work, err := reuse.work_begin(store, "olean", context.allocator)
 	if err != .None {return false}
 	defer reuse.work_discard(&work)
@@ -75,7 +76,7 @@ lean_share_restore :: proc(state: ^Verify_Reuse, dirs: []string, index: int) {
 	if path == "" || !lean_file_below_root(part.root, rel) {return}
 	source, found := reuse.captured_digest(&state.cache, part.path)
 	if !found {return}
-	store := reuse.Program_Store{state.store.dir, VERIFY_PRODUCT_LIMIT}
+	store := product_store(state, index)
 	program, opened := reuse.program_open(store, state.fresh, state.choices[index].before, "olean", context.allocator,
 	                                     max_size = VERIFY_PRODUCT_MAX)
 	if !opened {return}

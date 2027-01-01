@@ -65,7 +65,7 @@ $ raven builds odin build tools/gen -o:none -out:bin/gen
 | `--verbose` | one line on stderr: `raven: reused PATH`, or `raven: compiled PATH`. Before it blocks on the lock of another caller, once: `raven: waiting for another compilation` |
 
 Raven is silent when a program is reused. When it compiles, everything the compiler prints goes to stderr. If the inputs are not certain,
-one line follows on stderr: `raven: compiled each time: REASON`. While it waits for a slot: `raven: waiting for one of N compilations`, once.
+one line follows on stderr: `raven: compiled each time: REASON`. While it waits for a slot, it prints `raven: waiting for one of N compilations` once when stderr is a terminal.
 
 Refused with exit 2 and a line that says what to write instead:
 

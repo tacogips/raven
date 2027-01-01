@@ -39,7 +39,7 @@ record_format :: proc(t: ^testing.T) {
 	if !testing.expect(t, dir_err == nil) {return}
 	defer delete(dir, a)
 	defer os.remove_all(dir)
-	store := Store{dir}
+	store := Store{dir = dir}
 	key := content_digest("key")
 	inputs := rule.Inputs{known = true, key = key}
 	record := rule.record_of(.Passed, inputs)
@@ -117,7 +117,7 @@ store_allocation_failure :: proc(t: ^testing.T) {
 	if !testing.expect(t, err == nil) {return}
 	defer delete(dir, a)
 	defer os.remove_all(dir)
-	store := Store{dir}
+	store := Store{dir = dir}
 	key := content_digest("proof inputs")
 	record := rule.record_of(.Passed, rule.Inputs{known = true, key = key})
 	failed, completed := 0, false

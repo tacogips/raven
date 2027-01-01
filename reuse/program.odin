@@ -17,6 +17,7 @@ File_Lock :: distinct i32
 Program_Store :: struct {
 	dir: string, // lifetime: the caller owns the directory path.
 	limit: u64,
+	origin: string, // lifetime: borrowed checkout path
 }
 Program :: struct {
 	path: string, // lifetime: Program owns the path and lock.
@@ -84,7 +85,7 @@ object_path :: proc(s: Program_Store, digest: rule.Digest, suffix: string, alloc
 @(private)
 program_locate :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: string, allocator: mem.Allocator, max_size := max(u64)) -> (Program, rule.Record, bool) {
 	if fresh || !now.known {return {}, {}, false}
-	record, named := store_lookup_program(Store{s.dir}, now.key, allocator)
+	record, named := store_lookup_program(Store{dir = s.dir, origin = s.origin}, now.key, allocator)
 	if !rule.may_reuse(fresh, now, record) || named.size == 0 || named.size > max_size {return {}, {}, false}
 	suffix, err := strings.concatenate({"/", name}, allocator)
 	if err != nil {return {}, {}, false}
@@ -424,7 +425,7 @@ program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, l
 	pending: Pending
 	defer store_discard(&pending)
 	if record.intact {
-		piece, err := store_begin(Store{s.dir}, record, label, allocator, product)
+		piece, err := store_begin(Store{dir = s.dir, origin = s.origin}, record, label, allocator, product)
 		if err != .None {return {}, .Out_Of_Memory if err == .Out_Of_Memory else .Io}
 		pending = piece
 	}
@@ -436,7 +437,7 @@ program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, l
 		own_lock = 0
 	}
 	if !program_touch(p.lock) || store_publish(&pending) != .None {return {}, .Io}
-	if prune_records && record.intact && store_prune(Store{s.dir}, {record.key}, STORE_LIMIT, allocator) != .None {return {}, .Io}
+	if prune_records && record.intact && prune_records_locked(Store{dir = s.dir, origin = s.origin}, {record.key}, STORE_LIMIT, allocator) != .None {return {}, .Io}
 	published = true
 	return p, .None
 }

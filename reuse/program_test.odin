@@ -23,7 +23,7 @@ program_work_ignores_failed_abandoned_removal :: proc(t: ^testing.T) {
 	if !testing.expect(t, os.write_entire_file(file, "fixture") == nil) {return}
 	if !testing.expect(t, os.chmod(out, {.Read_User, .Execute_User}) == nil) {return}
 	defer testing.expect(t, os.chmod(out, {.Read_User, .Write_User, .Execute_User}) == nil)
-	work, err := work_begin(Program_Store{dir, 4096}, "app", a)
+	work, err := work_begin(Program_Store{dir = dir, limit = 4096}, "app", a)
 	defer work_discard(&work)
 	testing.expect_value(t, err, Program_Error.None)
 	testing.expect(t, os.exists(file))
@@ -64,7 +64,7 @@ program_locks_and_allocations :: proc(t: ^testing.T) {
 	if !testing.expect(t, dir_err == nil) {return}
 	defer delete(dir, a)
 	defer os.remove_all(dir)
-	store := Program_Store{dir, 4096}
+	store := Program_Store{dir = dir, limit = 4096}
 	now := rule.Inputs{known = true, key = content_digest("test")}
 	guard, acquired := key_lock(store, now.key, false, a)
 	if !testing.expect_value(t, acquired, Lock_Result.Locked) {return}
@@ -119,7 +119,7 @@ program_record_pass_bytes :: proc(t: ^testing.T) {
 	defer delete(dir, a)
 	defer os.remove_all(dir)
 	now := rule.Inputs{known = true, key = content_digest("test")}
-	item, err := store_begin(Store{dir}, rule.record_of(.Passed, now), "fixture", a)
+	item, err := store_begin(Store{dir = dir}, rule.record_of(.Passed, now), "fixture", a)
 	if !testing.expect_value(t, err, Store_Error.None) {return}
 	defer store_discard(&item)
 	data, read_err := os.read_entire_file(item.temp, a)
@@ -139,7 +139,7 @@ program_read_checks_stored_bytes :: proc(t: ^testing.T) {
 	if !testing.expect(t, dir_err == nil) {return}
 	defer delete(dir, a)
 	defer os.remove_all(dir)
-	store := Program_Store{dir, 4096}
+	store := Program_Store{dir = dir, limit = 4096}
 	now := rule.Inputs{known = true, key = content_digest("read")}
 	record := rule.record_of(.Passed, now)
 	work, work_err := work_begin(store, "app", a)
@@ -161,7 +161,7 @@ program_read_checks_stored_bytes :: proc(t: ^testing.T) {
 	}
 
 	other := rule.Inputs{known = true, key = content_digest("other")}
-	s := Store{dir}
+	s := Store{dir = dir}
 	path, path_err := record_path(s, now.key, a)
 	if !testing.expect(t, path_err == nil) {return}
 	defer delete(path, a)
@@ -192,4 +192,60 @@ program_read_checks_stored_bytes :: proc(t: ^testing.T) {
 		defer delete(bytes, a)
 		testing.expect(t, bytes == nil && !ok)
 	}
+}
+
+@(test)
+shared_record_and_allocation_failure :: proc(t: ^testing.T) {
+	a := context.allocator
+	dir, dir_err := os.make_directory_temp(".raven", "shared-record.", a)
+	if !testing.expect(t, dir_err == nil) {return}
+	defer delete(dir, a)
+	defer os.remove_all(dir)
+	s := Store{dir = dir, origin = "/checkout with space\n"}
+	first := content_digest("first")
+	second := content_digest("second")
+	for key in ([2]rule.Digest{first, second}) {
+		record := rule.record_of(.Passed, {known = true, key = key})
+		if !testing.expect_value(t, store_put(s, record, "fixture", a), Store_Error.None) {return}
+		parsed, from := store_lookup_from(s, key, a)
+		testing.expect(t, parsed.intact)
+		testing.expect_value(t, from, "/checkout with space?")
+		delete(from, a)
+	}
+	for at in 1..=64 {
+		fault := Fault{allocator = a, at = at}
+		// lifetime: the failing allocator borrows fault for this store call.
+		failing := mem.Allocator{fail_alloc, &fault}
+		hits: [2]bool
+		err := store_use(s, {first, second}, hits[:], failing)
+		if err != .None {testing.expect(t, !hits[0] && !hits[1])}
+		if fault.calls < at {
+			testing.expect(t, err == .None && hits[0] && hits[1])
+			break
+		}
+	}
+	fault := Fault{allocator = a, at = 1}
+	// lifetime: the capture borrows fault for the attempted reason allocation.
+	failing := mem.Allocator{fail_alloc, &fault}
+	capture := Capture{allocator = failing}
+	stay_local(&capture, "source", " is behind a symbolic link")
+	testing.expect(t, !capture_end(&capture).known)
+}
+
+@(test)
+shared_private_directory :: proc(t: ^testing.T) {
+	a := context.allocator
+	root, err := os.make_directory_temp(".raven", "shared-private.", a)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(root, a)
+	defer os.remove_all(root)
+	dir := fmt.tprintf("%s/store", root)
+	testing.expect(t, private_directory(dir, false, a) && !os.exists(dir))
+	if !testing.expect(t, private_directory(dir, true, a)) {return}
+	testing.expect(t, private_directory(dir, false, a))
+	alias := fmt.tprintf("%s/alias", root)
+	if !testing.expect(t, os.symlink(dir, alias) == nil) {return}
+	testing.expect(t, !private_directory(alias, false, a))
+	if !testing.expect(t, os.chmod(dir, {.Read_User, .Write_User, .Execute_User, .Write_Group}) == nil) {return}
+	testing.expect(t, !private_directory(dir, false, a))
 }

@@ -80,7 +80,7 @@ audit_program_open :: proc(lean, results: string) -> Audit_Program {
 	now := rule.Inputs{known = true, key = key, witness = key}
 	root := audit_cache_dir("RAVEN_LEAN_AUDIT_DIR", ".cache/raven/lean-audit")
 	if !is_absolute(root) {return audit_program_failed(results, "cache directory must be absolute")}
-	store := reuse.Program_Store{join_path(root, "v1"), 64 * 1024 * 1024}
+	store := reuse.Program_Store{dir = join_path(root, "v1"), limit = 64 * 1024 * 1024}
 
 	if program, hit := reuse.program_open(store, false, now, AUDIT_NAME, context.allocator); hit {
 		return {program}

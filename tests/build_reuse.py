@@ -234,14 +234,14 @@ class Project:
         self.call([ODIN, "check", "app", "-no-entry-point", "-collection:extra=vendor", MEMORY, "-vet"])
 
     @contextmanager
-    def child(self, argv, env=None):
+    def child(self, argv, env=None, stderr=None):
         with tempfile.NamedTemporaryFile(dir=self.directory, prefix="child-", suffix=".log", delete=False) as log:
             path = Path(log.name)
             log.write((repr(list(map(str, argv))) + "\n").encode())
             log.flush()
             process = subprocess.Popen(list(map(str, argv)), cwd=self.project,
                                        env=self.env | (env or {}), stdin=subprocess.DEVNULL,
-                                       stdout=log, stderr=subprocess.STDOUT)
+                                       stdout=log, stderr=subprocess.STDOUT if stderr is None else stderr)
             try:
                 yield process, path
             finally:
@@ -258,8 +258,8 @@ class Project:
                 log.write(f"\nexit {code}\n".encode())
 
     @contextmanager
-    def start(self, *, kind="test", path="app", flags=(), args=("-tests:a",), env=None):
-        with self.child(self.args(kind, path, flags, args), env) as child:
+    def start(self, *, kind="test", path="app", flags=(), args=("-tests:a",), env=None, stderr=None):
+        with self.child(self.args(kind, path, flags, args), env, stderr) as child:
             yield child
 
 
@@ -568,6 +568,28 @@ def b14(p):
         p.must_compile(0)
 
 
+@contextmanager
+def terminal():
+    import pty
+
+    master, slave = pty.openpty()
+    try:
+        os.set_blocking(master, False)
+        received = bytearray()
+
+        def read():
+            try:
+                received.extend(os.read(master, 65536))
+            except BlockingIOError:
+                pass
+            return received.decode(errors="replace")
+
+        yield slave, read
+    finally:
+        os.close(slave)
+        os.close(master)
+
+
 def b15(p):
     from contextlib import ExitStack
     for i in range(3):
@@ -576,11 +598,12 @@ def b15(p):
         (p.directory / "hold").touch()
         prior = p.count()
         with ExitStack() as stack:
+            terminals = [stack.enter_context(terminal()) for _ in range(3)]
             children = [stack.enter_context(p.start(kind="build", path=f"prog{i}", args=None,
-                                                    flags=("--fresh", "--slots", str(slots))))
-                        for i in range(3)]
+                                                    flags=("--fresh", "--slots", str(slots)), stderr=slave))
+                        for i, (slave, _) in enumerate(terminals)]
             wait_for(lambda: p.count() >= prior + slots, "compilers filling slots")
-            wait_for(lambda: any(f"waiting for one of {slots}" in log.read_text() for _, log in children),
+            wait_for(lambda: any(f"waiting for one of {slots}" in read() for _, read in terminals),
                      "caller blocked by slot limit")
             require(p.count() == prior + slots, p.events())
             (p.directory / "release").touch()
@@ -598,14 +621,32 @@ def b15(p):
         first = wait_for(lambda: p.starts()[prior:], "slot held by compiler")[0]
         dead.kill()
         require(dead.wait(TIMEOUT) == -signal.SIGKILL, log)
-        with p.start(kind="build", path="prog1", args=None, flags=("--fresh", "--slots", "1")) as (next_, nextlog):
-            wait_for(lambda: "waiting for one of 1" in nextlog.read_text(), "caller blocked by surviving compiler")
+        with terminal() as (slave, read), p.start(
+            kind="build", path="prog1", args=None, flags=("--fresh", "--slots", "1"), stderr=slave
+        ) as (next_, nextlog):
+            wait_for(lambda: "waiting for one of 1" in read(), "caller blocked by surviving compiler")
             require(p.count() == prior + 1, p.events())
             (p.directory / f"release.{first}").touch()
             second = wait_for(lambda: p.starts()[prior+1:], "slot becomes free")[0]
             require(p.completed(first), p.events())
             (p.directory / f"release.{second}").touch()
             require(next_.wait(TIMEOUT) == 0, nextlog)
+
+    for verbose in ((), ("--verbose",)):
+        prior = p.count()
+        with p.start(kind="build", path="prog0", args=None, flags=("--fresh", "--slots", "1")) as (first, first_log):
+            owner = wait_for(lambda: p.starts()[prior:], "slot held before nonterminal test")[0]
+            with p.start(kind="build", path="prog1", args=None, flags=("--fresh", "--slots", "1", *verbose)) as (second, second_log):
+                work = p.store / "work"
+                wait_for(lambda: list(work.glob(f"{second.pid}.*")), "nonterminal caller reached compilation")
+                time.sleep(.3)
+                require(second.poll() is None and p.count() == prior + 1, "nonterminal caller did not wait")
+                (p.directory / f"release.{owner}").touch()
+                waiter = wait_for(lambda: p.starts()[prior+1:], "nonterminal slot released")[0]
+                (p.directory / f"release.{waiter}").touch()
+                require(second.wait(TIMEOUT) == 0, second_log)
+                require("waiting for one of" not in second_log.read_text(), "slot notice printed on nonterminal stderr")
+            require(first.wait(TIMEOUT) == 0, first_log)
 
 
 def b16(p):
