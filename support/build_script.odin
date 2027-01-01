@@ -5,14 +5,13 @@ import "core:strings"
 
 BUILD_SCRIPT :: "build_raven.py"
 BUILD_SCRIPT_HEADER :: "# Written by raven init; raven init updates it. sha256 "
-BUILD_SCRIPT_BODY :: #load("build_raven.py")
 
 // lifetime: the caller's allocator owns the returned text.
 build_script_text :: proc(allocator: mem.Allocator) -> ([]byte, Error) {
 	sum: [64]byte
-	hash := hash_bytes(BUILD_SCRIPT_BODY)
+	hash := hash_bytes(transmute([]byte)string(BUILD_SCRIPT_BODY))
 	hex_into(sum[:], hash[:])
-	text, err := strings.concatenate({BUILD_SCRIPT_HEADER, string(sum[:]), "\n", string(BUILD_SCRIPT_BODY)}, allocator)
+	text, err := strings.concatenate({BUILD_SCRIPT_HEADER, string(sum[:]), "\n", BUILD_SCRIPT_BODY}, allocator)
 	if err != nil {return nil, .Out_Of_Memory}
 	return transmute([]byte)text, .None
 }
