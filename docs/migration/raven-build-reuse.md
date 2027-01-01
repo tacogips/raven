@@ -89,7 +89,7 @@ Windows: `raven builds odin` says that it needs POSIX and exits 1.
 - P5 A failed or killed compilation publishes nothing.
 - P6 At most one caller compiles a key at a time. A caller that waited looks again before it compiles.
 - P7 A running program and a path printed less than an hour ago stay in the store. A new program never overwrites an old file.
-- P8 The objects never exceed the limit. If only protected programs could make room, the caller fails and removes nothing.
+- P8 Publication honors a hard limit. If held or recently printed programs prevent publication, the caller runs its own program and leaves the existing objects alone. The default limit can be exceeded under the free-space and age rules in section 5.3.
 - P9 Names, threads and seed are not in the key. A requested test that is not in the program is a failure and no test runs.
 - P10 No decision to reuse depends on a time. Times only order the removal.
 
@@ -217,31 +217,31 @@ program or a child that inherited it, also when somebody kills the caller. For `
 1. Miss, `--fresh` or no key. With a key try `locks/HHH` exclusively. If it is busy, report that with `--verbose` (section 2) and then wait for it. The report
    follows the first look and the failed attempt, so it proves that this caller missed and can now find the program only by the second look.
    Without `--fresh` look again (5.1); a hit releases the lock.
-2. Under `locks/store`: remove abandoned `work/*`, that is each whose `lock` can be taken or is missing; make the own one and lock it.
-   The compiler of a killed caller may still write there, so an abandoned directory that cannot be removed now is left for a later compilation and is no error.
+2. Under `locks/store`, list the names in `work/`, then judge each name. A name that vanishes during the scan contributes nothing.
+   A work directory is eligible for cleanup when its lock is free or missing and its print mark is absent or at least an hour old.
+   Cleanup is best effort. The caller then creates and locks its own work directory.
 3. Take a slot (5.4), compile into `work/…/out/NAME`, release the slot.
 4. The compiler failed: remove the work directory, release, exit with its status. A waiting caller then compiles itself and shows the errors itself.
 5. Capture again. A record is allowed only if `rule.may_store(.Passed, before, after)` holds and 4.7 is satisfied.
 6. Publish (5.3), then release `locks/HHH`.
 
-All locks have `CLOEXEC`, except the slot. A killed caller loses its locks at once; the next one compiles in its own directory.
-Lock order: key, store; key, slot. Nobody waits for another lock while it holds `store` or a slot, and none but the shared one is held while a program runs.
+Locks start with `CLOEXEC`. A compiler inherits the slot lock. A test program inherits the shared program lock and, for an unshared program, the work lock.
+Lock order is key before store and key before slot. Store eviction probes program locks without waiting.
 Two different keys with the same HHH wait for each other. That costs time and never a wrong result.
 
 ### 5.3 Publish and remove
 
-Everything under `locks/store`:
+The caller locks and hashes its output and sets mode 0500 before attempting to share it. Under `locks/store`:
 
-1. Object exists and is intact: keep it, drop the own one.
-2. Otherwise SIZE is the sum of the regular files in `out`, USED that of `objects`. Until `rule.fits(USED, SIZE, limit)`, choose the object with the oldest use for which
-   `rule.may_remove` holds. Choose first, remove then: if the removable ones do not suffice, remove nothing and return `Full`.
-3. Remove = take an exclusive non-blocking lock on the program (fails: in use), rename `objects/DIGEST` to `work/old.RANDOM`, delete it. A directory without an intact program counts as not in use.
-4. Take the shared lock on the own program, mode 0500, rename `out` to `objects/DIGEST`.
-5. Write the record with `store_begin` and `store_publish`, then `store_prune` with the own key kept and `STORE_LIMIT`.
+1. Reuse an intact object of the same digest, or measure the new output and the published objects. Vanished objects contribute nothing.
+2. Choose eligible objects from oldest to newest, checking their last use again under their exclusive removal lock.
+   A hard limit that cannot accommodate the result returns `Full` before retiring any chosen object.
+3. Rename retired objects into `work/old.RANDOM` for best-effort cleanup. Rename the new `out` into `objects/DIGEST`.
+4. Publish the prepared record, then prune records with the new key kept. A record naming a removed program is a cache miss.
 
-A record may name a program that was removed: it is a miss and is replaced by the next compilation.
-The limit is 2 GiB, or `RAVEN_PROGRAM_STORE_MB` (a positive integer, else exit 2). It counts published objects; a work directory exists only while its compilation runs.
-`Full` is exit 1: `program store is full of programs in use (USED of LIMIT MB); raise RAVEN_PROGRAM_STORE_MB`.
+An explicit positive `RAVEN_PROGRAM_STORE_MB` sets a hard limit. An invalid value exits 2. The default is 2 GiB, with room to retain objects used in the last four hours while the disk has at least 16 GiB free.
+Once compilation, hashing and setting the executable mode succeed, a full or unavailable store lets the command use its locked output unshared. It reports the failing operation, path and errno or the full-store sizes.
+A record failure after the object is published leaves the shared program usable. Printing an unshared path requires a successful one-hour retention mark.
 
 `-out:FILE`: copy to `FILE.new.PID.RANDOM` with mode 0755, rename. With `-debug` on Darwin also `FILE.dSYM`, replaced as a directory. FILE belongs to the caller, so nothing in the store can change it, and
 an older program running from FILE keeps its file. FILE must not lie below `program-store`.
@@ -320,22 +320,19 @@ The prototype `prototype/program_proofs.lean` was proved against the extraction 
 - `missing_program_compiles`, `compiled_program_reused_iff`: what was recorded is reused exactly by a caller with the same key that finds the same program;
 - `fits_iff`: over natural numbers `used + size ≤ limit`, so the `u64` subtraction cannot wrap;
 - `held_never_removed`, `printed_kept`: P7, also when the clock went back.
+- `roomy_iff`, `spared_iff`: the disk reserve and recent-use rules, stated over natural numbers.
 
 Not proved: that the key contains every input (section 4, tested), that SHA-256 has no collision, `flock` and the file system.
 
-**Quint.** `prototype/program_store.qnt` becomes `specs/program_store.qnt`: two callers of one key, three possible results of a compilation, a store of two units, `--fresh`, failure, removal at any time and
-a kill at any point. `safe` is P6, P7 and P8 and that no caller compiles needlessly. Veil explored all 2595 reachable states without a violation, and an independent
-breadth-first search over the same rules finds the same number. On a machine with load 60 a first Veil check took 307 s, nearly all of it compiling the checker; give the driver a limit of 1800 s as
-`tests/verify_reuse.py` has, and do not lower it.
-The simulator reaches `neverShared` (two callers run one program), `neverOlder` (an old program runs beside its successor), `neverFull` and
-`neverDangling`; each must be violated. It rejects the three model mutants of 9.1.
+**Quint.** `specs/program_store.qnt` models two callers of one key, three compile results, a hard limit of two units and a builder of another key.
+That builder can drop its work directory while a caller holds the store lock between `list` and `begin`. An out-of-room caller runs its own program.
+`safe` covers the capacity bound, program lifetime and necessary compilation. The five reachability witnesses are
+`neverShared`, `neverOlder`, `neverFull`, `neverDangling` and `neverVanished`.
 
-**Replay** `tests/build_reuse/replay` drives `reuse/program.odin` on a real directory. The model's units are MiB: programs 1 and 2 have 1 MiB of different bytes, program 3 has 2 MiB, the limit is 2 MiB.
-A caller is a `Program`, a `Work` and a key lock; `flock` separates them inside one process because each open is its own description.
-`hit` and `want` run the same procedure (`program_open`), as do `share` and `begin` (`key_lock` without waiting, then `program_open`), and `publish` and `full` (`program_publish`, which must not remove
-anything here: the replay removes only on `remove`, so it sets the use time of every object to now and marks each as printed; `remove` takes the mark away and calls `program_remove`).
-`leave` closes or discards. After each step compare: which objects exist, which program the record names, the phase and program of each caller, the bytes that a running caller reads through its path, and that
-`key_lock` without waiting is `Busy` exactly when the model has an owner. `needless` is computed by the replay from the store, not copied from the trace.
+**Replay.** `tests/build_reuse/replay` applies the native transitions to a private store. Model sizes are in MiB.
+It compares the record, existing objects, phase and program of both callers, shared and private program bytes, key lock ownership,
+the other builder's directory and the name seen by the scan. Shared paths are marked until the explicit `remove` action.
+The fixed `vanished-work.itf.json` trace puts the discard between `list` and `begin`.
 
 ## 8. Files
 
@@ -372,12 +369,13 @@ with `#+build linux`), `lib`, `vendor/colour`, `prog` (a `main` that prints its 
 | B10 failure | a syntax error, then its repair | status of the compiler, no record, no object; then 1 compilation |
 | B11 changed meanwhile | a source changed, and in a second variant changed back, while the compiler is held | the call ends normally; the next call compiles |
 | B12 fresh | `--fresh` while an older program of the key runs and waits for a file | the old one ends normally, its path still exists while it runs; then 0 compilations |
-| B13 bound | a limit that holds two programs; three programs in turn; then two running ones and a third; a printed path | the oldest unused one goes, the sum of the sizes measured by the test stays below the limit; the third fails with `full` and both others still run; the printed one stays |
+| B13 bound | a limit that holds two programs; three programs in turn; then two running ones and a third; a printed path | the oldest unused one goes, the sum of the sizes measured by the test stays below the limit; the third runs unshared with a `full` diagnostic and both held objects keep their bytes; the printed one stays |
 | B14 damage | record cut, one byte of the program changed, program missing, program replaced by a link | 1 compilation, correct output |
 | B15 slots | three different packages with `--slots 1`, then 2, with a holding compiler; a caller killed while its compiler goes on | never more than N compilers between their start and end marks; the slot is free only after the compiler ended |
 | B16 refusals | every refused argument of section 2, `--` with `build`, `RAVEN_PROGRAM_STORE_MB=0` | exit 2, nothing written |
 | B17 `-out:` | `-out:bin/gen`, change, again while the first copy runs; `-debug` on Darwin | the running one ends normally; the new one has the new value; the dSYM has the UUID of the program (`dwarfdump --uuid`) |
 | B18 unknown runner | a private Odin root whose `runner.odin` lacks one of the texts (`ODIN_ROOT`) | `-tests:` exits 2; without it the tests run |
+| B20 unwritable object directory | mode 0500 on `objects/` | one compilation, test runs unshared and exits 0, diagnostic names the path and errno 13 |
 
 No case waits for a time where it can wait for a file. Unit tests: every form of the record line; `store_begin` without a program gives the old bytes; `program_words`; `patch_runner` with each text missing and doubled;
 `program_open` and `program_publish` with an allocator that fails at each allocation in turn, which never gives a hit and never leaves a lock; two locks in one process;
@@ -479,3 +477,15 @@ The correction was tested on Darwin. A fresh independent gate run is pending.
 The accepted tool and filesystem trust boundaries still apply. The program
 store remains scoped to `raven builds odin`. Section 13 tracks the open work
 for reuse inside `raven verify` and across checkouts.
+
+## Program-store I/O repair verification
+
+| Check | Measured result |
+| --- | --- |
+| Native store | All 22 reuse unit tests passed. The final stress run verified 4,425 publications, discarded 1,108 work directories, killed 39 workers and retained exactly 1 MiB in 22.74 s. The final scan removed the remaining abandoned work. |
+| CLI fallback | B13 ran the test unshared when the hard limit was blocked and verified that both held objects kept their bytes. B20 ran the test unshared after a permission error, with one compilation and a diagnostic naming the destination and errno 13. |
+| Model and replay | Veil checked 10,965 states. All five witnesses were reached. The native replay passed 160 simulated traces and both fixed traces. C1 failed at `begin` and reproduced errno 2 in the stress worker. C2 failed at `full`. |
+| Retention proof | The fresh Lean extraction and 38 audited theorems passed. C3 was rejected by `spared_iff` and the native soft-limit test. |
+
+The Bukko logs confirm eviction pressure at the limit and do not identify either original failing operation.
+The full independent gate and a real disk-full run are outside this implementation verification.

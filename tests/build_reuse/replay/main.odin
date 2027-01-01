@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:mem"
 import "core:mem/virtual"
 import "core:os"
+import "core:strings"
 import q "../../../quint-odin"
 import "../../../reuse"
 import rule "../../../reuse/rule"
@@ -19,6 +20,7 @@ Caller :: struct {
 	fresh: bool,
 	key: reuse.File_Lock,
 	work: reuse.Work,
+	scan: reuse.Work_Scan,
 	program: reuse.Program,
 }
 State :: struct {
@@ -27,6 +29,8 @@ State :: struct {
 	products: [3]rule.Digest,
 	payloads: [3][]byte, // lifetime: bytes owned by the trace arena.
 	needless: int,
+	other: reuse.Work,
+	other_dir: string, // lifetime: copied into the trace arena even after the Work is discarded.
 }
 
 value :: proc(row: q.Row, field: string) -> int {
@@ -57,6 +61,7 @@ payload :: proc(i: int) -> ([]byte, bool) {
 }
 
 clear_caller :: proc(c: ^Caller) {
+	reuse.work_scan_close(&c.scan)
 	reuse.program_close(&c.program)
 	reuse.work_discard(&c.work)
 	reuse.file_unlock(&c.key)
@@ -82,12 +87,25 @@ step :: proc(s: ^State, row: q.Row) -> bool {
 		if err := os.remove(mark); err != nil && err != .Not_Exist {return false}
 		return reuse.program_remove(s.store, s.products[arg-1], context.allocator) == .Removed
 	}
+	switch op {
+	case "arrive":
+		work, err := reuse.work_begin(s.store, NAME, context.allocator)
+		if err != .None {return false}
+		s.other = work
+		dir, copy_err := strings.clone(work.dir, context.allocator)
+		if copy_err != nil {return false}
+		s.other_dir = dir
+		return true
+	case "vanish":
+		reuse.work_discard(&s.other)
+		return true
+	}
 	number := arg%10
 	if number < 1 || number > 2 {return false}
 	c := &s.callers[number-1] // lifetime: the replay state owns both callers.
 	switch op {
-	case "hit", "want", "share", "begin":
-		second := op == "share" || op == "begin"
+	case "hit", "want", "share", "list":
+		second := op == "share" || op == "list"
 		if second {
 			lock, status := reuse.key_lock(s.store, INPUTS.key, false, context.allocator)
 			if status != .Locked {return false}
@@ -108,13 +126,22 @@ step :: proc(s: ^State, row: q.Row) -> bool {
 			c.phase = 4
 			reuse.file_unlock(&c.key)
 		} else if second {
-			work, err := reuse.work_begin(s.store, NAME, context.allocator)
+			scan, err := reuse.work_scan(s.store, context.allocator)
 			if err != .None {return false}
-			c.work = work
-			c.phase = 2
+			c.scan = scan
+			c.phase = 7
 		} else {
 			c.phase = 1
 		}
+	case "begin":
+		fault: reuse.Program_Fault
+		work, err := reuse.work_open(s.store, &c.scan, NAME, context.allocator, &fault)
+		if err != .None {
+			fmt.eprintln(fault.operation, reuse.fault_path(&fault), fault.errno)
+			return false
+		}
+		c.work = work
+		c.phase = 2
 	case "compile":
 		if !c.fresh {
 			existing, found := reuse.program_open(s.store, false, INPUTS, NAME, context.allocator)
@@ -125,25 +152,27 @@ step :: proc(s: ^State, row: q.Row) -> bool {
 		if os.write_entire_file(c.work.program, s.payloads[c.held-1]) != nil {return false}
 		c.phase = 3
 	case "publish", "full":
-		program, err := reuse.program_publish(s.store, &c.work, rule.record_of(.Passed, INPUTS), NAME, "replay", context.allocator)
+		program, err := reuse.program_publish(s.store, &c.work, rule.record_of(.Passed, INPUTS),
+		                                     NAME, "replay", context.allocator, unshared = true)
 		reuse.file_unlock(&c.key)
-		if err == .Full {
-			c.phase, c.fresh, c.held = 6, false, 0
-		} else if err == .None {
+		if err != .None {
+			fmt.eprintln("publishing program:", err, c.held)
+			return false
+		}
+		c.fresh = false
+		c.program = program
+		c.held = which(s, program.product)
+		if program.private.dir != "" {
+			c.phase = 6
+		} else {
 			c.phase = 4
-			c.fresh = false
-			c.program = program
-			c.held = which(s, program.product)
 			marker := fmt.tprintf("%s/printed", object_path(s, c.held))
 			if remove_err := os.remove(marker); remove_err != nil && remove_err != .Not_Exist {return false}
 			if reuse.program_remove(s.store, program.product.digest, context.allocator) != .In_Use {return false}
-			if mark := reuse.program_printed(program); mark != .None {
+			if mark := reuse.program_printed(&c.program); mark != .None {
 				fmt.eprintln("marking program:", mark, program.path)
 				return false
 			}
-		} else {
-			fmt.eprintln("publishing program:", err, c.held)
-			return false
 		}
 	case "broken":
 		clear_caller(c)
@@ -166,6 +195,9 @@ matches :: proc(s: ^State, row: q.Row) -> bool {
 		if int(os.is_directory(object_path(s, i+1))) != value(row, fmt.tprintf("o%d", i+1)) {return false}
 	}
 	owner := 0
+	seen := false
+	_, other_name := os.split_path(s.other_dir)
+	if int(s.other_dir != "" && os.is_directory(s.other_dir)) != value(row, "other") {return false}
 	for c, i in s.callers {
 		if c.phase != value(row, fmt.tprintf("p%d", i+1)) ||
 		   c.held != value(row, fmt.tprintf("h%d", i+1)) ||
@@ -174,7 +206,10 @@ matches :: proc(s: ^State, row: q.Row) -> bool {
 			if owner != 0 {return false}
 			owner = i+1
 		}
-		if c.phase == 4 {
+		for name in c.scan.names {
+			seen = seen || name == other_name
+		}
+		if c.phase == 4 || c.phase == 6 {
 			data, err := os.read_entire_file(c.program.path, context.allocator)
 			if err != nil {return false}
 			defer delete(data)
@@ -184,7 +219,7 @@ matches :: proc(s: ^State, row: q.Row) -> bool {
 	}
 	probe, status := reuse.key_lock(s.store, INPUTS.key, false, context.allocator)
 	reuse.file_unlock(&probe)
-	return owner == value(row, "owner") && status == (.Busy if owner != 0 else .Locked)
+	return int(seen) == value(row, "seen") && owner == value(row, "owner") && status == (.Busy if owner != 0 else .Locked)
 }
 
 replay_trace :: proc(root, trace: string) -> bool {
@@ -196,9 +231,11 @@ replay_trace :: proc(root, trace: string) -> bool {
 	if err != nil {return false}
 	defer os.remove_all(dir)
 	state := State{store = {dir = dir, limit = 2*MIB}}
+	defer reuse.work_discard(&state.other)
 	defer for &c in state.callers {clear_caller(&c)}
 	model := q.Model(State){selector = "op", actions = {
-		"init" = step, "hit" = step, "want" = step, "share" = step, "begin" = step, "compile" = step,
+		"init" = step, "hit" = step, "want" = step, "share" = step, "list" = step, "begin" = step,
+		"compile" = step, "arrive" = step, "vanish" = step,
 		"publish" = step, "full" = step, "broken" = step, "remove" = step, "leave" = step,
 	}, matches = matches}
 	return q.replay(model, &state, trace)

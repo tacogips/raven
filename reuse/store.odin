@@ -187,10 +187,16 @@ store_put :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Alloca
 	return store_publish(&pending)
 }
 
-store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allocator, program: rule.Product = {}) -> (Pending, Store_Error) {
-	if !r.intact || r.format != rule.FORMAT || r.outcome != .Passed || s.dir == "" {return {}, .Io}
-	if err := os.make_directory_all(s.dir); err != nil && !os.is_directory(s.dir) {return {}, .Io}
-	if len(label) > RECORD_LIMIT-256-(94 if program.size > 0 else 0) {return {}, .Io}
+store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allocator, program: rule.Product = {}, fault: ^Program_Fault = nil) -> (Pending, Store_Error) {
+	if !r.intact || r.format != rule.FORMAT || r.outcome != .Passed || s.dir == "" ||
+	   len(label) > RECORD_LIMIT-256-(94 if program.size > 0 else 0) {
+		set_program_fault(fault, "encode record in", s.dir, STORE_IO)
+		return {}, .Io
+	}
+	if err := os.make_directory_all(s.dir); err != nil && !os.is_directory(s.dir) {
+		set_program_fault(fault, "create record directory", s.dir, store_errno(err))
+		return {}, .Io
+	}
 	clean: [RECORD_LIMIT-256]byte
 	for b, i in transmute([]byte)label {
 		clean[i] = '?' if b < 32 || b == 127 else b
@@ -217,8 +223,11 @@ store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allo
 	checksum := hex_digest(content_digest(body))
 	suffix := fmt.bprintf(encoded[len(body):], "sum %s\n", string(checksum[:]))
 	final, err := record_path(s, r.key, allocator)
-	if err != nil {return {}, .Out_Of_Memory}
-	temp, temp_err := write_record_temp(s.dir, encoded[:len(body)+len(suffix)], allocator)
+	if err != nil {
+		set_program_fault(fault, "allocate record path in", s.dir, STORE_NOMEM)
+		return {}, .Out_Of_Memory
+	}
+	temp, temp_err := write_record_temp(s.dir, encoded[:len(body)+len(suffix)], allocator, fault)
 	if temp_err != .None {
 		delete(final, allocator)
 		return {}, temp_err
@@ -226,9 +235,9 @@ store_begin :: proc(s: Store, r: rule.Record, label: string, allocator: mem.Allo
 	return Pending{temp, final, allocator}, .None
 }
 
-store_publish :: proc(p: ^Pending) -> Store_Error {
+store_publish :: proc(p: ^Pending, fault: ^Program_Fault = nil) -> Store_Error {
 	if p.temp == "" {return .None}
-	if !replace_record(p.temp, p.final, p.allocator) {
+	if !replace_record(p.temp, p.final, p.allocator, fault) {
 		store_discard(p)
 		return .Io
 	}
@@ -271,13 +280,19 @@ store_prune :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Al
 }
 
 @(private)
-prune_records_locked :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Allocator) -> Store_Error {
+prune_records_locked :: proc(s: Store, keep: []rule.Digest, limit: int, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> Store_Error {
 	infos, err := os.read_directory_by_path(s.dir, -1, allocator)
 	if err == .Not_Exist {return .None}
-	if err != nil {return .Io}
+	if err != nil {
+		set_program_fault(fault, "list records in", s.dir, store_errno(err))
+		return .Io
+	}
 	defer os.file_info_slice_delete(infos, allocator)
 	candidates, alloc_err := make([dynamic]Prune_Entry, allocator)
-	if alloc_err != nil {return .Out_Of_Memory}
+	if alloc_err != nil {
+		set_program_fault(fault, "allocate record list for", s.dir, STORE_NOMEM)
+		return .Out_Of_Memory
+	}
 	defer {
 		for entry in candidates {delete(entry.path, allocator)}
 		delete(candidates)
@@ -290,10 +305,13 @@ prune_records_locked :: proc(s: Store, keep: []rule.Digest, limit: int, allocato
 		key, ok := parse_digest(info.name)
 		if !temp && !ok {continue}
 		path, join_err := strings.concatenate({s.dir, "/", info.name}, allocator)
-		if join_err != nil {return .Out_Of_Memory}
+		if join_err != nil {
+			set_program_fault(fault, "allocate record path in", s.dir, STORE_NOMEM)
+			return .Out_Of_Memory
+		}
 		if temp {
 			if time.to_unix_seconds(info.modification_time) < now - 3600 {
-				if remove_regular_record(path, allocator) != .None {outcome = .Io}
+				if remove_regular_record(path, allocator, fault) != .None {outcome = .Io}
 			}
 			delete(path, allocator)
 			continue
@@ -316,6 +334,7 @@ prune_records_locked :: proc(s: Store, keep: []rule.Digest, limit: int, allocato
 			protected = protected || at >= now - STORE_LIVE_SECONDS
 		}
 		if _, push_err := append(&candidates, Prune_Entry{path, protected, at}); push_err != nil {
+			set_program_fault(fault, "allocate record list for", s.dir, STORE_NOMEM)
 			delete(path, allocator)
 			return .Out_Of_Memory
 		}
@@ -330,11 +349,11 @@ prune_records_locked :: proc(s: Store, keep: []rule.Digest, limit: int, allocato
 	for entry in candidates {
 		if s.origin != "" && entry.protected {break}
 		if remaining <= (limit if entry.protected else limit*3/4) {break}
-		if remove_regular_record(entry.path, allocator) != .None {outcome = .Io}
+		if remove_regular_record(entry.path, allocator, fault) != .None {outcome = .Io}
 		remaining -= 1
 	}
 	if remaining < len(candidates) {
-		if desc_err := prune_descriptions(s, infos, allocator); desc_err != .None {return desc_err}
+		if desc_err := prune_descriptions(s, infos, allocator, fault); desc_err != .None {return desc_err}
 	}
 	return outcome
 }

@@ -158,4 +158,27 @@ theorem printed_kept (held : Bool) (now at_ : UInt64) (h : now.toNat < at_.toNat
   have e : may_remove held true now at_ = (!held && !(true && handed_out now at_)) := rfl
   rw [e, k]; cases held <;> rfl
 
+theorem roomy_iff (soft known : Bool) (free : UInt64) :
+    roomy soft known free = true ↔ soft = true ∧ known = true ∧ 17179869184 ≤ free.toNat := by
+  change (soft && known && decide ((17179869184 : UInt64) ≤ free)) = true ↔ _
+  simp [UInt64.le_iff_toNat_le, and_assoc]
+
+theorem spared_iff (room : Bool) (now at_ : UInt64) :
+    spared room now at_ = true ↔ room = true ∧ now.toNat < at_.toNat + 14400 := by
+  change (room && (decide (now ≤ at_) || decide (now - at_ < (14400 : UInt64)))) = true ↔ _
+  simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+  apply and_congr_right
+  intro _
+  by_cases h : now ≤ at_
+  · have hn := UInt64.le_iff_toNat_le.mp h
+    simp [h]
+    omega
+  · have hn : ¬ now.toNat ≤ at_.toNat := fun n => h (UInt64.le_iff_toNat_le.mpr n)
+    have leNat : at_.toNat ≤ now.toNat := by omega
+    have sub := UInt64.toNat_sub_of_le now at_ (UInt64.le_iff_toNat_le.mpr leNat)
+    have bound : (14400 : UInt64).toNat = 14400 := rfl
+    rw [UInt64.lt_iff_toNat_lt, sub, bound]
+    simp only [h, false_or]
+    omega
+
 end ReuseRuleProofs

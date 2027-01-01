@@ -4,8 +4,8 @@
     "format-description": "https://apalache-mc.org/docs/adr/015adr-trace.html",
     "source": "specs/program_store.qnt",
     "status": "ok",
-    "description": "Created by Quint on Wed Dec 30 2026 18:27:22 GMT+0900 (Japan Standard Time)",
-    "timestamp": 1798622842767
+    "description": "Created by Quint on Fri Jan 01 2027 17:33:45 GMT+0900 (Japan Standard Time)",
+    "timestamp": 1798792426002
   },
   "vars": [
     "arg",
@@ -19,9 +19,11 @@
     "o2",
     "o3",
     "op",
+    "other",
     "owner",
     "p1",
-    "p2"
+    "p2",
+    "seen"
   ],
   "states": [
     {
@@ -59,6 +61,9 @@
         "#bigint": "0"
       },
       "op": "init",
+      "other": {
+        "#bigint": "0"
+      },
       "owner": {
         "#bigint": "0"
       },
@@ -66,6 +71,9 @@
         "#bigint": "0"
       },
       "p2": {
+        "#bigint": "0"
+      },
+      "seen": {
         "#bigint": "0"
       }
     },
@@ -104,6 +112,9 @@
         "#bigint": "0"
       },
       "op": "want",
+      "other": {
+        "#bigint": "0"
+      },
       "owner": {
         "#bigint": "0"
       },
@@ -111,6 +122,9 @@
         "#bigint": "1"
       },
       "p2": {
+        "#bigint": "0"
+      },
+      "seen": {
         "#bigint": "0"
       }
     },
@@ -148,7 +162,61 @@
       "o3": {
         "#bigint": "0"
       },
+      "op": "list",
+      "other": {
+        "#bigint": "0"
+      },
+      "owner": {
+        "#bigint": "1"
+      },
+      "p1": {
+        "#bigint": "7"
+      },
+      "p2": {
+        "#bigint": "0"
+      },
+      "seen": {
+        "#bigint": "0"
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "arg": {
+        "#bigint": "1"
+      },
+      "entry": {
+        "#bigint": "0"
+      },
+      "f1": {
+        "#bigint": "1"
+      },
+      "f2": {
+        "#bigint": "0"
+      },
+      "h1": {
+        "#bigint": "0"
+      },
+      "h2": {
+        "#bigint": "0"
+      },
+      "needless": {
+        "#bigint": "0"
+      },
+      "o1": {
+        "#bigint": "0"
+      },
+      "o2": {
+        "#bigint": "0"
+      },
+      "o3": {
+        "#bigint": "0"
+      },
       "op": "begin",
+      "other": {
+        "#bigint": "0"
+      },
       "owner": {
         "#bigint": "1"
       },
@@ -157,11 +225,14 @@
       },
       "p2": {
         "#bigint": "0"
+      },
+      "seen": {
+        "#bigint": "0"
       }
     },
     {
       "#meta": {
-        "index": 3
+        "index": 4
       },
       "arg": {
         "#bigint": "11"
@@ -194,6 +265,9 @@
         "#bigint": "0"
       },
       "op": "compile",
+      "other": {
+        "#bigint": "0"
+      },
       "owner": {
         "#bigint": "1"
       },
@@ -202,11 +276,14 @@
       },
       "p2": {
         "#bigint": "0"
+      },
+      "seen": {
+        "#bigint": "0"
       }
     },
     {
       "#meta": {
-        "index": 4
+        "index": 5
       },
       "arg": {
         "#bigint": "1"
@@ -239,6 +316,9 @@
         "#bigint": "0"
       },
       "op": "publish",
+      "other": {
+        "#bigint": "0"
+      },
       "owner": {
         "#bigint": "0"
       },
@@ -246,6 +326,9 @@
         "#bigint": "4"
       },
       "p2": {
+        "#bigint": "0"
+      },
+      "seen": {
         "#bigint": "0"
       }
     }

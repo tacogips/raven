@@ -18,12 +18,14 @@ Program_Store :: struct {
 	dir: string, // lifetime: the caller owns the directory path.
 	limit: u64,
 	origin: string, // lifetime: borrowed checkout path
+	soft: bool,
 }
 Program :: struct {
 	path: string, // lifetime: Program owns the path and lock.
 	product: rule.Product,
 	lock: File_Lock,
 	allocator: mem.Allocator,
+	private: Work, // lifetime: owned until close or a successful print mark.
 }
 Work :: struct {
 	dir, program: string, // lifetime: Work owns the paths, directory and lock.
@@ -31,46 +33,96 @@ Work :: struct {
 	allocator: mem.Allocator,
 }
 
+Program_Fault :: struct {
+	operation: string, // lifetime: a string literal.
+	path: [1024]byte,
+	path_len: int,
+	errno: i32,
+}
+
+// lifetime: the returned view borrows f.
+fault_path :: proc(f: ^Program_Fault) -> string {
+	return string(f.path[:f.path_len])
+}
+
+// lifetime: fault, if supplied, belongs to the caller. The path is copied before cleanup.
 @(private)
-store_lock :: proc(s: Program_Store, allocator: mem.Allocator) -> (File_Lock, Lock_Result) {
-	return program_named_lock(s, "store", true, allocator)
+set_program_fault :: proc(fault: ^Program_Fault, operation, path: string, errno: i32) {
+	if fault == nil {return}
+	fault.operation = operation
+	fault.path_len = copy(fault.path[:], path)
+	fault.errno = errno
 }
 
 @(private)
-program_named_lock :: proc(s: Program_Store, name: string, wait: bool, allocator: mem.Allocator) -> (File_Lock, Lock_Result) {
+store_lock :: proc(s: Program_Store, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> (File_Lock, Lock_Result) {
+	return program_named_lock(s, "store", true, allocator, fault)
+}
+
+@(private)
+program_named_lock :: proc(s: Program_Store, name: string, wait: bool, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> (File_Lock, Lock_Result) {
 	dir, err := strings.concatenate({s.dir, "/locks"}, allocator)
-	if err != nil {return 0, .Failed}
+	if err != nil {
+		set_program_fault(fault, "allocate lock directory path for", s.dir, STORE_NOMEM)
+		return 0, .Failed
+	}
 	defer delete(dir, allocator)
-	if !program_directory(dir) {return 0, .Failed}
+	if !program_directory(dir, fault) {return 0, .Failed}
 	path, path_err := strings.concatenate({dir, "/", name}, allocator)
-	if path_err != nil {return 0, .Failed}
+	if path_err != nil {
+		set_program_fault(fault, "allocate lock path in", dir, STORE_NOMEM)
+		return 0, .Failed
+	}
 	defer delete(path, allocator)
-	return file_lock(path, false, wait, false, allocator)
+	return program_lock(path, false, wait, true, allocator, fault)
 }
 
 @(private)
-program_directory :: proc(path: string) -> bool {
-	if os.make_directory_all(path) != nil && !os.is_directory(path) {return false}
-	return program_is_directory(path, context.temp_allocator)
+program_directory :: proc(path: string, fault: ^Program_Fault = nil) -> bool {
+	err := os.make_directory_all(path)
+	if err != nil && err != .Exist {
+		set_program_fault(fault, "create directory", path, store_errno(err))
+		return false
+	}
+	info, status := store_entry(path, context.temp_allocator, fault)
+	if status != .Found {
+		if status == .Gone {set_program_fault(fault, "stat", path, STORE_NOENT)}
+		return false
+	}
+	if info.type != .Directory {
+		set_program_fault(fault, "open directory", path, STORE_NOTDIR)
+		return false
+	}
+	return true
 }
 
 @(private)
 program_is_directory :: proc(path: string, allocator: mem.Allocator) -> bool {
-	info, err := os.lstat(path, allocator)
-	if err != nil {return false}
-	defer os.file_info_delete(info, allocator)
-	return info.type == .Directory
+	info, status := store_entry(path, allocator)
+	return status == .Found && info.type == .Directory
 }
 
-key_lock :: proc(s: Program_Store, key: rule.Digest, wait: bool, allocator: mem.Allocator) -> (File_Lock, Lock_Result) {
-	if !program_directory(s.dir) {return 0, .Failed}
+@(private)
+program_lock :: proc(path: string, shared, wait, create: bool, allocator: mem.Allocator, fault: ^Program_Fault) -> (File_Lock, Lock_Result) {
+	errno: i32
+	lock, status := lock_fd(path, shared, wait, create, false, allocator, &errno)
+	if status != .Locked {set_program_fault(fault, "lock", path, errno)}
+	return lock, status
+}
+
+key_lock :: proc(s: Program_Store, key: rule.Digest, wait: bool, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> (File_Lock, Lock_Result) {
+	if !program_directory(s.dir, fault) {return 0, .Failed}
 	wire := hex_digest(key)
-	return program_named_lock(s, string(wire[:3]), wait, allocator)
+	return program_named_lock(s, string(wire[:3]), wait, allocator, fault)
 }
 
-program_inherit :: proc(p: Program) -> bool {return lock_inherit(p.lock)}
+program_inherit :: proc(p: Program) -> bool {
+	return lock_inherit(p.lock) && (p.private.dir == "" || lock_inherit(p.private.lock))
+}
 
+// lifetime: p belongs to the caller and is cleared after its owned resources are released.
 program_close :: proc(p: ^Program) {
+	work_discard(&p.private)
 	file_unlock(&p.lock)
 	delete(p.path, p.allocator)
 	p^ = {}
@@ -98,7 +150,7 @@ program_locate :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: st
 	path, path_err := object_path(s, named.digest, suffix, allocator)
 	if path_err != nil {return {}, {}, false}
 	lock, result := lock_fd(path, true, true, false, false, allocator)
-	p := Program{path, named, lock, allocator}
+	p := Program{path = path, product = named, lock = lock, allocator = allocator}
 	if result != .Locked || !program_executable(lock) {
 		program_close(&p)
 		return {}, {}, false
@@ -142,82 +194,25 @@ program_read :: proc(s: Program_Store, fresh: bool, now: rule.Inputs, name: stri
 	return bytes, true
 }
 
-program_printed :: proc(p: Program) -> Program_Error {
+// lifetime: p and optional fault belong to the caller. A marked private directory is left to the next scan.
+program_printed :: proc(p: ^Program, fault: ^Program_Fault = nil) -> Program_Error {
 	dir, _ := os.split_path(p.path)
 	path, err := strings.concatenate({dir, "/printed"}, p.allocator)
-	if err != nil {return .Out_Of_Memory}
-	defer delete(path, p.allocator)
-	mark, status := file_lock(path, false, true, false, p.allocator)
-	if status != .Locked {return .Io}
-	ok := program_touch(mark)
-	file_unlock(&mark)
-	return .None if ok else .Io
-}
-
-@(private)
-clear_abandoned :: proc(root: string, allocator: mem.Allocator) -> bool {
-	entries, err := os.read_directory_by_path(root, -1, allocator)
-	if err != nil {return false}
-	defer os.file_info_slice_delete(entries, allocator)
-	for entry in entries {
-		if entry.type != .Directory {continue}
-		dir, dir_err := strings.concatenate({root, "/", entry.name}, allocator)
-		if dir_err != nil {return false}
-		defer delete(dir, allocator)
-		path, path_err := strings.concatenate({dir, "/lock"}, allocator)
-		if path_err != nil {return false}
-		defer delete(path, allocator)
-		lock, status := lock_fd(path, false, false, false, false, allocator)
-		if status == .Busy {continue}
-		defer file_unlock(&lock)
-		if status != .Locked {
-			info, stat_err := os.lstat(path, allocator)
-			if stat_err == nil {os.file_info_delete(info, allocator); return false}
-			if stat_err != .Not_Exist {return false}
-		}
-		// An abandoned compiler can still be writing here. Cleanup is best effort.
-		os.remove_all(dir)
+	if err != nil {
+		set_program_fault(fault, "allocate print mark path in", dir, STORE_NOMEM)
+		return .Out_Of_Memory
 	}
-	return true
-}
-
-work_begin :: proc(s: Program_Store, name: string, allocator: mem.Allocator) -> (Work, Program_Error) {
-	if !program_directory(s.dir) {return {}, .Io}
-	guard, status := store_lock(s, allocator)
-	if status != .Locked {return {}, .Io}
-	defer file_unlock(&guard)
-	root, err := strings.concatenate({s.dir, "/work"}, allocator)
-	if err != nil {return {}, .Out_Of_Memory}
-	defer delete(root, allocator)
-	if !program_directory(root) || !clear_abandoned(root, allocator) {return {}, .Io}
-	dir, dir_err := os.make_directory_temp(root, fmt.tprintf("%d.", os.get_pid()), allocator)
-	if dir_err != nil {return {}, .Io}
-	work := Work{dir = dir, allocator = allocator}
-	ok := false
-	defer if !ok {work_discard(&work)}
-	lock_path, path_err := strings.concatenate({dir, "/lock"}, allocator)
-	if path_err != nil {return {}, .Out_Of_Memory}
-	defer delete(lock_path, allocator)
-	work.lock, status = file_lock(lock_path, false, false, false, allocator)
-	if status != .Locked {return {}, .Io}
-	out, out_err := strings.concatenate({dir, "/out"}, allocator)
-	if out_err != nil {return {}, .Out_Of_Memory}
-	defer delete(out, allocator)
-	if !program_directory(out) {return {}, .Io}
-	program, program_err := strings.concatenate({out, "/", name}, allocator)
-	if program_err != nil {return {}, .Out_Of_Memory}
-	work.program = program
-	ok = true
-	return work, .None
-}
-
-work_discard :: proc(w: ^Work) {
-	if w.dir == "" {return}
-	os.remove_all(w.dir)
-	file_unlock(&w.lock)
-	delete(w.program, w.allocator)
-	delete(w.dir, w.allocator)
-	w^ = {}
+	defer delete(path, p.allocator)
+	mark, status := program_lock(path, false, true, true, p.allocator, fault)
+	if status != .Locked {return .Io}
+	defer file_unlock(&mark)
+	errno: i32
+	if !program_touch(mark, &errno) {
+		set_program_fault(fault, "touch", path, errno)
+		return .Io
+	}
+	work_release(&p.private)
+	return .None
 }
 
 @(private)
@@ -230,33 +225,51 @@ Object_Entry :: struct {
 }
 
 @(private)
-program_tree_size :: proc(path: string, allocator: mem.Allocator, depth := 0) -> (u64, time.Time, bool) {
-	if depth > 128 {return 0, {}, false}
-	entries, err := os.read_directory_by_path(path, -1, allocator)
-	if err != nil {return 0, {}, false}
-	defer os.file_info_slice_delete(entries, allocator)
+program_tree_size :: proc(path: string, allocator: mem.Allocator, fault: ^Program_Fault = nil, depth := 0) -> (u64, time.Time, Entry_Result) {
+	if depth > 128 {
+		set_program_fault(fault, "size directory tree", path, STORE_OVERFLOW)
+		return 0, {}, .Failed
+	}
+	names, errno := store_names(path, allocator)
+	if errno == STORE_NOENT {return 0, {}, .Gone}
+	if errno != 0 {
+		set_program_fault(fault, "list", path, errno)
+		return 0, {}, .Failed
+	}
+	defer store_names_delete(names, allocator)
 	total: u64
 	last_use: time.Time
-	for entry in entries {
+	for name in names {
+		child, err := strings.concatenate({path, "/", name}, allocator)
+		if err != nil {
+			set_program_fault(fault, "allocate entry path in", path, STORE_NOMEM)
+			return 0, {}, .Failed
+		}
+		defer delete(child, allocator)
+		info, status := store_entry(child, allocator, fault)
+		if status == .Failed {return 0, {}, .Failed}
+		if status == .Gone {continue}
 		size: u64
-		if entry.type == .Directory {
-			child, child_err := strings.concatenate({path, "/", entry.name}, allocator)
-			if child_err != nil {return 0, {}, false}
-			defer delete(child, allocator)
-			ok: bool
-			size, _, ok = program_tree_size(child, allocator, depth+1)
-			if !ok {return 0, {}, false}
-		} else if entry.type == .Regular {
-			if entry.size < 0 {return 0, {}, false}
-			size = u64(entry.size)
-			if entry.name != "printed" && time.diff(last_use, entry.modification_time) > 0 {
-				last_use = entry.modification_time
+		if info.type == .Directory {
+			size, _, status = program_tree_size(child, allocator, fault, depth+1)
+			if status == .Failed {return 0, {}, .Failed}
+		} else if info.type == .Regular {
+			if info.size < 0 {
+				set_program_fault(fault, "size", child, STORE_OVERFLOW)
+				return 0, {}, .Failed
+			}
+			size = u64(info.size)
+			if name != "printed" && time.diff(last_use, info.modification_time) > 0 {
+				last_use = info.modification_time
 			}
 		}
-		if size > max(u64)-total {return 0, {}, false}
+		if size > max(u64)-total {
+			set_program_fault(fault, "size directory tree", path, STORE_OVERFLOW)
+			return 0, {}, .Failed
+		}
 		total += size
 	}
-	return total, last_use, true
+	return total, last_use, .Found
 }
 
 @(private)
@@ -265,48 +278,87 @@ program_seconds :: proc(at: time.Time) -> u64 {
 }
 
 @(private)
-inspect_object :: proc(path: string, allocator: mem.Allocator) -> (Object_Entry, bool) {
-	if !program_is_directory(path, allocator) {return {}, false}
-	entries, err := os.read_directory_by_path(path, -1, allocator)
-	if err != nil {return {}, false}
-	defer os.file_info_slice_delete(entries, allocator)
+inspect_object :: proc(path: string, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> (Object_Entry, Entry_Result) {
+	info, found := store_entry(path, allocator, fault)
+	if found != .Found {return {}, found}
+	if info.type != .Directory {
+		set_program_fault(fault, "open directory", path, STORE_NOTDIR)
+		return {}, .Failed
+	}
+	names, errno := store_names(path, allocator)
+	if errno == STORE_NOENT {return {}, .Gone}
+	if errno != 0 {
+		set_program_fault(fault, "list", path, errno)
+		return {}, .Failed
+	}
+	defer store_names_delete(names, allocator)
 	candidate := Object_Entry{path = path}
-	printed := false
-	printed_at: u64
+	complete := false
+	defer if !complete {file_unlock(&candidate.lock)}
 	held := false
-	for entry in entries {
-		if entry.name == "printed" || entry.type != .Regular {continue}
-		if candidate.lock != 0 {held = true; break}
-		file, path_err := strings.concatenate({path, "/", entry.name}, allocator)
-		if path_err != nil {return {}, false}
+	for name in names {
+		if name == "printed" {continue}
+		file, path_err := strings.concatenate({path, "/", name}, allocator)
+		if path_err != nil {
+			set_program_fault(fault, "allocate entry path in", path, STORE_NOMEM)
+			return {}, .Failed
+		}
 		defer delete(file, allocator)
+		initial, entry := store_entry(file, allocator, fault)
+		if entry == .Failed {return {}, .Failed}
+		if entry == .Gone || initial.type != .Regular {continue}
+		if candidate.lock != 0 {held = true; break}
 		status: Lock_Result
-		candidate.lock, status = lock_fd(file, false, false, false, false, allocator)
-		held = status != .Locked
-		if held {break}
+		candidate.lock, status = lock_fd(file, false, false, false, false, allocator, &errno)
+		if status == .Busy {held = true; break}
+		if status != .Locked {
+			if errno == STORE_NOENT {continue}
+			set_program_fault(fault, "lock", file, errno)
+			return {}, .Failed
+		}
+		// program_open can finish touching this file between the size scan and the lock.
+		last_use, time_errno := program_last_use(candidate.lock)
+		if time_errno != 0 {
+			set_program_fault(fault, "stat", file, time_errno)
+			return {}, .Failed
+		}
+		candidate.at = last_use
 	}
 	mark, alloc_err := strings.concatenate({path, "/printed"}, allocator)
-	if alloc_err != nil {file_unlock(&candidate.lock); return {}, false}
-	defer delete(mark, allocator)
-	info, stat_err := os.lstat(mark, allocator)
-	if stat_err == nil {
-		defer os.file_info_delete(info, allocator)
-		printed = info.type == .Regular
-		printed_at = program_seconds(info.modification_time)
-	} else if stat_err != .Not_Exist {
-		file_unlock(&candidate.lock)
-		return {}, false
+	if alloc_err != nil {
+		set_program_fault(fault, "allocate print mark path in", path, STORE_NOMEM)
+		return {}, .Failed
 	}
+	defer delete(mark, allocator)
+	printed, printed_at, mark_status := program_mark(mark, allocator, fault)
+	if mark_status == .Failed {return {}, .Failed}
+	_, present := store_entry(path, allocator, fault)
+	if present != .Found {return {}, present}
 	candidate.removable = rule.may_remove(held, printed, program_seconds(time.now()), printed_at)
-	return candidate, true
+	complete = true
+	return candidate, .Found
 }
 
 @(private)
-retire_object :: proc(s: Program_Store, path: string, allocator: mem.Allocator) -> bool {
+retire_object :: proc(s: Program_Store, path: string, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> Entry_Result {
 	grave, err := strings.concatenate({s.dir, "/work/old.", fmt.tprintf("%016x", rand.uint64())}, allocator)
-	if err != nil {return false}
+	if err != nil {
+		set_program_fault(fault, "allocate retirement path for", path, STORE_NOMEM)
+		return .Failed
+	}
 	defer delete(grave, allocator)
-	return os.rename(path, grave) == nil && os.remove_all(grave) == nil
+	errno := store_rename(path, grave, allocator)
+	if errno == STORE_NOENT {
+		// ENOENT can also mean the destination parent is gone.
+		_, status := store_entry(path, allocator, fault)
+		if status != .Found {return status}
+	}
+	if errno != 0 {
+		set_program_fault(fault, "rename for eviction", path, errno)
+		return .Failed
+	}
+	os.remove_all(grave)
+	return .Found
 }
 
 program_remove :: proc(s: Program_Store, digest: rule.Digest, allocator: mem.Allocator) -> Removal {
@@ -316,22 +368,29 @@ program_remove :: proc(s: Program_Store, digest: rule.Digest, allocator: mem.All
 	path, err := object_path(s, digest, "", allocator)
 	if err != nil {return .Failed}
 	defer delete(path, allocator)
-	if !os.exists(path) {return .Missing}
-	entry, ok := inspect_object(path, allocator)
-	if !ok {return .Failed}
+	entry, found := inspect_object(path, allocator)
+	if found == .Gone {return .Missing}
+	if found != .Found {return .Failed}
 	defer file_unlock(&entry.lock)
 	if !entry.removable {return .In_Use}
-	return .Removed if retire_object(s, path, allocator) else .Failed
+	removed := retire_object(s, path, allocator)
+	return .Removed if removed == .Found else .Missing if removed == .Gone else .Failed
 }
 
 @(private)
-// lifetime: usage, if supplied, belongs to the caller and receives the pre-eviction byte count.
-make_room :: proc(s: Program_Store, objects, replacing, keeping: string, size: u64, allocator: mem.Allocator, usage: ^u64) -> Program_Error {
-	infos, err := os.read_directory_by_path(objects, -1, allocator)
-	if err != nil {return .Io}
-	defer os.file_info_slice_delete(infos, allocator)
-	entries, alloc_err := make([]Object_Entry, len(infos), allocator)
-	if alloc_err != nil {return .Out_Of_Memory}
+// lifetime: usage and fault, if supplied, belong to the caller.
+make_room :: proc(s: Program_Store, objects, replacing, keeping: string, size: u64, allocator: mem.Allocator, usage: ^u64, roomy := false, fault: ^Program_Fault = nil) -> Program_Error {
+	names, errno := store_names(objects, allocator)
+	if errno != 0 {
+		set_program_fault(fault, "list", objects, errno)
+		return .Out_Of_Memory if errno == STORE_NOMEM else .Io
+	}
+	defer store_names_delete(names, allocator)
+	entries, alloc_err := make([]Object_Entry, len(names), allocator)
+	if alloc_err != nil {
+		set_program_fault(fault, "allocate object list for", objects, STORE_NOMEM)
+		return .Out_Of_Memory
+	}
 	defer delete(entries, allocator)
 	count := 0
 	defer for &entry in entries[:count] {
@@ -340,24 +399,37 @@ make_room :: proc(s: Program_Store, objects, replacing, keeping: string, size: u
 	}
 	used: u64
 	replacement := -1
-	for info in infos {
-		if info.type != .Directory {continue}
-		path, path_err := strings.concatenate({objects, "/", info.name}, allocator)
-		if path_err != nil {return .Out_Of_Memory}
-		bytes, at, ok := program_tree_size(path, allocator)
-		if !ok || bytes > max(u64)-used {delete(path, allocator); return .Io}
-		used += bytes
+	for name in names {
+		path, path_err := strings.concatenate({objects, "/", name}, allocator)
+		if path_err != nil {
+			set_program_fault(fault, "allocate object path in", objects, STORE_NOMEM)
+			return .Out_Of_Memory
+		}
+		owned := true
+		defer if owned {delete(path, allocator)}
+		info, found := store_entry(path, allocator, fault)
+		if found == .Failed {return .Io}
+		if found == .Gone || info.type != .Directory {continue}
+		size_on_disk, at, sized := program_tree_size(path, allocator, fault)
+		if sized == .Gone {continue}
+		if sized == .Failed {return .Io}
+		if size_on_disk > max(u64)-used {
+			set_program_fault(fault, "size store", objects, STORE_OVERFLOW)
+			return .Io
+		}
+		used += size_on_disk
 		if path == replacing {replacement = count}
-		entries[count] = {path = path, size = bytes, at = at}
+		entries[count] = {path = path, size = size_on_disk, at = at}
 		count += 1
+		owned = false
 	}
 	if usage != nil {usage^ = used}
 	if replacement >= 0 {
 		entry := &entries[replacement] // lifetime: entries is a fixed slice owned by this scan.
-		held, ok := inspect_object(entry.path, allocator)
-		if !ok {return .Io}
+		held, found := inspect_object(entry.path, allocator, fault)
+		if found == .Failed {return .Io}
 		entry.lock, entry.removable = held.lock, held.removable
-		if !entry.removable {return .Full}
+		if found == .Found && !entry.removable {return .Full}
 		used -= entry.size
 	}
 	if replacement < 0 && rule.fits(used, size, s.limit) {return .None}
@@ -369,49 +441,92 @@ make_room :: proc(s: Program_Store, objects, replacing, keeping: string, size: u
 	for &entry in entries[:count] {
 		if rule.fits(used, size, s.limit) {break}
 		if entry.path == replacing || entry.path == keeping {continue}
-		held, ok := inspect_object(entry.path, allocator)
-		if !ok {return .Io}
-		entry.lock, entry.removable = held.lock, held.removable
+		held, found := inspect_object(entry.path, allocator, fault)
+		if found == .Failed {return .Io}
+		if found == .Gone {used -= entry.size; continue}
+		entry.lock = held.lock
+		entry.removable = held.removable && !rule.spared(roomy, program_seconds(time.now()), program_seconds(held.at))
 		if entry.removable {
 			used -= entry.size
 		} else {
 			file_unlock(&entry.lock)
 		}
 	}
-	if !rule.fits(used, size, s.limit) {return .Full}
+	if !roomy && !rule.fits(used, size, s.limit) {return .Full}
 	for entry in entries[:count] {
-		if entry.removable && !retire_object(s, entry.path, allocator) {return .Io}
+		if entry.removable && retire_object(s, entry.path, allocator, fault) == .Failed {return .Io}
 	}
 	return .None
 }
 
-// lifetime: the caller owns w and optional usage through this call. Publication consumes w.
-program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, label: string, allocator: mem.Allocator, usage: ^u64 = nil, prune_records := true) -> (Program, Program_Error) {
+// lifetime: the caller owns w and optional usage and fault. Publication consumes w.
+program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, label: string, allocator: mem.Allocator, usage: ^u64 = nil, prune_records := true, unshared := false, fault: ^Program_Fault = nil) -> (Program, Program_Error) {
+	if fault != nil {fault^ = {}}
 	defer work_discard(w)
-	own_lock, own_status := lock_fd(w.program, true, false, false, false, allocator)
+	own_lock, own_status := program_lock(w.program, true, false, false, allocator, fault)
 	if own_status != .Locked {return {}, .Io}
 	defer file_unlock(&own_lock)
-	product := program_product(own_lock, name)
-	if product.size == 0 || !program_mode(own_lock) {return {}, .Io}
+	product := program_product(own_lock, name, fault, w.program)
+	if product.size == 0 {return {}, .Io}
+	errno: i32
+	if !program_mode(own_lock, &errno) {
+		set_program_fault(fault, "chmod", w.program, errno)
+		return {}, .Io
+	}
+	program, err := share_program(s, w, &own_lock, product, record, name, label, allocator, usage, prune_records, fault)
+	if err == .None {return program, .None}
+	if err == .Full {set_program_fault(fault, "make room", s.dir, 0)}
+	if !unshared {
+		program_close(&program)
+		return {}, err
+	}
+	if program.lock != 0 {return program, .None}
+	program = {path = w.program, product = product, lock = own_lock, allocator = w.allocator, private = w^}
+	program.private.program = ""
+	w^ = {}
+	own_lock = 0
+	return program, .None
+}
+
+// lifetime: work and own_lock belong to program_publish. A shared result owns its path and lock.
+@(private)
+share_program :: proc(s: Program_Store, w: ^Work, own_lock: ^File_Lock, product: rule.Product, record: rule.Record, name, label: string, allocator: mem.Allocator, usage: ^u64, prune_records: bool, fault: ^Program_Fault) -> (Program, Program_Error) {
 	out, _ := os.split_path(w.program)
-	size, _, ok := program_tree_size(out, allocator)
-	if !ok {return {}, .Io}
-	guard, result := store_lock(s, allocator)
+	size, _, sized := program_tree_size(out, allocator, fault)
+	if sized != .Found {
+		if sized == .Gone {set_program_fault(fault, "list", out, STORE_NOENT)}
+		return {}, .Io
+	}
+	guard, result := store_lock(s, allocator, fault)
 	if result != .Locked {return {}, .Io}
 	defer file_unlock(&guard)
 	objects, objects_err := strings.concatenate({s.dir, "/objects"}, allocator)
-	if objects_err != nil {return {}, .Out_Of_Memory}
+	if objects_err != nil {
+		set_program_fault(fault, "allocate objects path in", s.dir, STORE_NOMEM)
+		return {}, .Out_Of_Memory
+	}
 	defer delete(objects, allocator)
-	if !program_directory(objects) {return {}, .Io}
+	if !program_directory(objects, fault) {return {}, .Io}
 	dir, dir_err := object_path(s, product.digest, "", allocator)
-	if dir_err != nil {return {}, .Out_Of_Memory}
+	if dir_err != nil {
+		set_program_fault(fault, "allocate object path in", objects, STORE_NOMEM)
+		return {}, .Out_Of_Memory
+	}
 	defer delete(dir, allocator)
 	path, path_err := strings.concatenate({dir, "/", name}, allocator)
-	if path_err != nil {return {}, .Out_Of_Memory}
-	p := Program{path, product, 0, allocator}
+	if path_err != nil {
+		set_program_fault(fault, "allocate program path in", dir, STORE_NOMEM)
+		return {}, .Out_Of_Memory
+	}
+	p := Program{path = path, product = product, allocator = allocator}
 	published := false
 	defer if !published {program_close(&p)}
-	if program_is_directory(dir, allocator) {
+	info, stat_errno := store_stat(dir, allocator)
+	if stat_errno != 0 && stat_errno != STORE_NOENT {
+		set_program_fault(fault, "stat", dir, stat_errno)
+		return {}, .Io
+	}
+	if stat_errno == 0 && info.type == .Directory {
 		lock, status := lock_fd(path, true, false, false, false, allocator)
 		if status == .Locked {
 			found := program_product(lock, name) if program_executable(lock) else rule.Product{}
@@ -422,23 +537,37 @@ program_publish :: proc(s: Program_Store, w: ^Work, record: rule.Record, name, l
 			}
 		}
 	}
+	store := Store{dir = s.dir, origin = s.origin}
 	pending: Pending
 	defer store_discard(&pending)
 	if record.intact {
-		piece, err := store_begin(Store{dir = s.dir, origin = s.origin}, record, label, allocator, product)
+		piece, err := store_begin(store, record, label, allocator, product, fault)
 		if err != .None {return {}, .Out_Of_Memory if err == .Out_Of_Memory else .Io}
 		pending = piece
 	}
+	free: u64
+	known: bool
+	if s.soft {free, known = store_free(objects, allocator)}
 	if room := make_room(s, objects, dir if p.lock == 0 else "", dir if p.lock != 0 else "",
-	                     size if p.lock == 0 else 0, allocator, usage); room != .None {return {}, room}
+	                     size if p.lock == 0 else 0, allocator, usage, rule.roomy(s.soft, known, free), fault); room != .None {return {}, room}
 	if p.lock == 0 {
-		if os.rename(out, dir) != nil {return {}, .Io}
-		p.lock = own_lock
-		own_lock = 0
+		if errno := store_rename(out, dir, allocator); errno != 0 {
+			set_program_fault(fault, "rename", dir, errno)
+			return {}, .Io
+		}
+		p.lock = own_lock^
+		own_lock^ = 0
 	}
-	if !program_touch(p.lock) || store_publish(&pending) != .None {return {}, .Io}
-	if prune_records && record.intact && prune_records_locked(Store{dir = s.dir, origin = s.origin}, {record.key}, STORE_LIMIT, allocator) != .None {return {}, .Io}
 	published = true
+	errno: i32
+	if !program_touch(p.lock, &errno) {
+		set_program_fault(fault, "touch", path, errno)
+		return p, .Io
+	}
+	if store_publish(&pending, fault) != .None {return p, .Io}
+	if prune_records && record.intact {
+		prune_records_locked(store, {record.key}, STORE_LIMIT, allocator, fault)
+	}
 	return p, .None
 }
 

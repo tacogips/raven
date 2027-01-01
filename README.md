@@ -69,7 +69,7 @@ odin test replay -out:"$output/replay-tests"
 | `RAVEN_TRACE_DIR` | Absolute path of the trace corpus for a `quint simulate --after-simulate` or `quint test --after-replay` child |
 | `RAVEN_COMPILE_SLOTS` | Optional per-user limit on concurrent compilations by participating callers |
 | `RAVEN_COMPILE_SLOT_DIR` | Absolute directory of shared slot locks, default `~/.cache/raven/compile-slots` |
-| `RAVEN_PROGRAM_STORE_MB` | Published program store size in MiB, default 2048 |
+| `RAVEN_PROGRAM_STORE_MB` | Hard limit for published programs in MiB when set. The default is 2048 MiB and can be exceeded while at least 16 GiB is free, protecting programs used in the last four hours. |
 
 With no explicit policy, an existing live link remains pinned when HOME
 changes. A script that changes HOME can capture the output first or set

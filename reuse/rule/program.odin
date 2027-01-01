@@ -27,3 +27,15 @@ handed_out :: proc(now: u64, at: u64) -> bool {
 may_remove :: proc(held: bool, printed: bool, now: u64, at: u64) -> bool {
 	return !held && !(printed && handed_out(now, at))
 }
+
+// A default-limit store can retain recent programs while the disk has room.
+RECENT_USE :: u64(14400)
+DISK_RESERVE :: u64(17179869184)
+
+roomy :: proc(soft: bool, known: bool, free: u64) -> bool {
+	return soft && known && free >= DISK_RESERVE
+}
+
+spared :: proc(roomy: bool, now: u64, at: u64) -> bool {
+	return roomy && (at >= now || now - at < RECENT_USE)
+}

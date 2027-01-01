@@ -19,13 +19,14 @@ import tempfile
 import time
 
 from verify_reuse import (ROOT, RAVEN, command, native_build, real_tool, replace,
-                          require, shown, unit_and_proof, write)
+                          require, reuse_rule_proof, shown, unit_and_proof, write)
 
 
 TIMEOUT = 1800
 SPEC = ROOT / "specs/program_store.qnt"
 PROOF = ROOT / "proofs/ReuseRuleProofs.lean"
 REGRESSION = ROOT / "tests/build_reuse/fresh-publish.itf.json"
+VANISHED = ROOT / "tests/build_reuse/vanished-work.itf.json"
 MEMORY = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
 ODIN = str(real_tool("odin"))
 CLANG = real_tool("clang")
@@ -529,11 +530,15 @@ def b13(p, *, evicts_held=False):
         with p.start(flags=flag(6), args=("-tests:hold",), env=env) as (two, twolog):
             wait_for(active.is_file, "second held program")
             prior = set(p.objects())
-            result = p.must_compile(1, flags=flag(7), env=env, code=0 if evicts_held else 1)
+            original = {file: file.read_bytes() for obj in prior for file in obj.iterdir() if file.is_file()}
+            result = p.must_compile(1, flags=flag(7), env=env)
             if evicts_held:
                 require(len(prior - set(p.objects())) == 1, shown(result))
             else:
-                require("full" in result.stderr and set(p.objects()) == prior, shown(result))
+                require("full" in result.stderr and "values original" in result.stdout, shown(result))
+                require(set(p.objects()) == prior, shown(result))
+                require({file: file.read_bytes() for obj in prior for file in obj.iterdir() if file.is_file()}
+                        == original, "the held objects changed")
             (p.project / "leave").touch()
             require(one.wait(TIMEOUT) == two.wait(TIMEOUT) == 0, (onelog, twolog))
 
@@ -730,7 +735,24 @@ environment :: proc(t: ^testing.T) {
                          "ODIN_X": None, "ODIN_CHECK_JOBS": None}, str(observed))
 
 
-CASES = (b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19)
+def b20(p):
+    if os.geteuid() == 0:
+        print("B20 skipped as root", flush=True)
+        return
+    objects = p.store / "objects"
+    objects.mkdir(parents=True)
+    objects.chmod(0o500)
+    try:
+        result = p.must_compile(1)
+        require("values original" in result.stdout and (p.project / "ran").read_text() == "a\n", shown(result))
+        require("program not shared: cannot rename" in result.stderr and
+                "errno 13" in result.stderr and f"{objects}/" in result.stderr, shown(result))
+        require(not any(objects.iterdir()), "a partial object was published")
+    finally:
+        objects.chmod(0o700)
+
+
+CASES = (b1, b2, b3, b4, b5, b6, b7, b8, b9, b10, b11, b12, b13, b14, b15, b16, b17, b18, b19, b20)
 
 
 def units_and_proof(directory, shared_baseline):
@@ -753,7 +775,7 @@ def simulate(spec, invariant, directory, *, expected=0, traces=None):
 
 def model(directory):
     result = command([RAVEN, "quint", "verify", SPEC, "--invariant", "safe"], ROOT, None, directory)
-    require("holds safe: veil, 2595 states" in result.stdout, shown(result))
+    require("holds safe: veil, 10965 states" in result.stdout, shown(result))
     print(result.stdout.strip(), flush=True)
     replay = native_build(directory, ODIN, "tests/build_reuse/replay", "replay")
     trace_dir = directory / "traces"
@@ -761,8 +783,8 @@ def model(directory):
     simulate(SPEC, "safe", directory, traces=trace_dir)
     traces = sorted(trace_dir.glob("*.itf.json"))
     require(len(traces) == 160, f"expected 160 traces, got {len(traces)}")
-    command([replay, directory, REGRESSION, *traces], ROOT, None, directory)
-    for invariant in ("neverShared", "neverOlder", "neverFull", "neverDangling"):
+    command([replay, directory, REGRESSION, VANISHED, *traces], ROOT, None, directory)
+    for invariant in ("neverShared", "neverOlder", "neverFull", "neverDangling", "neverVanished"):
         result = command([RAVEN, "quint", "refute", SPEC, invariant], ROOT, None, directory)
         require(f"violated {invariant}:" in result.stdout, shown(result))
     return traces
@@ -771,8 +793,8 @@ def model(directory):
 NATIVE_MUTATIONS = {
     "n1": ("reuse/rule/program.odin", " && same_digest(named.digest, found.digest)", ""),
     "n3": ("reuse/program.odin", "return program_open(s, fresh, now, name, allocator)", "return {}, false"),
-    "n4": ("reuse/program.odin", "lock_fd(file, false, false, false, false, allocator)",
-           "lock_fd(file, true, false, false, false, allocator)"),
+    "n4": ("reuse/program.odin", "lock_fd(file, false, false, false, false, allocator, &errno)",
+           "lock_fd(file, true, false, false, false, allocator, &errno)"),
     "n5": ("reuse/odin_walk.odin", "for name in add_directory(c, path, false) {",
            "for name in ([]string{}) {"),
     "n6": ("cli/odin_runner.odin", "if !found { missing = true", "if !found { _ = &missing"),
@@ -877,7 +899,7 @@ def mutants(directory, traces, selected=None):
         if key in ("n3", "n4"):
             replay_pkg = tree / "tests/build_reuse/replay"
             replay = native_build(directory, ODIN, replay_pkg, f"{key}-replay")
-            result = command([replay, directory, REGRESSION, *traces], ROOT, None, directory, 1)
+            result = command([replay, directory, REGRESSION, VANISHED, *traces], ROOT, None, directory, 1)
             expected_action = "share" if key == "n3" else "publish"
             require(f"action {expected_action} expected" in result.stderr + result.stdout, shown(result))
         binary = native_build(directory, ODIN, tree / "cli", f"{key}-raven")
@@ -902,11 +924,60 @@ def mutants(directory, traces, selected=None):
     print("N8 rejected", flush=True)
 
 
+STORE_MUTATIONS = {
+    "c1": ("reuse/program_scan.odin", "if errno == STORE_NOENT {return {}, .Gone}",
+           "// Treat disappearance as an I/O error."),
+    "c2": ("reuse/program.odin", "if !unshared {", "if !unshared || err == .Full {"),
+    "c3": ("reuse/rule/program.odin", "return roomy && (at >= now || now - at < RECENT_USE)", "return false"),
+}
+
+
+def store_controls(directory, traces):
+    # Establish a fresh audited baseline before asking Lean to reject the retention mutant.
+    reuse_rule_proof(directory)
+    for key, (file, old, new) in STORE_MUTATIONS.items():
+        tree = directory / key
+        for package in ("reuse", "formal"):
+            shutil.copytree(ROOT / package, tree / package)
+        replace(tree / file, old, new)
+        if key == "c3":
+            lean_mutant(tree, directory, "spared_iff")
+            package = tree / "reuse"
+            unit = tree / "unit"
+            command([ODIN, "check", package, "-no-entry-point", "-vet", MEMORY], ROOT, None, directory)
+            command([ODIN, "build", package, "-build-mode:test", "-vet", MEMORY, "-o:none", f"-out:{unit}"],
+                    ROOT, None, directory)
+            failed = command([unit, "-tests:program_soft_limit"], ROOT, None, directory, 1)
+            require(re.search(r"program_soft_limit\(\)\] expected os\.exists\(.* to be true, got false",
+                              failed.stdout + failed.stderr), shown(failed))
+        else:
+            shutil.copytree(ROOT / "quint-odin", tree / "quint-odin")
+            replay_pkg = tree / "tests/build_reuse/replay"
+            shutil.copytree(ROOT / "tests/build_reuse/replay", replay_pkg)
+            replay = native_build(directory, ODIN, replay_pkg, f"{key}-replay")
+            inputs = [VANISHED] if key == "c1" else traces
+            failed = command([replay, directory, *inputs], ROOT, None, directory, 1)
+            action = "begin" if key == "c1" else "full"
+            output = failed.stdout + failed.stderr
+            require(f"action {action} expected" in output, shown(failed))
+            if key == "c2":
+                require("publishing program: Full" in output, shown(failed))
+            if key == "c1":
+                worker_pkg = tree / "tests/store_race/worker"
+                shutil.copytree(ROOT / "tests/store_race/worker", worker_pkg)
+                worker = native_build(directory, ODIN, worker_pkg, "c1-worker")
+                failed = command([sys.executable, "-B", ROOT / "tests/store_race.py",
+                                  "--control-worker", worker], ROOT, None, directory, 1)
+                require(re.search(r"work_begin Io stat .+/work/.+ errno 2\b",
+                                  failed.stdout + failed.stderr), shown(failed))
+        print(f"{key.upper()} rejected", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--shared-baseline", action="store_true",
                         help="formal and reuse unit tests and the reuse proof passed as mise dependencies")
-    parser.add_argument("cases", nargs="*", help="b1 through b19, model, unit, mutants, or n9")
+    parser.add_argument("cases", nargs="*", help="b1 through b20, model, unit, mutants, store-controls, or n9")
     args = parser.parse_args()
     directory = Path(tempfile.mkdtemp(prefix="build reuse ", dir=ROOT / ".raven"))
     print(f"Complete command logs under {directory.resolve()}", flush=True)
@@ -920,14 +991,14 @@ def main():
         acceptance(b19)
         mutants(directory, None, {"n9"})
         return
-    if "mutants" in args.cases:
+    if "mutants" in args.cases or "store-controls" in args.cases:
         require(controls(), "set ODIN_CHECK_CONTROLS=1 to run source controls")
     selected = [case for case in CASES if not args.cases or case.__name__ in args.cases or "mutants" in args.cases]
-    valid = {case.__name__ for case in CASES} | {"model", "unit", "mutants"}
+    valid = {case.__name__ for case in CASES} | {"model", "unit", "mutants", "store-controls"}
     require(set(args.cases) <= valid, f"unknown selection: {set(args.cases) - valid}")
     everything = not args.cases or "mutants" in args.cases
     with ThreadPoolExecutor(max_workers=3) as pool:
-        replay = pool.submit(model, directory) if everything or "model" in args.cases else None
+        replay = pool.submit(model, directory) if everything or {"model", "store-controls"} & set(args.cases) else None
         baseline = (pool.submit(units_and_proof, directory, args.shared_baseline)
                     if everything or "unit" in args.cases else None)
         checks = [pool.submit(acceptance, case) for case in selected]
@@ -942,13 +1013,21 @@ def main():
             raise SystemExit(1)
     if "mutants" in args.cases:
         mutants(directory, replay.result())
+        store_controls(directory, replay.result())
+    elif "store-controls" in args.cases:
+        store_controls(directory, replay.result())
     elif everything:
         anchors = [Anchor(name, path, old) for name, (path, old, _) in NATIVE_MUTATIONS.items()]
         anchors += [Anchor("n2", "reuse/rule/program.odin", LIMIT_MUTATION[0]),
                     Anchor("n5", "cli/builds_odin.odin", DEPENDENCY_MUTATION[0])]
         anchors += [Anchor(f"n8-{name}", str(SPEC.relative_to(ROOT)), old) for name, old, _ in MODEL_MUTATIONS]
-        gate("test:build-reuse", len(selected) + 1, anchors,
-             lambda: mutants(directory, replay.result()), root=ROOT)
+        anchors += [Anchor(name, path, old) for name, (path, old, _) in STORE_MUTATIONS.items()]
+
+        def all_controls():
+            mutants(directory, replay.result())
+            store_controls(directory, replay.result())
+
+        gate("test:build-reuse", len(selected) + 1, anchors, all_controls, root=ROOT)
 
 
 if __name__ == "__main__":

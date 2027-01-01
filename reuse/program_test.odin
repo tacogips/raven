@@ -7,6 +7,7 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
+import "core:time"
 import rule "rule"
 
 @(test)
@@ -74,24 +75,33 @@ program_locks_and_allocations :: proc(t: ^testing.T) {
 	testing.expect_value(t, blocked, Lock_Result.Busy)
 	file_unlock(&guard)
 	record := rule.record_of(.Passed, now)
-	for at in 1..=150 {
-		work, err := work_begin(store, "app", a)
-		if !testing.expect_value(t, err, Program_Error.None) {return}
-		defer work_discard(&work)
-		if !testing.expect(t, os.write_entire_file(work.program, "fixture") == nil) {return}
-		fault := Fault{allocator = a, at = at}
-		// lifetime: fault lives through publish and the release of any returned program.
-		failing := mem.Allocator{fail_alloc, &fault}
-		program, result := program_publish(store, &work, record, "app", "fixture", failing)
-		if result != .None {
-			testing.expect_value(t, program.lock, File_Lock(0))
-			testing.expect(t, work.dir == "")
+	for unshared in ([2]bool{false, true}) {
+		for at in 1..=150 {
+			work, err := work_begin(store, "app", a)
+			if !testing.expect_value(t, err, Program_Error.None) {return}
+			defer work_discard(&work)
+			if !testing.expect(t, os.write_entire_file(work.program, "fixture") == nil) {return}
+			fault := Fault{allocator = a, at = at}
+			// lifetime: fault lives through publish and the release of any returned program.
+			failing := mem.Allocator{fail_alloc, &fault}
+			program, result := program_publish(store, &work, record, "app", "fixture", failing, unshared = unshared)
+			if result != .None {
+				testing.expect_value(t, program.lock, File_Lock(0))
+				testing.expect(t, work.dir == "")
+			}
+			if unshared && result == .None {
+				data, read_err := os.read_entire_file(program.path, a)
+				if testing.expect(t, read_err == nil) {
+					testing.expect_value(t, string(data), "fixture")
+					delete(data, a)
+				}
+			}
+			program_close(&program)
+			lock, status := store_lock(store, a)
+			testing.expect_value(t, status, Lock_Result.Locked)
+			file_unlock(&lock)
+			if result == .None && fault.calls < at {break}
 		}
-		program_close(&program)
-		lock, status := store_lock(store, a)
-		testing.expect_value(t, status, Lock_Result.Locked)
-		file_unlock(&lock)
-		if result == .None && fault.calls < at {break}
 	}
 	valid, opened := program_open(store, false, now, "app", a)
 	if !testing.expect(t, opened) {return}
@@ -248,4 +258,164 @@ shared_private_directory :: proc(t: ^testing.T) {
 	testing.expect(t, !private_directory(alias, false, a))
 	if !testing.expect(t, os.chmod(dir, {.Read_User, .Write_User, .Execute_User, .Write_Group}) == nil) {return}
 	testing.expect(t, !private_directory(dir, false, a))
+}
+
+@(test)
+program_scan_vanished :: proc(t: ^testing.T) {
+	a := context.allocator
+	dir, err := os.make_directory_temp(".raven", "program-vanish.", a)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir, a)
+	defer os.remove_all(dir)
+	s := Program_Store{dir = dir, limit = 4096}
+	other, begun := work_begin(s, "app", a)
+	if !testing.expect_value(t, begun, Program_Error.None) {return}
+	defer work_discard(&other)
+	grave := fmt.tprintf("%s/work/old.interrupted", dir)
+	if !testing.expect(t, os.make_directory(grave) == nil) {return}
+	if !testing.expect(t, os.write_entire_file(fmt.tprintf("%s/out", grave), "retired program") == nil) {return}
+	scan, listed := work_scan(s, a)
+	if !testing.expect_value(t, listed, Program_Error.None) {return}
+	defer work_scan_close(&scan)
+	testing.expect_value(t, len(scan.names), 2)
+	work_discard(&other)
+	work, opened := work_open(s, &scan, "app", a)
+	defer work_discard(&work)
+	if !testing.expect_value(t, opened, Program_Error.None) {return}
+	testing.expect(t, !os.exists(grave))
+
+	objects := fmt.tprintf("%s/objects", dir)
+	for name in ([2]string{"gone", "kept"}) {
+		path := fmt.tprintf("%s/%s", objects, name)
+		if !testing.expect(t, os.make_directory_all(path) == nil) {return}
+		if !testing.expect(t, os.write_entire_file(fmt.tprintf("%s/app", path), name) == nil) {return}
+	}
+	names, errno := store_names(objects, a)
+	if !testing.expect_value(t, errno, i32(0)) {return}
+	defer store_names_delete(names, a)
+	testing.expect_value(t, len(names), 2)
+	if !testing.expect(t, os.remove_all(fmt.tprintf("%s/gone", objects)) == nil) {return}
+	for name in names {
+		path := fmt.tprintf("%s/%s", objects, name)
+		_, present := store_entry(path, a)
+		size, _, sized := program_tree_size(path, a)
+		want := Entry_Result.Gone if name == "gone" else .Found
+		testing.expect_value(t, present, want)
+		testing.expect_value(t, sized, want)
+		testing.expect_value(t, size, u64(0) if name == "gone" else u64(len(name)))
+	}
+}
+
+@(test)
+program_fault_named :: proc(t: ^testing.T) {
+	if posix.geteuid() == 0 {return}
+	a := context.allocator
+	dir, err := os.make_directory_temp(".raven", "program-fault.", a)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir, a)
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/work", dir)
+	if !testing.expect(t, os.make_directory(path) == nil) {return}
+	if !testing.expect(t, os.chmod(path, {}) == nil) {return}
+	defer testing.expect(t, os.chmod(path, {.Read_User, .Write_User, .Execute_User}) == nil)
+	fault: Program_Fault
+	work, result := work_begin({dir = dir}, "app", a, &fault)
+	defer work_discard(&work)
+	testing.expect_value(t, result, Program_Error.Io)
+	testing.expect_value(t, fault.operation, "list")
+	testing.expect_value(t, fault_path(&fault), path)
+	testing.expect_value(t, fault.errno, i32(posix.Errno.EACCES))
+}
+
+@(test)
+program_unshared :: proc(t: ^testing.T) {
+	if posix.geteuid() == 0 {return}
+	a := context.allocator
+	dir, err := os.make_directory_temp(".raven", "program-unshared.", a)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir, a)
+	defer os.remove_all(dir)
+	s := Program_Store{dir = dir, limit = 4096}
+	objects := fmt.tprintf("%s/objects", dir)
+	if !testing.expect(t, os.make_directory(objects) == nil) {return}
+	if !testing.expect(t, os.chmod(objects, {.Read_User, .Execute_User}) == nil) {return}
+	defer testing.expect(t, os.chmod(objects, {.Read_User, .Write_User, .Execute_User}) == nil)
+	for unshared in ([2]bool{false, true}) {
+		work, begun := work_begin(s, "app", a)
+		if !testing.expect_value(t, begun, Program_Error.None) {return}
+		defer work_discard(&work)
+		if !testing.expect(t, os.write_entire_file(work.program, "own bytes") == nil) {return}
+		fault: Program_Fault
+		p, result := program_publish(s, &work, {}, "app", "fixture", a, unshared = unshared, fault = &fault)
+		defer program_close(&p)
+		testing.expect_value(t, fault.operation, "rename")
+		testing.expect_value(t, fault.errno, i32(posix.Errno.EACCES))
+		testing.expect(t, work.dir == "")
+		if !unshared {
+			testing.expect_value(t, result, Program_Error.Io)
+			continue
+		}
+		if !testing.expect(t, result == .None && p.private.dir != "") {return}
+		data, read_err := os.read_entire_file(p.path, a)
+		if !testing.expect(t, read_err == nil) {return}
+		defer delete(data, a)
+		testing.expect_value(t, string(data), "own bytes")
+		active, scanned := work_begin(s, "app", a)
+		work_discard(&active)
+		testing.expect_value(t, scanned, Program_Error.None)
+		testing.expect(t, os.is_file(p.path))
+		path, clone_err := strings.clone(p.path, a)
+		if !testing.expect(t, clone_err == nil) {return}
+		defer delete(path, a)
+		if !testing.expect_value(t, program_printed(&p), Program_Error.None) {return}
+		program_close(&p)
+		next, cleaned := work_begin(s, "app", a)
+		work_discard(&next)
+		testing.expect_value(t, cleaned, Program_Error.None)
+		testing.expect(t, os.is_file(path))
+		out, _ := os.split_path(path)
+		mark := fmt.tprintf("%s/printed", out)
+		if !testing.expect(t, set_program_age(mark, 2)) {return}
+		next, cleaned = work_begin(s, "app", a)
+		work_discard(&next)
+		testing.expect_value(t, cleaned, Program_Error.None)
+		testing.expect(t, !os.exists(path))
+	}
+}
+
+set_program_age :: proc(path: string, hours: i64) -> bool {
+	a := context.allocator
+	cp, err := strings.clone_to_cstring(path, a)
+	if err != nil {return false}
+	defer delete(cp, a)
+	secs := time.to_unix_seconds(time.now()) - hours*3600
+	stamp := posix.timespec{tv_sec = posix.time_t(secs)}
+	times := [2]posix.timespec{stamp, stamp}
+	return posix.utimensat(posix.AT_FDCWD, cp, &times, {}) == .OK
+}
+
+@(test)
+program_soft_limit :: proc(t: ^testing.T) {
+	a := context.allocator
+	dir, err := os.make_directory_temp(".raven", "program-retention.", a)
+	if !testing.expect(t, err == nil) {return}
+	defer delete(dir, a)
+	defer os.remove_all(dir)
+	objects := fmt.tprintf("%s/objects", dir)
+	if !testing.expect(t, os.make_directory(fmt.tprintf("%s/work", dir)) == nil) {return}
+	s := Program_Store{dir = dir, limit = 2, soft = true}
+	for roomy in ([2]bool{true, false}) {
+		for age in ([3]i64{5, 3, 1}) {
+			path := fmt.tprintf("%s/%d", objects, age)
+			if !testing.expect(t, program_directory(path)) {return}
+			app := fmt.tprintf("%s/app", path)
+			if !testing.expect(t, os.write_entire_file(app, "x") == nil && set_program_age(app, age)) {return}
+		}
+		added := u64(1) if roomy else 2
+		fits := make_room(s, objects, "", "", added, a, nil, roomy)
+		if !testing.expect_value(t, fits, Program_Error.None) {return}
+		for age in ([3]i64{5, 3, 1}) {
+			testing.expect_value(t, os.exists(fmt.tprintf("%s/%d", objects, age)), roomy && age != 5)
+		}
+	}
 }

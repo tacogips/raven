@@ -146,9 +146,17 @@ odin_compile :: proc(compiler: string, opts: Odin_Build, w: reuse.Work, runner, 
 	return code
 }
 
-odin_program_error :: proc(s: reuse.Program_Store, err: reuse.Program_Error, used: u64 = 0) -> int {
-	if err == .Full {
-		return fail(1, "program store is full of programs in use (%.2f of %d MB); raise RAVEN_PROGRAM_STORE_MB", f64(used)/f64(1<<20), s.limit >> 20)
+// lifetime: fault belongs to the caller through diagnostic formatting.
+odin_program_fault :: proc(prefix: string, fault: ^reuse.Program_Fault) {
+	fmt.eprintfln("raven: %s: cannot %s %s: %s (errno %d)", prefix, fault.operation,
+	              reuse.fault_path(fault), os.error_string(os.Platform_Error(fault.errno)), fault.errno)
+}
+
+// lifetime: fault belongs to the caller through diagnostic formatting.
+odin_program_error :: proc(s: reuse.Program_Store, err: reuse.Program_Error, fault: ^reuse.Program_Fault) -> int {
+	if fault.operation != "" && fault.errno != 0 {
+		odin_program_fault(fmt.tprintf("program store %s", s.dir), fault)
+		return 1
 	}
 	return fail(1, "program store %s: %v", s.dir, err)
 }
@@ -167,6 +175,7 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 		variables.search, variables.search_ok = reuse_query(clang.path, "-print-search-dirs")
 	}
 	key: reuse.File_Lock
+	fault: reuse.Program_Fault
 	defer reuse.file_unlock(&key)
 	cache, known, runner, before := odin_build_capture(&state, opts, odin, env, variables, nil)
 	defer reuse.capture_destroy(&before)
@@ -182,13 +191,13 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 			if opts.verbose {fmt.eprintfln("raven: reused %s", p.path)}
 			return p, 0
 		}
-		lock, status := reuse.key_lock(s, now.key, false, allocator)
+		lock, status := reuse.key_lock(s, now.key, false, allocator, &fault)
 		if status == .Busy {
 			if opts.verbose && !reported_wait {
 				fmt.eprintln("raven: waiting for another compilation")
 				reported_wait = true
 			}
-			lock, status = reuse.key_lock(s, now.key, true, allocator)
+			lock, status = reuse.key_lock(s, now.key, true, allocator, &fault)
 			if status == .Locked {
 				next_cache, next_known, next_runner, next := odin_build_capture(&state, opts, odin, env, variables, cache)
 				reuse.capture_destroy(&before)
@@ -203,7 +212,7 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 				now = updated
 			}
 		}
-		if status != .Locked {return {}, odin_program_error(s, .Io)}
+		if status != .Locked {return {}, odin_program_error(s, .Io, &fault)}
 		key = lock
 		// A preceding compiler may have published between our first look and this lock.
 		p, found = reuse.program_after_key(s, opts.fresh, now, name, allocator)
@@ -216,8 +225,8 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 	if opts.test && runner == "" && odin_runner_arguments(opts.arguments) {
 		return {}, fail(2, "this Odin's test runner cannot take -tests: at run time safely")
 	}
-	work, work_err := reuse.work_begin(s, name, allocator)
-	if work_err != .None {return {}, odin_program_error(s, work_err)}
+	work, work_err := reuse.work_begin(s, name, allocator, &fault)
+	if work_err != .None {return {}, odin_program_error(s, work_err, &fault)}
 	defer reuse.work_discard(&work)
 	runner_path := join_path(odin.root, "core/testing/runner.odin")
 	if clang.apple && !apple_current(&state.apple) {
@@ -245,8 +254,16 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 	}
 	if reason != "" {fmt.eprintfln("raven: compiled each time: %s", reason)}
 	used: u64
-	program, err := reuse.program_publish(s, &work, record, name, opts.operand, allocator, &used)
-	if err != .None {return {}, odin_program_error(s, err, used)}
+	program, err := reuse.program_publish(s, &work, record, name, opts.operand, allocator, &used,
+	                                      unshared = true, fault = &fault)
+	if err != .None {return {}, odin_program_error(s, err, &fault)}
+	if fault.operation == "make room" {
+		fmt.eprintfln("raven: program store is full of programs in use (%.2f of %d MB); this program is not shared",
+		             f64(used)/f64(1<<20), s.limit >> 20)
+	} else if fault.operation != "" {
+		prefix := "program not shared" if program.private.dir != "" else "program store bookkeeping"
+		odin_program_fault(prefix, &fault)
+	}
 	if opts.verbose {fmt.eprintfln("raven: compiled %s", program.path)}
 	return program, 0
 }
@@ -270,7 +287,8 @@ cmd_builds_odin :: proc(args: []string) -> int {
 		}
 	}
 	limit := u64(2048)
-	if env := os.get_env_alloc("RAVEN_PROGRAM_STORE_MB", context.allocator); env != "" {
+	env, explicit_limit := os.lookup_env("RAVEN_PROGRAM_STORE_MB", context.allocator)
+	if explicit_limit {
 		mb, ok := strconv.parse_u64(env, 10)
 		if !ok || !is_positive_int(env) || mb > max(u64)>>20 {
 			return fail(2, "RAVEN_PROGRAM_STORE_MB must be a positive integer in range")
@@ -285,7 +303,7 @@ cmd_builds_odin :: proc(args: []string) -> int {
 	out, code := use_output()
 	if code != 0 {return code}
 	store_root := join_path(out.dir, "program-store")
-	s := reuse.Program_Store{dir = join_path(store_root, "v1"), limit = limit << 20}
+	s := reuse.Program_Store{dir = join_path(store_root, "v1"), limit = limit << 20, soft = !explicit_limit}
 	destination := ""
 	if opts.out != "" {
 		destination = build_odin_destination(opts.out, store_root)
@@ -300,7 +318,8 @@ cmd_builds_odin :: proc(args: []string) -> int {
 		fmt.println(opts.out)
 		return 0
 	}
-	if err := reuse.program_printed(program); err != .None {return odin_program_error(s, err)}
+	fault: reuse.Program_Fault
+	if err := reuse.program_printed(&program, &fault); err != .None {return odin_program_error(s, err, &fault)}
 	fmt.println(program.path)
 	return 0
 }

@@ -1,10 +1,10 @@
 -- raven-ir extract-lean (raven-ir/1 lean)
 -- GENERATED from Odin source. Do not edit; regenerate with `raven-ir extract-lean`.
 -- source: reuse/rule
--- source-file: program.odin sha256=5ba26f5fbb8705e9f919790c53af4199e47fcd495785151ee95475bcf7bd66a2
+-- source-file: program.odin sha256=c438850ba7cd1290dff5b12481731c53c94826c7188a8216029ca0f9b8bee63f
 -- source-file: rule.odin sha256=dae1f07b2cbb586d2dc6f9d686c5e7d27a18e2c945ba90ea183e852859bd311d
 -- overflow-default: wrap
--- body-sha256: 11fab3b4bf21456a76db205e97fb72cb886e5c13636ecdaa5ca490a6eafc7a97
+-- body-sha256: 8c6ef27e54c7ed0fe6ece7748555354d7509fbf2d9fec0d7e349c7e987d140b9
 set_option linter.unusedVariables false
 namespace ReuseRule
 
@@ -51,6 +51,8 @@ structure Inputs where
   deriving Repr, DecidableEq, Inhabited
 
 def HANDED_OUT : UInt64 := (3600 : UInt64)
+def RECENT_USE : UInt64 := (14400 : UInt64)
+def DISK_RESERVE : UInt64 := (17179869184 : UInt64)
 def FORMAT : UInt32 := (1 : UInt32)
 
 -- rule.odin:36:1
@@ -76,6 +78,14 @@ def handed_out (now : UInt64) (u_at : UInt64) : Bool := Id.run do
 -- program.odin:27:1
 def may_remove (held : Bool) (printed : Bool) (now : UInt64) (u_at : UInt64) : Bool := Id.run do
   return ((!held) && (!(printed && (_root_.ReuseRule.handed_out now u_at))))
+
+-- program.odin:35:1
+def roomy (soft : Bool) (known : Bool) (free : UInt64) : Bool := Id.run do
+  return ((soft && known) && (decide (free ≥ (17179869184 : UInt64))))
+
+-- program.odin:39:1
+def spared (roomy : Bool) (now : UInt64) (u_at : UInt64) : Bool := Id.run do
+  return (roomy && ((decide (u_at ≥ now)) || (decide ((now - u_at) < (14400 : UInt64)))))
 
 -- rule.odin:46:1
 def may_store (outcome : Outcome) (before : Inputs) (u_after : Inputs) : Bool := Id.run do

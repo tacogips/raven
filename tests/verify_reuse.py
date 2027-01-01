@@ -919,7 +919,7 @@ NATIVE_MUTANTS = (
     ("M3", "reuse/rule/rule.odin", "outcome == .Passed && before.known", "outcome != .Unknown && before.known", "store_iff"),
     ("M4", "reuse/store.odin", "if !ok || !rule.same_digest(checksum, content_digest(body))",
      "_ = checksum\n\tif !ok", ""),
-    ("M6", "reuse/store.odin", "temp, temp_err := write_record_temp(s.dir, encoded[:len(body)+len(suffix)], allocator)",
+    ("M6", "reuse/store.odin", "temp, temp_err := write_record_temp(s.dir, encoded[:len(body)+len(suffix)], allocator, fault)",
      "temp, temp_err := final, Store_Error.None\n\tif os.write_entire_file(final, encoded[:len(body)+len(suffix)]) != nil {temp_err = .Io}", ""),
 )
 

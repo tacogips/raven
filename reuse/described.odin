@@ -182,21 +182,27 @@ inputs_live :: proc(s: Store, key: rule.Digest, allocator: mem.Allocator) -> boo
 }
 
 @(private)
-prune_descriptions :: proc(s: Store, infos: []os.File_Info, allocator: mem.Allocator) -> Store_Error {
+prune_descriptions :: proc(s: Store, infos: []os.File_Info, allocator: mem.Allocator, fault: ^Program_Fault = nil) -> Store_Error {
 	buf, err := make([]byte, INPUTS_LIMIT, allocator)
-	if err != nil {return .Out_Of_Memory}
+	if err != nil {
+		set_program_fault(fault, "allocate description buffer for", s.dir, STORE_NOMEM)
+		return .Out_Of_Memory
+	}
 	defer delete(buf, allocator)
 	outcome := Store_Error.None
 	for info in infos {
 		if info.type != .Regular || !strings.has_prefix(info.name, "last.") {continue}
 		path, join_err := strings.concatenate({s.dir, "/", info.name}, allocator)
-		if join_err != nil {return .Out_Of_Memory}
+		if join_err != nil {
+			set_program_fault(fault, "allocate description path in", s.dir, STORE_NOMEM)
+			return .Out_Of_Memory
+		}
 		defer delete(path, allocator)
 		n, read_ok := read_record(path, buf, allocator)
 		if !read_ok {continue}
 		key, _, ok := description_body(string(buf[:n]))
 		if ok && !inputs_live(s, key, allocator) {
-			if remove_regular_record(path, allocator) != .None {outcome = .Io}
+			if remove_regular_record(path, allocator, fault) != .None {outcome = .Io}
 		}
 	}
 	return outcome
