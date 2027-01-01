@@ -80,6 +80,7 @@ depends = ["build:cli"]
 run = [
   "python -B tests/java_free.py python -B tests/test_harness_timeout.py",
   "python -B tests/test_phase_selection.py",
+  "python -I -B tests/native_helpers/test_observation.py",
 ]
 
 [tasks."test:negative"]

@@ -1,5 +1,5 @@
 """Synthetic tests of the helper entry point with intercepted subprocesses."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 import base64
 import hashlib
 import importlib
@@ -14,7 +14,7 @@ import sys
 import tempfile
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 # Also support the isolated script invocation used for native helper tests.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -214,8 +214,23 @@ class ObservationTests(unittest.TestCase):
 
     def test_two_workers_complete_out_of_order(self):
         self.out_of_order = True
-        self.assertEqual(self.invoke(self.sink, workers=2)[0], 0)
+        baseline = self.invoke(workers=2)
+        self.assertEqual(baseline[0], 0)
+        self.assertEqual(list(self.sink.iterdir()), [])
         self.assertEqual(self.completed, ["root-case", "case"])
+        baseline_verdicts = dict(self.compared)
+        baseline_call_count = len(self.commands)
+
+        self.second_ready.clear()
+        self.completed.clear()
+        self.commands.clear()
+        self.work.clear()
+        self.compared.clear()
+
+        self.assertEqual(self.invoke(self.sink, workers=2), baseline)
+        self.assertEqual(self.completed, ["root-case", "case"])
+        self.assertEqual(self.compared, baseline_verdicts)
+        self.assertEqual(len(self.commands), baseline_call_count)
         self.evidence()
 
     def test_variable_is_stripped_in_other_modes_before_subprocesses(self):
@@ -250,6 +265,64 @@ class ObservationTests(unittest.TestCase):
                 self.assertFalse(self.work["case"].exists())
                 self.assertEqual(list((self.root / ".raven").iterdir()), [])
                 self.assertEqual(list(self.sink.iterdir()), [])
+
+    def test_interrupt_at_fsync_escapes_and_cleans_up_pending_file(self):
+        interrupt = KeyboardInterrupt()
+        with patch.object(helper.os, "fsync", side_effect=interrupt) as sync:
+            with self.assertRaises(KeyboardInterrupt) as caught:
+                self.invoke(self.sink)
+        sync.assert_called_once()
+        self.assertIs(caught.exception, interrupt)
+        self.assertEqual(list((self.root / ".raven").iterdir()), [])
+        self.assertEqual(list(self.sink.iterdir()), [])
+
+    def test_replaced_sink_discards_evidence_and_preserves_verdict(self):
+        baseline = self.invoke()
+        self.assertEqual(baseline[0], 0)
+        original_sink = self.sink.with_name("original launch token")
+        write = helper.Observation.write
+
+        def replace_sink(observation, document):
+            self.sink.rename(original_sink)
+            self.sink.mkdir(mode=0o700)
+            write(observation, document)
+
+        with patch.object(helper.Observation, "write", autospec=True, side_effect=replace_sink) as write_call:
+            self.assertEqual(self.invoke(self.sink), baseline)
+        write_call.assert_called_once()
+        self.assertEqual(list((self.root / ".raven").iterdir()), [])
+        self.assertEqual(list(original_sink.iterdir()), [])
+        self.assertEqual(list(self.sink.iterdir()), [])
+
+    def test_altered_readback_discards_evidence_and_preserves_verdict(self):
+        baseline = self.invoke()
+        self.assertEqual(baseline[0], 0)
+        open_fd = helper.os.fdopen
+        altered_reads = []
+
+        @contextmanager
+        def altered_readback(stream):
+            def read(size):
+                data = stream.read(size)
+                altered = bytes([data[0] ^ 1]) + data[1:]
+                altered_reads.append(altered)
+                return altered
+
+            with stream:
+                yield Mock(read=read)
+
+        def fdopen(fd, mode, **options):
+            stream = open_fd(fd, mode, **options)
+            # The binary identity read borrows its descriptor with closefd=False.
+            if mode == "rb" and options.get("closefd", True):
+                return altered_readback(stream)
+            return stream
+
+        with patch.object(helper.os, "fdopen", side_effect=fdopen):
+            self.assertEqual(self.invoke(self.sink), baseline)
+        self.assertEqual(len(altered_reads), 1)
+        self.assertEqual(list((self.root / ".raven").iterdir()), [])
+        self.assertEqual(list(self.sink.iterdir()), [])
 
     def test_invalid_sinks_have_no_evidence(self):
         alias = self.sink.parent / "alias"
