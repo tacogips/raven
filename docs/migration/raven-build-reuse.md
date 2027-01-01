@@ -7,6 +7,10 @@ A **program** is an executable made from one Odin package. Its **key** is a SHA-
 is a file of `reuse.Store` that says which program a successful compilation of a key gave. An **object** is a stored program, named
 by the SHA-256 of its name and bytes. A **caller** is one running `raven builds odin`.
 
+The CLI bootstrap uses these program store rules in
+[`shared/raven/v1`](raven-shared-binary.md) under the configured build root.
+It installs a private copy in each checkout.
+
 "Run" below means observed for this design, "read" means taken from the source.
 
 ## 1. Verified gap

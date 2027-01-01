@@ -8,6 +8,11 @@ and freshness check of a project. mise may install tools. No step may depend on
 a mise task, on Python, on a script copied into the project, or on a link into
 the Raven source tree.
 
+Projects can opt in to a shared CLI bootstrap with `raven init --build-script`.
+After adoption, `raven init` updates that managed script and `raven init --check`
+detects stale copies. The script runs before Raven is available. See
+[shared Raven binary](raven-shared-binary.md).
+
 There is no Rust reference. The reference is the behaviour at the base commit.
 
 ## 1. Verified gap

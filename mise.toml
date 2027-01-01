@@ -51,7 +51,7 @@ depends = [
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:store-race", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
   "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
-  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once",
+  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary",
 ]
 
 [tasks."test:controls"]
@@ -165,7 +165,7 @@ run = 'bin/raven-lean prove "$usage_file"'
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
 [tasks."build:raven"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "formal/*.odin", "formal/veil_fixture.json", "formal/veil_testdata/*.json", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
+sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "support/build_raven.py", "formal/*.odin", "formal/veil_fixture.json", "formal/veil_testdata/*.json", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -o:none -out:cli/raven-boot",
@@ -217,6 +217,11 @@ run = "odin test cli -o:none -out:.raven/cli_unit -define:ODIN_TEST_TRACK_MEMORY
 depends = ["test:cli-unit"]
 description = "One SDK and clang lookup: fenced compilers, memo, caller choices, changed Xcode, fallback and mutants"
 run = "python -B tests/sdk_once.py"
+
+[tasks."test:shared-binary"]
+depends = ["build:cli"]
+description = "One built Raven for all checkouts: real compile, parallel and killed builders, changed inputs, damage, eviction, init and mutants"
+run = "python -B tests/shared_binary.py"
 
 [tasks."test:cli"]
 description = "Native CLI: unit tests and integration tests (dispatch, errors, inputs, bootstrap, real compilation)"

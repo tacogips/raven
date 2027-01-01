@@ -268,6 +268,19 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 	return program, 0
 }
 
+program_store_limit :: proc(default_mb: u64) -> (bytes: u64, soft: bool, code: int) {
+	limit := default_mb
+	env, explicit_limit := os.lookup_env("RAVEN_PROGRAM_STORE_MB", context.allocator)
+	if explicit_limit {
+		mb, ok := strconv.parse_u64(env, 10)
+		if !ok || !is_positive_int(env) || mb > max(u64)>>20 {
+			return 0, false, fail(2, "RAVEN_PROGRAM_STORE_MB must be a positive integer in range")
+		}
+		limit = mb
+	}
+	return limit << 20, !explicit_limit, 0
+}
+
 cmd_builds_odin :: proc(args: []string) -> int {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {
 		fmt.println(BUILDS_ODIN_USAGE)
@@ -286,15 +299,8 @@ cmd_builds_odin :: proc(args: []string) -> int {
 			opts.slots = n
 		}
 	}
-	limit := u64(2048)
-	env, explicit_limit := os.lookup_env("RAVEN_PROGRAM_STORE_MB", context.allocator)
-	if explicit_limit {
-		mb, ok := strconv.parse_u64(env, 10)
-		if !ok || !is_positive_int(env) || mb > max(u64)>>20 {
-			return fail(2, "RAVEN_PROGRAM_STORE_MB must be a positive integer in range")
-		}
-		limit = mb
-	}
+	limit, soft, limit_code := program_store_limit(2048)
+	if limit_code != 0 {return limit_code}
 	compiler, found := find_tool("odin")
 	if !found {return fail(127, "cannot find odin on PATH")}
 	cwd, cwd_err := os.get_working_directory(context.allocator)
@@ -303,7 +309,7 @@ cmd_builds_odin :: proc(args: []string) -> int {
 	out, code := use_output()
 	if code != 0 {return code}
 	store_root := join_path(out.dir, "program-store")
-	s := reuse.Program_Store{dir = join_path(store_root, "v1"), limit = limit << 20, soft = !explicit_limit}
+	s := reuse.Program_Store{dir = join_path(store_root, "v1"), limit = limit, soft = soft}
 	destination := ""
 	if opts.out != "" {
 		destination = build_odin_destination(opts.out, store_root)

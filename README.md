@@ -172,6 +172,20 @@ without links. An existing layout keeps its links, and a root `.gitignore`
 that names `.raven` opts in to link creation during init. Old copies of
 Raven's sources are reported with what to move and are never deleted.
 
+Projects with Raven pinned at `vendor/raven` can share the compiled CLI across
+checkouts. Run `raven init --build-script` once and track the resulting
+`scripts/build_raven.py`. Subsequent runs of `raven init` update the tracked
+script when needed, and `raven init --check` reports a stale copy.
+
+```toml
+[tasks."build:raven"]
+run = "python3 -B scripts/build_raven.py"
+```
+
+The bootstrap uses Python and Odin to look up or build Raven. It keeps compiled
+programs in `shared/raven/v1` under the configured build root and installs a
+private copy with its aliases in each checkout's `bin/`.
+
 One program must import `quint-odin` through a single path: keep
 `vendor/raven/quint-odin` imports while the submodule exists, or rewrite all of a
 program to `quint-odin`. Exit codes: 0 set up or current, 1 refused, failed or not

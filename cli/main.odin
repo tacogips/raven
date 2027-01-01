@@ -21,6 +21,7 @@ ROOT_USAGE :: `raven verify | quint --help | lean --help | ir --help
 raven install [DIR]     copy this binary to DIR/raven (default bin) and link the aliases there
 raven self-link [DIR]   create raven-ir, raven-lean, raven-quint next to the binary (or in DIR)
 raven init [--check]    prepare a project: output storage and the quint-odin imports
+raven init --build-script   also install the shared Raven bootstrap script
 raven verify [--list] [--fresh] [--jobs N] [PATH...]   run the formal work of a project (see raven verify --help)
 raven veil install [--check] | clean [--all]   manage the pinned Veil toolchain and cache
 raven home [--create]   print the active output directory (follows the .raven link)
@@ -43,6 +44,7 @@ raven builds migrate                    move existing output to the destination
 raven builds unlink                     remove managed links and keep output
 raven builds run -- PROGRAM [ARG...]    run PROGRAM with a private RAVEN_RUN_DIR
 raven builds odin build|test PACKAGE    share compiled Odin programs
+raven builds keep-self KEY             publish this Raven for the bootstrap script
 raven builds --help | help              print this help
 
 raven home --create creates the active output directory if needed.
@@ -399,6 +401,7 @@ dispatch :: proc(argv: []string) -> int {
 		}
 		if len(args) >= 2 && args[1] == "run" {return cmd_builds_run(args[2:])}
 		if len(args) >= 2 && args[1] == "odin" {return cmd_builds_odin(args[2:])}
+		if len(args) >= 2 && args[1] == "keep-self" {return cmd_builds_keep_self(args[2:])}
 		if len(args) < 2 {return fail(EXIT_USAGE, BUILDS_ACTIONS)}
 		project, ok := project_option(args[2:])
 		if !ok {return fail(EXIT_USAGE, BUILDS_ACTIONS)}

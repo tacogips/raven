@@ -14,9 +14,11 @@ import "../support"
 import "../formal"
 
 INIT_USAGE :: `raven init [--check]
+raven init --build-script
 raven init --verify
 Prepares the project in the working directory: the output storage and the quint-odin import
 directory. --check changes nothing and fails when something is missing or stale.
+--build-script installs scripts/build_raven.py so fresh checkouts can reuse Raven.
 --verify writes raven.json when there is none, with every question that raven verify cannot
 answer as a skip entry without a reason; nothing else is touched.
 Exit 0 set up or current, 1 refused, failed or not current, 2 usage; other codes are those of
@@ -302,10 +304,12 @@ apply_plan :: proc(plan: support.Plan, changes: ^int) -> int {
 }
 
 cmd_init :: proc(args: []string) -> int {
-	check := false
+	check, build_script := false, false
 	if len(args) > 0 {
 		if len(args) == 1 && args[0] == "--check" {
 			check = true
+		} else if len(args) == 1 && args[0] == "--build-script" {
+			build_script = true
 		} else if len(args) == 1 && args[0] == "--help" {
 			fmt.println(INIT_USAGE)
 			return 0
@@ -317,16 +321,16 @@ cmd_init :: proc(args: []string) -> int {
 		}
 	}
 
-	if check {return init_project(true)}
+	if check {return init_project(true, false)}
 
 	guard, lock_error := lock_init_project()
 	if lock_error != "" {return fail(EXIT_FAILURE, "cannot lock project: %s", lock_error)}
 	defer unlock_init_project(guard)
-	return init_project(false)
+	return init_project(false, build_script)
 }
 
 @(private = "file")
-init_project :: proc(check: bool) -> int {
+init_project :: proc(check, build_script: bool) -> int {
 	findings := Init_Findings{make([dynamic]string), make([dynamic]string)}
 	old_copies(&findings)
 	support_links(&findings)
@@ -351,11 +355,22 @@ init_project :: proc(check: bool) -> int {
 		}
 	}
 
+	script_dir :: "scripts"
+	script_path :: "scripts/" + support.BUILD_SCRIPT
+	script_step, verdict, script_err := support.plan_build_script(script_dir, build_script, context.allocator)
+	if script_err == .Out_Of_Memory {return fail(EXIT_FAILURE, "out of memory")}
+	if script_err != .None {init_refuse(&findings, script_path, "cannot read")}
+	else if verdict == .Refuse {init_refuse(&findings, script_path, support.EDITED)}
+
 	vendored_copy := !is_link(support.IMPORT_DIR) && os.exists("vendor/raven/quint-odin")
 	if len(findings.refused) > 0 || check {
 		for line in findings.refused {fmt.eprintln(line)}
 		problems := len(findings.refused)
 		if check {
+			if verdict == .Update {
+				fmt.eprintfln("stale %s", script_path)
+				problems += 1
+			}
 			for name in missing_storage() {
 				fmt.eprintfln("missing %s", name)
 				problems += 1
@@ -393,6 +408,16 @@ init_project :: proc(check: bool) -> int {
 		}
 	}
 	if code := apply_plan(plan, &changes); code != 0 {return code}
+	if verdict == .Create || verdict == .Update {
+		if err, os_err := support.apply_step(script_dir, {kind = .Make_Directory}); err != .None {
+			return fail(EXIT_FAILURE, "cannot create %s: %v", script_dir, os_err)
+		}
+		if err, os_err := support.apply_step(script_dir, script_step); err != .None {
+			return fail(EXIT_FAILURE, "cannot write %s: %v %v", script_path, err, os_err)
+		}
+		fmt.printfln("%s %s", "updated" if script_step.update else "created", script_path)
+		changes += 1
+	}
 	if vendored_copy {print_vendor_note()}
 	switch changes {
 	case 0:
