@@ -46,7 +46,9 @@ class ReplEvidence(unittest.TestCase):
     def setUp(self):
         scratch = SOURCE.parents[3] / ".raven"
         scratch.mkdir(exist_ok=True)
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="repl-evidence-", dir=scratch)))
+        self.root = Path(self.enterContext(
+            tempfile.TemporaryDirectory(prefix="repl-evidence-", dir=scratch)
+        )).resolve()
         copied = self.root / "tests/adversarial/quint/run.py"
         copied.parent.mkdir(parents=True)
         shutil.copyfile(SOURCE.with_name("run.py"), copied)
