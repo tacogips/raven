@@ -637,6 +637,7 @@ def python_rows(lab: Lab, project: Path) -> list:
             (["ir", "build-worker"], 0), (["skill"], 0), (["skill", "prompt"], 0), (["home"], 0), (["home", "--create", "--project", "."], 0),
             (["builds", "path"], 0), (["builds", "prepare"], 0), (["builds", "migrate"], 0), (["builds", "home"], 0),
             (["builds", "run", "--", "true"], 0), (["builds", "--help"], 0),
+            (["builds", "tests", "--help"], 0), (["formal", "--help"], 0), (["formal", "places"], 0), (["formal", "places", "--json"], 0),
             (["install", "tools"], 0), (["self-link", "tools"], 0), (["verify"], 0),
             (["ir", "check", ir], 0), (["ir", "dump", ir], 0), (["ir", "obligations", ir], 0), (["ir", "bounds", ir], 0),
             (["ir", "extract-quint", ir, "-o", "v.qnt"], 0), (["ir", "check-quint", ir, "specs/extracted/gate_controller.qnt"], 0),
