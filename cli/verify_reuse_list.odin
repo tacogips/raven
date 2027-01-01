@@ -91,6 +91,17 @@ reuse_announcements :: proc(state: ^Verify_Reuse, replays: []formal.Replay_Confi
 }
 
 @(private = "file")
+part_need :: proc(plan: formal.Plan, part, n: int) -> (need: int, found: bool) {
+	ordinal := 0
+	for index in plan.parts[part].after {
+		if plan.parts[index].kind == .Tool {continue}
+		if n == ordinal {return index, true}
+		ordinal += 1
+	}
+	return 0, false
+}
+
+@(private = "file")
 input_name :: proc(state: ^Verify_Reuse, index: int, tag: string) -> (string, int) {
 	switch tag {
 	case "raven-source-v1": return "Raven itself", 0
@@ -107,9 +118,10 @@ input_name :: proc(state: ^Verify_Reuse, index: int, tag: string) -> (string, in
 	if strings.has_prefix(tag, "step.") {return "its command", 4}
 	if strings.has_prefix(tag, "version.") {return fmt.aprintf("version of %s", tag[len("version."):]), 5}
 	if strings.has_prefix(tag, "need.") {
-		after := state.plan.parts[index].after
-		if n, ok := strconv.parse_int(tag[len("need."):]); ok && n >= 0 && n < len(after) {
-			return fmt.aprintf("part %s", part_label(state.plan, after[n])), 6
+		if n, ok := strconv.parse_int(tag[len("need."):]); ok && n >= 0 {
+			if need, found := part_need(state.plan, index, n); found {
+				return fmt.aprintf("part %s", part_label(state.plan, need)), 6
+			}
 		}
 	}
 	return tag, 7

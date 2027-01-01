@@ -50,7 +50,7 @@ if (case.get("hold") and verb == case.get("hold_verb", "verify")
     while not gate.exists() and time.monotonic() < deadline:
         time.sleep(0.02)
 if verb == "--version":
-    print(case.get("version", "0.35.0"))
+    print(case.get("version", "0.35.1"))
     sys.exit(0)
 if args == ["veil", "status"]:
     sys.exit(case.get("not_ready", 0))
@@ -111,6 +111,15 @@ if verb == "compile":
     compiled["invariants"] = [",".join(names)]
     if case.get("unknown"):
         declarations[-2]["expr"] = {"id":7,"kind":"app","opcode":"zork","args":[]}
+    output.write_text(json.dumps(compiled))
+    sys.exit(0)
+if verb == "typecheck":
+    if case.get("real_compile"):
+        quint = case["real_compile"]
+        os.execv(quint, [quint, *args])
+    compiled = json.loads(output.with_name("compiled.json").read_text())
+    for module in compiled["modules"]:
+        module["declarations"] = [d for d in module["declarations"] if not d["name"].startswith("q::")]
     output.write_text(json.dumps(compiled))
     sys.exit(0)
 trace = [{"id":0,"kind":"app","opcode":"Rec","args":[{"kind":"str","value":"x"},{"kind":"int","value":18446744073709551615}]}]
@@ -310,14 +319,14 @@ def lean_build_policy(area):
     cache.mkdir(parents=True)
     (cache / "checker").touch()
     lakefile.write_text(LAKE_DEFAULT)
-    stamp.write_text("0.35.0")
+    stamp.write_text("0.35.1")
     before = snapshot(lab.home)
     expect(lab.call("veil", "install", "--check"), 1, "not installed", "build settings are outdated")
     expect(lab.call("quint", "verify", "model.qnt", "--invariant", "safe"), 3, err="raven veil install")
     assert snapshot(lab.home) == before
     expect(lab.call("veil", "install"), 0, "ready ")
     assert lakefile.read_text() == LAKE_ARGS and not cache.exists()
-    assert stamp.read_text() == "0.35.0\n" + LAKE_ARGS
+    assert stamp.read_text() == "0.35.1\n" + LAKE_ARGS
     expect(lab.call("veil", "install", "--check"), 0, "ready ")
     lakefile.write_text(LAKE_DEFAULT)
     expect(lab.call("veil", "install", "--check"), 1, "not installed", "build settings are outdated")
@@ -584,7 +593,7 @@ def quint_diagnostics(area):
     verify_args = ("quint", "verify", "model.qnt", "--invariant", "safe")
     missing = {k: v for k, v in lab.env.items() if k != "RAVEN_TOOL_QUINT"}
     missing["PATH"] = str(area / "empty-path")
-    for env, message in ((lab.env, 'Veil requires Quint 0.35.0 (found "0.34.0")'),
+    for env, message in ((lab.env, 'Veil requires Quint 0.35.1 (found "0.34.0")'),
                          (missing, "cannot find quint on PATH")):
         verify = lab.call(*verify_args, env=env)
         expect(verify, 3, err=f"raven: no verdict: {message}")
@@ -593,7 +602,7 @@ def quint_diagnostics(area):
         expect(install, 1, err=f"raven: {message}")
         assert not install.stdout and "no verdict:" not in install.stderr
     lab.configure(version="0.34.0", simulate="violation")
-    expect(lab.call("quint", "refute", "model.qnt", "safe"), 3, err="Veil requires Quint 0.35.0")
+    expect(lab.call("quint", "refute", "model.qnt", "safe"), 3, err="Veil requires Quint 0.35.1")
     assert [e["argv"] for e in lab.events()] == [["--version"]]
 
 
@@ -607,8 +616,10 @@ def source_diagnostics(area):
     for args, case in (
         (refute_args, {"run_error": True}),
         (verify_args, {"compile_error": True}),
+        (verify_args, {"typecheck_error": True}),
         (verify_args, {"verify_error": True}),
         (refute_args, {"simulate": "violation", "compile_error": True}),
+        (refute_args, {"simulate": "violation", "typecheck_error": True}),
     ):
         lab.configure(**case)
         result = lab.call(*args, cwd=project)
@@ -695,14 +706,15 @@ def refute(area):
     lab.configure(simulate="violation")
     expect(lab.call("quint", "refute", "model.qnt", "safe", *opts), 0,
            "violated safe: simulator, 1 state, seed 42", "20000 samples, 60 steps, 4 threads")
-    version, run, compile = lab.events()
+    version, run, compile, typecheck = lab.events()
     assert version["argv"] == ["--version"] and run["argv"][-6:] == [
         "--main", "counter", "--init", "init", "--step", "step"]
     assert compile["argv"][:2] == ["compile", run["argv"][1]]
+    assert typecheck["argv"][:2] == ["typecheck", run["argv"][1]]
     for flag, value in (("--seed", "42"), ("--max-samples", "20000"), ("--max-steps", "60")):
         assert run["argv"][run["argv"].index(flag) + 1] == value
     for name, code, verbs in (("safe", 0, ["--version", "run"]),
-                              ("badAction", 3, ["--version", "run", "compile"])):
+                              ("badAction", 3, ["--version", "run", "compile", "typecheck"])):
         lab.configure(simulate="violation", simulation_modules=True, action_names=["badAction"])
         result = lab.call("quint", "refute", "model.qnt", name, *opts)
         if code == 0:
@@ -734,7 +746,7 @@ def verify(area):
     expect(result, 0, "holds safe: veil, 4 states", "engine veil (default)")
     assert result.stdout == "holds safe: veil, 4 states\n"
     first = lab.events()
-    assert [e["argv"][0] for e in first] == ["--version", "veil", "compile", "verify"]
+    assert [e["argv"][0] for e in first] == ["--version", "veil", "compile", "typecheck", "verify"]
     for event in first[1:]:
         env = event["env"]
         assert env["QUINT_HOME"] == str(lab.home) and env["ELAN_HOME"] == str(lab.home / "veil/elan")
@@ -749,7 +761,7 @@ def verify(area):
     assert len(lab.events()) == 3
     lab.configure(unknown=True)
     expect(lab.call("quint", "verify", "model.qnt", "--invariant", "safe"), 3, err="operator zork in safe")
-    assert len(lab.events()) == 3
+    assert len(lab.events()) == 4
     lab.configure(veil="violation", violated="raven_defined")
     result = lab.call("quint", "verify", "model.qnt", "--invariant", "safe")
     expect(result, 3, err="undefined value")
@@ -864,7 +876,7 @@ def install_outside_project(area):
     held.mkdir()
     mise = shims / "mise"
     mise.write_text(f"#!{sys.executable}\nimport sys\n"
-                    f"if sys.argv[1:] == ['where', 'github:quint-co/quint@0.35.0']: print({str(held)!r})\n"
+                    f"if sys.argv[1:] == ['where', 'github:quint-co/quint@0.35.1']: print({str(held)!r})\n"
                     "else: raise SystemExit('mise ERROR quint is not active')\n")
     mise.chmod(0o755)
     (shims / "quint").symlink_to(mise.name)

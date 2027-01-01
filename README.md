@@ -369,7 +369,7 @@ through Quint's output and exit status.
 
 For an automatic check, the last stdout line is either
 `holds safe: veil, 42 states` or `violated safe: veil, 7 states`.
-A violation includes its states before the result. `refute` also reports
+A single-check violation includes its states before the result. `refute` also reports
 the seed for a counterexample found by the simulator.
 
 | Exit | `verify` | `refute` |
@@ -379,7 +379,12 @@ the seed for a counterexample found by the simulator.
 | 2 | Usage or configuration error | Usage or configuration error |
 | 3 | No verdict, with details on stderr | No verdict, with details on stderr |
 
-`raven veil install` prepares Quint 0.35.0, Veil's Lean 4.35.0 environment,
+Give `raven quint refute SPEC NAME [NAME ...]` several names to share a short
+simulator search. Raven checks each unreached property with its full single
+search and falls back to Veil when the simulator finds no violation. Project
+verification keeps a separate stored pass per property.
+
+`raven veil install` prepares Quint 0.35.1, Veil's Lean 4.35.0 environment,
 and the Rust evaluator. Allow about 5 GB and several minutes to most of an
 hour for setup. The install requires git, curl, Node.js and npm. Raven's own
 Lean toolchain stays at 4.36.0. The shared cache defaults to
@@ -415,8 +420,8 @@ induction check and its explicit TLC CLI integration test.
 4. If Veil cannot translate the model, review its error. A local `val` binding
    before the `all` block can resolve assignments that read one another
    through a definition. Rename a record field called `mk`. If Lean reaches
-   its recursion limit, split deep expressions or large actions. Quint 0.35.0
-   could translate 50 of 68 sampled neighbouring models.
+   its recursion limit, split deep expressions or large actions. Quint
+   0.35.0 translated 50 of 68 neighbouring models in the earlier measurement.
 5. If the model keeps growing, give it its real limit or import it into a
    harness that counts steps. Veil can fully explore finite state graphs
    with enumerable choices. Exhaustive Veil searches have no time or state
@@ -499,7 +504,7 @@ home = "~/.builds/veil"
 ```
 
 `raven veil install` also works outside a project if mise already holds
-Quint 0.35.0. Then give the agent this instruction. It assumes the submodule
+Quint 0.35.1. Then give the agent this instruction. It assumes the submodule
 is at `vendor/raven`.
 
 ```text

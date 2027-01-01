@@ -762,7 +762,7 @@ def installed_quint_home():
 def traces(lab):
     out = lab.dir / "traces"
     out.mkdir()
-    # Raven pins Quint 0.35.0, which requires this installed evaluator.
+    # Raven pins Quint 0.35.1, which requires this installed evaluator.
     installed = installed_quint_home()
     quint_home = lab.home / ".quint"
     (quint_home / QUINT_EVALUATOR.parent).mkdir(parents=True)

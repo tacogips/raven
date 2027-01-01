@@ -35,7 +35,9 @@ Env_Use :: enum {Inherit, Key, Remove}
 
 part_env_policy :: proc(part: formal.Part) -> Env_Policy {
 	switch part.kind {
-	case .Setup, .Tool: return {}
+	case .Setup: return {}
+	case .Tool:
+		return {.Tools, {.Quint}} if formal.group_tool(part.tool) else {}
 	case .Build, .Extraction: return {.Tools, {.Compile}}
 	case .Vectors: return {.Tools, {.Compile, .Lean} if part.lean else {.Compile, .Quint}}
 	case .Proof, .Definitions, .Bindings: return {.Tools, {.Lean}}

@@ -112,6 +112,8 @@ Tool :: enum {
 	Veil,
 	Tlc,
 	Apalache,
+	Witnesses,
+	Simulations,
 }
 
 Part :: struct {
@@ -798,7 +800,7 @@ setup_and_tool_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 	need: [Tool]bool
 	for p in w.parts {need[part_tool(p)] = true}
 	need[.Quint] = need[.Quint] || need[.Veil]
-	paths := [Tool]string{.None = "", .Worker = "worker", .Quint = "quint", .Veil = "veil", .Tlc = "tlc", .Apalache = "apalache"}
+	paths := [Tool]string{.None = "", .Worker = "worker", .Quint = "quint", .Veil = "veil", .Tlc = "tlc", .Apalache = "apalache", .Witnesses = "", .Simulations = ""}
 	at: [Tool]int
 	for tool in ([]Tool{.Worker, .Quint, .Veil, .Tlc, .Apalache}) {
 		if !need[tool] {continue}
@@ -815,7 +817,7 @@ setup_and_tool_parts :: proc(w: ^Work) -> mem.Allocator_Error {
 		needs[len(p.after)] = at[tool]
 		w.parts[i].after = needs
 	}
-	return nil
+	return together_parts(w, at[.Quint])
 }
 
 @(private)

@@ -247,7 +247,7 @@ def t4(directory, binary):
     lab = Lab(directory / "fixture", binary)
     git(lab, "init", "-q")
     arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "x64"
-    target = f"quint-0.35.0-{platform.system().lower()}-{arch}"
+    target = f"quint-0.35.1-{platform.system().lower()}-{arch}"
     # Veil requires a path without spaces. TMPDIR supplies a private root for this fixture.
     with tempfile.TemporaryDirectory(prefix="raven-veil-lock.") as plain:
         root = Path(plain) / "veil"

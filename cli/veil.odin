@@ -7,7 +7,7 @@ import "core:strings"
 import "core:time"
 import "../formal"
 
-VEIL_QUINT_VERSION :: "0.35.0"
+VEIL_QUINT_VERSION :: "0.35.1"
 VEIL_INSTALL_HINT :: "Veil is not installed; run: raven veil install (about 5 GB)"
 VEIL_USAGE :: "raven veil install [--check] | clean [--all]"
 VEIL_SYSTEM_DIRS := [?]string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"}

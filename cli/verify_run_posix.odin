@@ -20,6 +20,8 @@ Running :: struct {
 	part:    int,
 	steps:   []Step,
 	next:    int,
+	short:   bool,
+	group_names: []string,
 	process: os.Process,
 	start:   time.Tick,
 	cpu_us:  i64,
@@ -42,6 +44,7 @@ Run :: struct {
 	odin_env: []string,
 	slots: Verify_Slots,
 	audits: string,
+	decided: Together,
 	// lifetime: run_project owns reuse_state until the runner returns.
 	reuse_state: ^Verify_Reuse,
 }
@@ -116,11 +119,16 @@ with_traces :: proc(step: Step, log: string) -> (argv: []string, message: string
 	return out[:], ""
 }
 
+// lifetime: the runner owns r and the currently executing part owns p.
 // Starts the process of the next step that has one. done is true when the part ended.
 @(private = "file")
 advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 	for p.next < len(p.steps) {
 		step := p.steps[p.next]
+		if step.problem != "" {
+			append_log(p.log, fmt.aprintf("%s\n", step.problem))
+			return true, EXIT_FAILURE
+		}
 		if step.make_dir != "" && !mkdir_p(step.make_dir) {
 			append_log(p.log, fmt.aprintf("cannot create %s\n", step.make_dir))
 			return true, EXIT_FAILURE
@@ -230,26 +238,59 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 	return true, 0
 }
 
-// The process of the current step ended with `code`.
+// The process of the current step ended with code. Validate its products before advancing.
 @(private = "file")
-after_step :: proc(r: ^Run, p: ^Running, code: int) -> (done: bool, part_code: int) {
+step_result :: proc(p: Running, code: int) -> int {
 	step := p.steps[p.next]
-	if code != 0 {return true, code}
-	if step.count_dir != "" {
-		files, err := trace_files(step.count_dir)
-		if err != nil {
-			append_log(p.log, fmt.aprintf("cannot read trace directory %s: %v\n", step.count_dir, err))
-			return true, EXIT_FAILURE
-		}
-		found := len(files)
-		if !trace_count_matches(found, step.count) {
-			expected := "at least 1" if step.count < 0 else fmt.aprint(step.count)
-			append_log(p.log, fmt.aprintf("Incomplete trace set: found %d, expected %s\n", found, expected))
-			return true, EXIT_FAILURE
-		}
+	if code != 0 || step.count_dir == "" {return code}
+	files, err := trace_files(step.count_dir)
+	if err != nil {
+		append_log(p.log, fmt.aprintf("cannot read trace directory %s: %v\n", step.count_dir, err))
+		return EXIT_FAILURE
 	}
-	p.next += 1
+	found := len(files)
+	if !trace_count_matches(found, step.count) {
+		expected := "at least 1" if step.count < 0 else fmt.aprint(step.count)
+		append_log(p.log, fmt.aprintf("Incomplete trace set: found %d, expected %s\n", found, expected))
+		return EXIT_FAILURE
+	}
+	return 0
+}
+
+// lifetime: the runner owns r and the currently executing part owns p.
+@(private = "file")
+advance_part :: proc(r: ^Run, p: ^Running, previous: int) -> (done: bool, code: int) {
+	ended, result := true, previous
+	if previous == 0 {ended, result = advance(r, p)}
+	if !ended || result == 0 || !p.short {return ended, result}
+
+	dir := r.dirs[p.part]
+	if os.remove_all(join_path(dir, "random")) != nil || os.remove_all(join_path(dir, "runs")) != nil ||
+	   os.write_entire_file(p.log, "") != nil {
+		append_log(p.log, "cannot clear the incomplete model run before retrying\n")
+		return true, EXIT_FAILURE
+	}
+	p.short, p.next = false, 0
+	p.steps = part_steps(r.plan.parts[p.part], r.plan, r.dirs, p.part, r.raven, r.odin_env)
 	return advance(r, p)
+}
+
+// lifetime: the runner owns r for the duration of this call.
+@(private = "file")
+group_result :: proc(r: ^Run, p: Running, code: int) {
+	if code != 0 || len(p.steps) == 0 {return}
+	if r.plan.parts[p.part].tool == .Simulations {
+		r.decided.names[p.part] = "\n"
+		return
+	}
+	text, ok := read_text(join_path(r.dirs[p.part], "witnessed"))
+	if !ok || text == "" || !strings.has_suffix(text, "\n") {return}
+	rest := text
+	for line in strings.split_lines_iterator(&rest) {
+		if !slice.contains(p.group_names, line) {return}
+	}
+	report, err := strings.concatenate({"\n", text})
+	if err == nil {r.decided.names[p.part] = report}
 }
 
 @(private = "file")
@@ -260,7 +301,12 @@ report :: proc(r: ^Run, part: int, passed: bool) {
 }
 
 @(private = "file")
-finish_part :: proc(r: ^Run, p: ^Running, code: int) {
+finish_part :: proc(r: ^Run, p: ^Running, step_code: int) {
+	code := step_code
+	if formal.group_tool(r.plan.parts[p.part].tool) {
+		group_result(r, p^, step_code)
+		code = 0
+	}
 	elapsed := time.tick_since(p.start)
 	wall_ms := i64(elapsed / time.Millisecond)
 	cpu_ms := p.cpu_us / 1000 if p.cpu_us >= 0 else -1
@@ -321,8 +367,24 @@ fill :: proc(r: ^Run) {
 			}
 		}
 		p.manifest = lean_share_for(r.reuse_state, r.dirs, part)
-		p.steps = part_steps(r.plan.parts[part], r.plan, r.dirs, part, r.raven, r.odin_env)
-		done, code := advance(r, &p)
+		item := r.plan.parts[part]
+		if formal.group_tool(item.tool) {
+			names, members, names_err := formal.together_names(r.plan, r.reuse_state.run_parts, part, context.allocator)
+			if names_err == nil && members >= 2 && (item.tool != .Witnesses || len(names) >= 2) {
+				p.group_names = names
+				p.steps = group_steps(item, r.dirs[part], r.raven, names)
+			}
+		} else {
+			p.steps, p.short = short_steps(item, r.plan, r.dirs, part, r.raven, r.odin_env, r.decided)
+			if item.kind == .Refute && p.short {
+				message := fmt.aprintf("violated %s: simulator, reached in the common search of %s\n", item.property, item.path)
+				if !append_log(p.log, message) {
+					p.steps = part_steps(item, r.plan, r.dirs, part, r.raven, r.odin_env)
+				}
+				p.short = false
+			}
+		}
+		done, code := advance_part(r, &p, 0)
 		if done {
 			finish_part(r, &p, code)
 		} else {
@@ -357,6 +419,8 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 	after, after_err := make([][]int, len(plan.parts), context.allocator)
 	imported, imported_err := make([][]int, len(plan.parts), context.allocator)
 	if after_err != nil || imported_err != nil {return nil, false}
+	decided, decided_err := make([]string, len(plan.parts))
+	if decided_err != nil {return nil, false}
 	dirs := make([]string, len(plan.parts))
 	for part, i in plan.parts {
 		after[i] = part.after
@@ -377,6 +441,7 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 		dirs     = dirs,
 		results  = make([]Part_Result, len(plan.parts)),
 		schedule = schedule,
+		decided  = {decided},
 		running  = make([dynamic]Running),
 		raven    = exe,
 		odin_env = reuse_state.odin_env,
@@ -445,7 +510,9 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 		when ODIN_OS == .Linux {
 			if p.process.handle != max(uintptr) {posix.close(posix.FD(p.process.handle))}
 		}
-		done, part_code := after_step(&r, &p, code)
+		previous := step_result(p, code)
+		if previous == 0 {p.next += 1}
+		done, part_code := advance_part(&r, &p, previous)
 		if done {
 			unordered_remove(&r.running, at)
 			finish_part(&r, &p, part_code)

@@ -89,6 +89,7 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/publish_windows.odin", #load("publish_windows.odin")},
 		{"cli/quint.odin", #load("quint.odin")},
 		{"cli/raven-builds.md", #load("raven-builds.md")},
+		{"cli/refute_together.odin", #load("refute_together.odin")},
 		{"cli/renew.odin", #load("renew.odin")},
 		{"cli/reuse_identity.odin", #load("reuse_identity.odin")},
 		{"cli/run_dir.odin", #load("run_dir.odin")},

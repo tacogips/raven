@@ -106,7 +106,7 @@ def main() -> int:
         print(cfg.get("lean_prefix", "/fake lean/prefix"))
         return code
     if name == "quint" and args == ["--version"]:
-        print("0.35.0")
+        print("0.35.1")
     if name == "quint" and internal and "--out" in args and not code:
         out = Path(args[args.index("--out") + 1])
         if args[:1] == ["compile"]:
@@ -114,8 +114,14 @@ def main() -> int:
         if args[:1] == ["verify"]:
             out.write_text('{"status":"ok","exploredStates":4}')
     if name == "quint" and args[:1] == ["typecheck"] and "--out" in args and not code:
-        with open(args[args.index("--out") + 1], "w") as f:
-            json.dump(IR, f)
+        out = Path(args[args.index("--out") + 1])
+        if internal and out.name == "typechecked.json":
+            data = json.loads(Path(internal["compiled"]).read_text())
+            for module in data["modules"]:
+                module["declarations"] = [d for d in module["declarations"] if not d["name"].startswith("q::")]
+            out.write_text(json.dumps(data))
+        else:
+            out.write_text(json.dumps(IR))
     if len(args) == 1 and args[0].endswith("/case.json") and not code:
         print(f"{args[0]} step 0 action Inc", file=sys.stderr)
         return 1

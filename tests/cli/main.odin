@@ -50,7 +50,7 @@ fake_main :: proc(log_path: string) {
 		}
 	}
 	if exit_code == 0 {
-		if name == "fake-quint" && len(rest) == 1 && rest[0] == "--version" {fmt.println("0.35.0")}
+		if name == "fake-quint" && len(rest) == 1 && rest[0] == "--version" {fmt.println("0.35.1")}
 		fake_outputs(name, rest)
 	}
 	// A probe of a shrink: the trace fails at its first state.
@@ -97,6 +97,7 @@ fake_outputs :: proc(name: string, rest: []string) {
 		if i + 1 >= len(rest) {break}
 		if name == "fake-quint" && a == "--out" {
 			if rest[0] == "compile" {_ = os.write_entire_file(rest[i+1], #load("../../formal/veil_fixture.json", string))}
+			if rest[0] == "typecheck" {_ = os.write_entire_file(rest[i+1], #load("../../formal/veil_fixture_typecheck.json", string))}
 			if rest[0] == "verify" {_ = os.write_entire_file(rest[i+1], `{"status":"ok","exploredStates":4}`)}
 		}
 		if name == "quint" && a == "--out" {_ = os.write_entire_file(rest[i + 1], transmute([]byte)string(IR))}
@@ -654,7 +655,7 @@ test_inputs :: proc() {
 	if link_err != nil {return}
 	system := "darwin" when ODIN_OS == .Darwin else "linux"
 	arch := "arm64" when ODIN_ARCH == .arm64 else "x64"
-	home := fmt.aprintf("%s/quint-0.35.0-%s-%s", veil_root, system, arch)
+	home := fmt.aprintf("%s/quint-0.35.1-%s-%s", veil_root, system, arch)
 	elan := fmt.aprintf("%s/veil/elan/bin/elan", home)
 	_ = os.make_directory_all(fmt.aprintf("%s/veil/elan/bin", home))
 	write(elan, "")
@@ -673,7 +674,7 @@ test_inputs :: proc() {
 	write(fmt.aprintf("%s/.quint-built", workspace), "")
 	lake_args :: `  moreLeanArgs := #["-DmaxRecDepth=4096"] -- Raven Veil` + "\n"
 	write(fmt.aprintf("%s/lakefile.lean", workspace), lake_args)
-	write(fmt.aprintf("%s/.raven-ready", home), "0.35.0\n" + lake_args)
+	write(fmt.aprintf("%s/.raven-ready", home), "0.35.1\n" + lake_args)
 	write(fmt.aprintf("%s.lock", home), "")
 	write(fmt.aprintf("%s/fake.json", home), log)
 	_ = os.make_directory_all(fmt.aprintf("%s/specs", dir))
@@ -687,15 +688,16 @@ test_inputs :: proc() {
 	check_contains(r.err, "Incomplete trace set", "incomplete trace message")
 	check_contains(r.out, "holds safe: veil, 4 states", "starter uses Veil")
 	lines = log_lines(log)
-	check_int(len(lines), 6, "verify ran six quint invocations")
-	if len(lines) == 6 {
+	check_int(len(lines), 7, "verify ran seven quint invocations")
+	if len(lines) == 7 {
 		check(lines[0] == "fake-quint\ttypecheck\tspecs/counter.qnt", "verify step 1", lines[0])
 		check(lines[1] == "fake-quint\t--version" && lines[2] == "fake-quint\tveil\tstatus", "Veil readiness", fmt.tprintf("%v", lines))
 		check(strings.has_prefix(lines[3], "fake-quint\tcompile\t") &&
 			strings.contains(lines[3], "/build outputs/") && strings.contains(lines[3], "/veil.") && strings.contains(lines[3], "/sources/") &&
 			strings.contains(lines[3], "/specs/counter.qnt\t--target\tjson"), "Veil compiles the source snapshot", lines[3])
-		check(strings.contains(lines[4], "\t--backend\tveil\t"), "Veil checks wrapper", lines[4])
-		check(strings.has_prefix(lines[5], "fake-quint\trun\tspecs/counter.qnt\t--backend\trust"), "verify step 3", lines[5])
+		check(strings.has_prefix(lines[4], "fake-quint\ttypecheck\t") && strings.contains(lines[4], "/sources/"), "Veil reads source declarations", lines[4])
+		check(strings.contains(lines[5], "\t--backend\tveil\t"), "Veil checks wrapper", lines[5])
+		check(strings.has_prefix(lines[6], "fake-quint\trun\tspecs/counter.qnt\t--backend\trust"), "verify step 3", lines[6])
 	}
 	// verify stops at the first failing step with its exit code.
 	os.remove(log)

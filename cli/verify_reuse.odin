@@ -295,6 +295,7 @@ lean_part_inputs :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, root, file: st
 
 step_inputs :: proc(c: ^reuse.Capture, steps: []Step) {
 	for step, i in steps {
+		if step.problem != "" {reuse.give_up(c, step.problem); return}
 		for arg, j in step.argv {reuse.add_value(c, fmt.aprintf("step.%d.argv.%d", i, j), arg)}
 		for arg, j in step.env {reuse.add_value(c, fmt.aprintf("step.%d.env.%d", i, j), arg)}
 		for path, j in step.runner_traces {reuse.add_value(c, fmt.aprintf("step.%d.traces.%d", i, j), path)}
@@ -321,9 +322,10 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 	reuse.add_value(&c, "raven-source-v1", string(state.raven_source[:]))
 	dirs := make([]string, len(state.plan.parts))
 	dirs[index] = "@self"
-	for need, j in part.after {
-		dirs[need] = fmt.aprintf("@need%d", j)
+	non_tool := 0
+	for need in part.after {
 		if state.plan.parts[need].kind == .Tool {continue}
+		dirs[need] = fmt.aprintf("@need%d", non_tool)
 		if !is_local && c.local == "" && choices[need].is_local {
 			reuse.stay_local(&c, "it needs ", part_label(state.plan, need))
 		}
@@ -332,7 +334,8 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 			reuse.give_up(&c, fmt.aprintf("dependency %s has no key", part_label(state.plan, need)))
 			break
 		}
-		reuse.add_digest(&c, fmt.aprintf("need.%d", j), inputs.key, inputs.witness)
+		reuse.add_digest(&c, fmt.aprintf("need.%d", non_tool), inputs.key, inputs.witness)
+		non_tool += 1
 	}
 	if !c.failed {step_inputs(&c, part_steps(part, state.plan, dirs, index, "@raven", state.odin_env))}
 	runtime := ""

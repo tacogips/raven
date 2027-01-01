@@ -801,9 +801,9 @@ selected_definition :: proc(w: ^Defined_Walk, node: Quint_Object, action: bool) 
 
 // A simulator witness is allowed for models Veil cannot translate. Check
 // just the compiled invariant selection before accepting the witness.
-refute_definition :: proc(compiled, name: string) -> bool {
-	root, ok := quint_json_parse(compiled)
-	if !ok || !result_has_no_errors(root) {return false}
+refute_definition :: proc(compiled, name: string, modules := "") -> bool {
+	root, issue := joined_model(compiled, modules)
+	if issue != "" {return false}
 	main := qstr(root, "main")
 	table := qobj(root, "table")
 	args: Quint_Array
@@ -892,8 +892,8 @@ action_coverage :: proc(ir: Quint_IR) -> string {
 }
 
 // The caller supplies an import path to the exact source used for compilation.
-wrapper :: proc(compiled: string, request: Request, source: string, opaque_guards: ^[]string = nil, set_fold: ^bool = nil) -> (text: string, uses: []string, problem: string) {
-	ir, issue := ir_read(compiled)
+wrapper :: proc(compiled: string, request: Request, source: string, opaque_guards: ^[]string = nil, set_fold: ^bool = nil, modules := "") -> (text: string, uses: []string, problem: string) {
+	ir, issue := ir_read(compiled, modules)
 	if issue != "" {return "", nil, issue}
 	if ir.main == "raven_check" {return "", nil, "module name raven_check is reserved"}
 	// Quint preserves the spelling of --invariant A,B in its metadata

@@ -4,7 +4,7 @@ odin = "dev-2026-12"
 java = "temurin-21.0.13.1+2.0.LTS"
 
 [tools."github:quint-co/quint"]
-version = "0.35.0"
+version = "0.35.1"
 format = "raw"
 bin = "quint"
 
@@ -51,7 +51,7 @@ depends = [
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:store-race", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
   "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
-  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary", "test:one-owner",
+  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary", "test:one-owner", "test:quint-once",
 ]
 
 [tasks."test:controls"]
@@ -165,7 +165,7 @@ run = 'bin/raven-lean prove "$usage_file"'
 # Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
 [tasks."build:raven"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "support/build_raven.py", "formal/*.odin", "formal/veil_fixture.json", "formal/veil_testdata/*.json", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
+sources = ["cli/*.odin", "ir/args/*.odin", "cli/raven-builds.md", "support/*.odin", "support/build_raven.py", "formal/*.odin", "formal/veil_fixture*.json", "formal/veil_testdata/*.json", "reuse/*.odin", "reuse/rule/*.odin", "ir/*.odin", "ir/cmd/*.odin", "ir/kernel/*.odin", "quint-odin/*.odin", "lean-odin/Audit.lean", "lean-odin/runtime.c", "tests/parity_native/spec/*.odin"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
   "odin build cli -o:none -out:cli/raven-boot",
@@ -206,6 +206,19 @@ run = [
   "odin check cli -vet",
   "odin check cli -target:linux_amd64",
   "odin check cli -target:windows_amd64",
+]
+
+[tasks.typecheck]
+description = "Type check the CLI on three systems and the packages below it, without code generation"
+depends = ["check:cli"]
+run = [
+  "odin check formal -vet -no-entry-point",
+  "odin check reuse -vet -no-entry-point",
+  "odin check reuse/rule -vet -no-entry-point",
+  "odin check support -vet -no-entry-point",
+  "odin check quint-odin -vet -no-entry-point",
+  "odin check ir/args -vet -no-entry-point",
+  "odin check ir/kernel -vet -no-entry-point",
 ]
 
 # Shared by the CLI, direct-output and native helper suites.
@@ -485,3 +498,8 @@ run = "python -B tests/java_free.py python -B tests/shared_passes.py"
 depends = ["test:prepare", "test:formal-unit", "test:reuse-unit", "test:cli-unit"]
 description = "Shared test programs, places that start Quint or Lean, required coverage, and mutants"
 run = "python -B tests/java_free.py python -B tests/one_owner.py"
+
+[tasks."test:quint-once"]
+depends = ["test:prepare", "test:formal-unit"]
+description = "One start of Quint for several properties: launches, repeats, stored passes, version change and mutants"
+run = "python -B tests/java_free.py python -B tests/quint_once.py"

@@ -15,7 +15,7 @@ raven-quint shrink TRACE NEW_FILE [--runner BIN]
 raven-quint verify SPEC --invariant NAME
   Veil by default. Options besides --main, --init, --step, --invariant,
   --invariants and --max-steps require --backend. --max-steps selects Apalache.
-raven-quint refute SPEC NAME [--main M] [--init A] [--step A] [--seed N] [--sim-samples N] [--sim-steps N]
+raven-quint refute SPEC NAME [NAME ...] [--main M] [--init A] [--step A] [--seed N] [--sim-samples N] [--sim-steps N]
   Use raven veil install to prepare Veil. Exit 3 means no verdict.
   Verification prepares the output directory and checks the .raven slot.
   No arguments, help, --help, and --version do not prepare output.

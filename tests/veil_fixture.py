@@ -28,12 +28,12 @@ def fake_dependencies(home: Path) -> None:
 
 def fake_home(root: Path, config: dict, *, ready: bool = True) -> Path:
     arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "x64"
-    home = root / f"quint-0.35.0-{sys.platform}-{arch}"
+    home = root / f"quint-0.35.1-{sys.platform}-{arch}"
     home.mkdir(parents=True, exist_ok=True)
     (home / "fake.json").write_text(json.dumps(dict(config, compiled=str(COMPILED), fixture=__file__)))
     if ready:
         fake_dependencies(home)
         (home / "veil/workspace-0123456789abcdef/lakefile.lean").write_text(LAKE_ARGS)
-        (home / ".raven-ready").write_text("0.35.0\n" + LAKE_ARGS)
+        (home / ".raven-ready").write_text("0.35.1\n" + LAKE_ARGS)
         home.with_suffix(home.suffix + ".lock").touch()
     return home

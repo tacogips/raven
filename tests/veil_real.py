@@ -439,7 +439,7 @@ def checker_cache_and_isolation(scratch, source_root):
 
 def checker_cache(scratch, source_root, root, plain):
     # The damage and cleanup tests operate on an owned filesystem clone.
-    old_home, = (p for p in source_root.glob("quint-0.35.0-*") if p.is_dir())
+    old_home, = (p for p in source_root.glob("quint-0.35.1-*") if p.is_dir())
     home = root / old_home.name
     clone = ["cp", "-cR"] if sys.platform == "darwin" else ["cp", "--reflink=auto", "-a"]
     expect(command(*clone, old_home, home), 0)

@@ -28,3 +28,10 @@ violating run (exit 1) with Quint 0.35.0:
 ```sh
 quint run simulated.qnt --main r --backend rust --invariant falseProperty --max-samples 1 --max-steps 2 --seed 42 --out simulated.json
 ```
+
+The three `joined-*.json` files record Quint's output for an imported model.
+`lib.qnt` defines `pure def twice(n: int): int = n + n` in module `lib`.
+`m.qnt` imports `lib.* from "./lib"`, initialises `x` to zero, assigns
+`twice(x)` on each step and checks `safe = x == 0`. Both releases ran
+`quint compile m.qnt --target json --invariant safe --out FILE`.
+Quint 0.35.1 also ran `quint typecheck m.qnt --out FILE`.

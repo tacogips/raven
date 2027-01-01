@@ -35,9 +35,12 @@ Check it with `raven-quint check MODEL.qnt` and gate subsequent changes with
 and independent safety properties in a separate Quint module. Run the model
 checker with `raven quint verify MODEL --invariant NAME` and report the
 backend, bounds and initial states. Use `raven veil install` to prepare Veil.
-Use `raven quint refute MODEL NAME` for witnesses and mutants. A simulator
-miss continues to Veil. Exit 3 means no verdict. The automatic checker
-refuses unknown operators and forms, including module instances and built-ins
+Use `raven quint refute MODEL NAME [NAME ...]` for witnesses and mutants.
+Several names share a short search, and each undecided name gets its full
+single search. A simulator miss continues to Veil. Raven pins Quint 0.35.1
+and Rust evaluator v0.8.0. Run `raven veil install` for the new installation.
+Exit 3 means no verdict. The automatic checker refuses unknown operators and
+forms, including module instances and built-ins
 passed by name. The selected `init` must assign every state variable without
 reading state, and the selected `step` must assign every state variable.
 When Raven cannot establish definedness across a named action, move its guard

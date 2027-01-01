@@ -29,10 +29,14 @@ report_quint_error :: proc(command: string, code: int, text, reason: string, sou
 	return fail(EXIT_NO_VERDICT, "no verdict: %s (quint %s exit %d)", reason, command, code)
 }
 
-check_selectors :: proc(argv: ^[dynamic]string, request: formal.Request) {
-	if request.main != "" {append(argv, "--main", request.main)}
-	if request.init != "" {append(argv, "--init", request.init)}
-	if request.step != "" {append(argv, "--step", request.step)}
+// lifetime: argv belongs to the caller and its strings borrow request.
+check_selectors :: proc(argv: ^[dynamic]string, request: formal.Request) -> bool {
+	for pair in ([3][2]string{{"--main", request.main}, {"--init", request.init}, {"--step", request.step}}) {
+		if pair[1] != "" {
+			if _, err := append(argv, pair[0], pair[1]); err != nil {return false}
+		}
+	}
+	return true
 }
 
 veil_run_directory :: proc() -> (dir: string, lease: Veil_Lock, ok: bool) {
@@ -85,11 +89,17 @@ release_veil_run :: proc(dir: string, lease: Veil_Lock) {
 }
 
 quint_compile_args :: proc(quint: string, request: formal.Request, source: Veil_Source, out: string) -> []string {
-	argv := make([dynamic]string)
-	append(&argv, quint, "compile", source.spec, "--target", "json", "--invariant",
-		strings.join(request.invariants, ","), "--out", out)
-	check_selectors(&argv, request)
+	argv, alloc_err := make([dynamic]string)
+	names, join_err := strings.join(request.invariants, ",")
+	if alloc_err != nil || join_err != nil {return nil}
+	_, append_err := append(&argv, quint, "compile", source.spec, "--target", "json", "--invariant", names, "--out", out)
+	if append_err != nil || !check_selectors(&argv, request) {return nil}
+	// safety: argv lives in the command arena and is never deleted separately.
 	return argv[:]
+}
+
+quint_typecheck_args :: proc(quint, spec, out: string) -> []string {
+	return arguments(quint, "typecheck", spec, "--out", out)
 }
 
 quint_result_line :: proc(verdict: formal.Verdict, names: []string, engine, seed: string) -> int {
@@ -106,12 +116,18 @@ veil_automatic :: proc(choice: formal.Choice, settings: Veil_Settings, quint, di
 	source: Veil_Source, env: []string, quiet: ^os.File, refute: bool) -> int {
 	request := choice.request
 	compiled := join_path(dir, "compiled.json")
-	code := run_prepared(quint_compile_args(quint, request, source, compiled), env, "", quiet)
+	compile_args := quint_compile_args(quint, request, source, compiled)
+	if len(compile_args) == 0 {return fail(EXIT_NO_VERDICT, "no verdict: cannot allocate Quint compile command")}
+	code := run_prepared(compile_args, env, "", quiet)
 	text, _ := read_text(compiled)
 	if code != 0 || text == "" {return report_quint_error("compile", code, text, "", source.mirror)}
+	typechecked := join_path(dir, "typechecked.json")
+	code = run_prepared(quint_typecheck_args(quint, source.spec, typechecked), env, "", quiet)
+	modules, _ := read_text(typechecked)
+	if code != 0 || modules == "" {return report_quint_error("typecheck", code, modules, "", source.mirror)}
 	opaque_guards: []string
 	set_fold: bool
-	model, uses, problem := formal.wrapper(text, request, source.import_path, &opaque_guards, &set_fold)
+	model, uses, problem := formal.wrapper(text, request, source.import_path, &opaque_guards, &set_fold, modules)
 	if problem != "" {
 		return fail(EXIT_NO_VERDICT, "no verdict: %s is not known to Raven; rewrite it, or name an engine with --backend", problem)
 	}
@@ -267,9 +283,7 @@ cmd_quint_verify :: proc(args: []string) -> int {
 	return run(argv[:], extra_env = extra[:])
 }
 
-cmd_refute :: proc(args: []string) -> int {
-	request, problem := formal.refute_request(args)
-	if problem != "" {return fail(EXIT_USAGE, "%s", problem)}
+refute_one :: proc(request: formal.Request) -> int {
 	settings: Veil_Settings
 	when ODIN_OS != .Windows {
 		validated, setting_code := veil_settings()
@@ -295,7 +309,7 @@ cmd_refute :: proc(args: []string) -> int {
 	append(&argv, quint, "run", source.spec, "--backend", "rust", "--invariant", request.invariants[0],
 		"--max-samples", simulation.samples, "--max-steps", simulation.steps, "--seed", simulation.seed, "--n-threads", REFUTE_THREADS,
 		"--out", out)
-	check_selectors(&argv, request)
+	if !check_selectors(&argv, request) {return fail(EXIT_NO_VERDICT, "no verdict: cannot allocate Quint run selectors")}
 	fmt.eprintfln("raven: engine simulator (refute): seed %s, %s samples, %s steps, %s threads",
 		simulation.seed, simulation.samples, simulation.steps, REFUTE_THREADS)
 	code := refute_run(argv[:], settings, dir, quiet)
@@ -304,12 +318,20 @@ cmd_refute :: proc(args: []string) -> int {
 	if verdict.status == .Violated {
 		if !formal.simulated_definition(text, request.main, request.invariants[0]) {
 			compiled := join_path(dir, "compiled.json")
-			compile_code := refute_run(quint_compile_args(quint, request, source, compiled), settings, dir, quiet)
+			compile_args := quint_compile_args(quint, request, source, compiled)
+			if len(compile_args) == 0 {return fail(EXIT_NO_VERDICT, "no verdict: cannot allocate Quint compile command")}
+			compile_code := refute_run(compile_args, settings, dir, quiet)
 			compile_text, _ := read_text(compiled)
 			if compile_code != 0 || compile_text == "" {
 				return report_quint_error("compile", compile_code, compile_text, "", source.mirror)
 			}
-			if !formal.refute_definition(compile_text, request.invariants[0]) {
+			typechecked := join_path(dir, "typechecked.json")
+			type_code := refute_run(quint_typecheck_args(quint, source.spec, typechecked), settings, dir, quiet)
+			modules, _ := read_text(typechecked)
+			if type_code != 0 || modules == "" {
+				return report_quint_error("typecheck", type_code, modules, "", source.mirror)
+			}
+			if !formal.refute_definition(compile_text, request.invariants[0], modules) {
 				return fail(EXIT_NO_VERDICT, "no verdict: expected a named definition in %s", request.invariants[0])
 			}
 		}
@@ -321,14 +343,15 @@ cmd_refute :: proc(args: []string) -> int {
 		settings, dir, true, source, quint)
 }
 
-refute_run :: proc(argv: []string, settings: Veil_Settings, dir: string, quiet: ^os.File) -> int {
+// lifetime: the caller owns the output handles until the child exits.
+refute_run :: proc(argv: []string, settings: Veil_Settings, dir: string, quiet: ^os.File, stderr: ^os.File = nil) -> int {
 	when ODIN_OS != .Windows {
 		if lock, locked := veil_lock(settings.lock, false, false, true); locked {
 			defer veil_unlock(lock)
 			if veil_real_directory(settings.home) && os.is_file(veil_marker(settings)) {
-				return run_prepared(argv, veil_runtime_env(settings, dir), "", quiet)
+				return run_prepared(argv, veil_runtime_env(settings, dir), "", quiet, stderr)
 			}
 		}
 	}
-	return run_prepared(argv, nil, "", quiet)
+	return run_prepared(argv, nil, "", quiet, stderr)
 }

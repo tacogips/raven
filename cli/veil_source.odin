@@ -7,11 +7,13 @@ import "../formal"
 
 Veil_Source :: struct {
 	spec, wrapper, import_path, mirror: string,
+	texts: []string,
+	main_text: string,
 }
 
 // Copy the transitive imports before starting Quint. Preserve the lexical
 // layout Quint uses for relative imports, including through source symlinks.
-veil_snapshot :: proc(dir, spec: string) -> (source: Veil_Source, problem: string) {
+veil_snapshot :: proc(dir, spec: string, collect := false) -> (source: Veil_Source, problem: string) {
 	when ODIN_OS == .Windows {return {spec = spec}, ""}
 	original, err := os.clean_path(absolute(spec), context.allocator)
 	if err != nil || !is_absolute(original) {return {}, fmt.aprintf("cannot resolve Quint specification %s", spec)}
@@ -20,12 +22,18 @@ veil_snapshot :: proc(dir, spec: string) -> (source: Veil_Source, problem: strin
 	append(&pending, original)
 	seen := make(map[string]bool)
 	seen[original] = true
+	texts: [dynamic]string
+	if collect {texts.allocator = context.allocator}
 	for i := 0; i < len(pending); i += 1 {
 		path := pending[i]
 		info, access := stat_entry(path, true)
 		if access != 0 || info.kind != .Regular {return {}, fmt.aprintf("cannot read Quint specification %s", path)}
 		text, read := read_text(path)
 		if !read {return {}, fmt.aprintf("cannot read Quint specification %s", path)}
+		if collect {
+			if _, append_err := append(&texts, text); append_err != nil {return {}, "cannot collect snapshot sources"}
+			if i == 0 {source.main_text = text}
+		}
 		copy := strings.concatenate({mirror, path})
 		if !mkdir_p(dirname(copy)) {return {}, fmt.aprintf("cannot prepare source snapshot for %s", path)}
 		if write_err := os.write_entire_file(copy, text); write_err != nil {
@@ -47,6 +55,8 @@ veil_snapshot :: proc(dir, spec: string) -> (source: Veil_Source, problem: strin
 			}
 		}
 	}
+	// safety: snapshot texts and their backing array live in the command arena.
+	source.texts = texts[:]
 	source.spec = strings.concatenate({mirror, original})
 	source.mirror = mirror
 	source.import_path = strings.concatenate({"./", strings.trim_suffix(basename(original), ".qnt")})

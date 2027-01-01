@@ -10,6 +10,7 @@ Engine_Path :: enum {Information, As_Given, Automatic}
 Request :: struct {
 	spec, main, init, step: string,
 	invariants: []string,
+	witnessed: string,
 	simulation: Refute_Simulation,
 }
 
@@ -112,7 +113,7 @@ choose :: proc(args: []string) -> (choice: Choice, problem: string) {
 
 refute_request :: proc(args: []string) -> (Request, string) {
 	if len(args) < 2 || !strings.has_suffix(args[0], ".qnt") || !quint_name(args[1]) {
-		return {}, "usage: raven quint refute SPEC NAME [--main M] [--init A] [--step A] [--seed N] [--sim-samples N] [--sim-steps N]"
+		return {}, "usage: raven quint refute SPEC NAME [NAME ...] [--main M] [--init A] [--step A] [--seed N] [--sim-samples N] [--sim-steps N]"
 	}
 	request, _, problem := parse_request(args, true)
 	return request, problem
@@ -124,8 +125,11 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 	start := 0
 	if refute {
 		request.spec = args[0]
-		append(&names, args[1])
-		start = 2
+		start = 1
+		for start < len(args) && !strings.has_prefix(args[start], "-") {
+			if _, err := append(&names, args[start]); err != nil {return {}, 0, "cannot allocate invariant names"}
+			start += 1
+		}
 	}
 	for i := start; i < len(args); i += 1 {
 		arg := args[i]
@@ -138,9 +142,10 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 		}
 		key, value, attached := option_parts(arg)
 		simulation_option := key == "--seed" || key == "--sim-samples" || key == "--sim-steps"
+		witness_option := key == "--witnessed"
 		verification_option := key == "--invariant" || key == "--invariants" || key == "--max-steps"
 		if key != "--main" && key != "--init" && key != "--step" &&
-		   !(simulation_option if refute else verification_option) {
+		   !(simulation_option || witness_option if refute else verification_option) {
 			return {}, 0, fmt.aprintf("%s is not accepted by refute", key) if refute else
 				fmt.aprintf("%s needs an explicit engine: add --backend veil, tlc or apalache", key)
 		}
@@ -156,6 +161,7 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 		case "--main": target = &request.main
 		case "--init": target = &request.init
 		case "--step": target = &request.step
+		case "--witnessed": target = &request.witnessed
 		case "--seed": target = &request.simulation.seed
 		case "--sim-samples": target = &request.simulation.samples
 		case "--sim-steps": target = &request.simulation.steps
@@ -187,6 +193,8 @@ parse_request :: proc(args: []string, refute: bool) -> (request: Request, bound:
 						return {}, 0, fmt.aprintf("%s requires a positive decimal integer up to 9007199254740991", key)
 					}
 				}
+			} else if witness_option {
+				if value == "" || strings.contains(value, "\x00") {return {}, 0, "--witnessed requires an output file"}
 			} else if !quint_name(value) {
 				return {}, 0, fmt.aprintf("%s requires a name: define it in the model", key)
 			}

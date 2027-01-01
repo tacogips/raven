@@ -102,9 +102,9 @@ ir_decl_shape :: proc(node: Quint_Object, local: bool) -> string {
 }
 
 @(private)
-ir_read :: proc(text: string) -> (ir: Quint_IR, problem: string) {
-	root, ok := quint_json_parse(text)
-	if !ok {return {}, "missing or unreadable Quint IR"}
+ir_read :: proc(text: string, modules := "") -> (ir: Quint_IR, problem: string) {
+	root, join_problem := joined_model(text, modules)
+	if join_problem != "" {return {}, join_problem}
 	if issue := ir_shape(root, {"stage", "main", "modules", "table", "types", "effects", "errors", "warnings", "invariants"}, {}); issue != "" {
 		return {}, strings.concatenate({issue, " of the compiled model"})
 	}

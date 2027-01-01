@@ -1,7 +1,9 @@
 # Step 4: Rust and Veil check models, Java only on request
 
-Status: implemented. Base commit `ff5530a`. Quint is pinned at 0.35.0, which pins Veil 2.0 (commit `57447722`), Lean 4.35.0 and elan 4.2.4.
+Status: implemented. Base commit `ff5530a`. The original Quint 0.35.0 implementation used Veil 2.0 (commit `57447722`), Lean 4.35.0 and elan 4.2.4.
 Related: [raven-verify.md](raven-verify.md), [raven-init.md](raven-init.md).
+
+2027-01-01. Raven pins [Quint 0.35.1](https://github.com/quint-co/quint/releases/tag/v0.35.1) with Rust evaluator v0.8.0. See [the Quint migration](raven-quint-once.md) for grouping and IR compatibility. The original 0.35.0 measurements below describe the earlier toolchain.
 
 Goal: a project says what it expects of a model. What must hold is checked by Veil in every reachable state. What must be possible is searched with Quint's Rust simulator first.
 TLC and Apalache stay available when they are named.
@@ -192,7 +194,7 @@ Not covered: `fold` over a set is checked only for the order that the engine tak
 Installs Veil for the Quint in use, ahead of time. It first prints:
 
 ```text
-raven: installing Veil for Quint 0.35.0 in DIR
+raven: installing Veil for Quint 0.35.1 in DIR
 raven: downloads elan 4.2.4, Lean 4.35.0 (about 0.6 GB), Veil and Lake dependencies, npm packages, solvers and Quint's Rust evaluator
 raven: needs about 5 GB of disk, git, curl and npm; takes from several minutes to most of an hour
 ```
@@ -251,7 +253,7 @@ On Darwin and Linux, both automatic verification and refutation validate Veil se
 
 `--seed N`, `--sim-samples N` and `--sim-steps N` set the Rust simulator's seed, sample limit and step limit. The defaults are 42, 20,000 and 60. Enter plain decimal integers without leading zeroes. The seed accepts 0 through 18,446,744,073,709,551,615. Both limits accept 1 through 9,007,199,254,740,991. Invalid values and duplicate options exit 2. `--max-steps` is reserved for bounded `verify`.
 
-1. Raven invokes Quint 0.35.0 with `quint run --backend rust` and four threads and prints the effective settings on stderr. On Darwin and Linux it runs the source snapshot. It uses the installed Rust evaluator under the shared lock when the Veil installation has its readiness marker. Without the installation Quint uses the caller's `QUINT_HOME` or `~/.quint` and can download the evaluator.
+1. Raven invokes Quint 0.35.1 with `quint run --backend rust` and four threads and prints the effective settings on stderr. On Darwin and Linux it runs the source snapshot. It uses the installed Rust evaluator under the shared lock when the Veil installation has its readiness marker. Without the installation Quint uses the caller's `QUINT_HOME` or `~/.quint` and can download the evaluator.
 2. On a violation with a trace, Raven compiles the selected invariant and confirms that NAME resolves to a value definition. An action, a state variable, an error or a missing trace gives no verdict. A valid trace is printed from FILE.
 3. On a simulator miss, Raven reports how many samples were searched and invokes the automatic path of `verify` to check every reachable state.
 
@@ -269,8 +271,8 @@ An order-dependent `fold` on a set can give different outcomes in Veil and Rust.
 
 ```text
 ROOT/                                    default ~/.cache/raven/veil
-  quint-0.35.0-darwin-arm64.lock         flock, never deleted
-  quint-0.35.0-darwin-arm64/             QUINT_HOME of every Veil run
+  quint-0.35.1-darwin-arm64.lock         flock, never deleted
+  quint-0.35.1-darwin-arm64/             QUINT_HOME of every Veil run
     .raven-ready                         written last
     tools/  tmp/                         tool links and installation scratch files
     user-home/                           private git and npm home
@@ -283,7 +285,7 @@ ROOT/                                    default ~/.cache/raven/veil
   Quint unpacks its evaluator with `tar -xzf PATH -C DIR` through a shell, unquoted, and `:` would split `PATH`. Anything else is exit 2 before a child starts; the message says to make a link with a plain name and to name the link, which works (E1). Raven does not resolve links. All projects and worktrees share ROOT.
 - An existing configuration path must resolve to a readable regular file when Raven needs it to resolve a setting. Otherwise the command exits 2 and names the file.
 - Quint keys the workspace by its dependencies only: another Quint with the same Veil would replace the library below running checks, so the version is in the name. The platform is there for a shared volume.
-- Only Quint 0.35.0 is accepted for Veil (`VEIL_QUINT_VERSION`): sections 3 and 6 rely on its files. Another version: exit 3, with `--backend tlc` as the alternative. Windows: Quint refuses Veil there; Raven says so before doing anything.
+- Only Quint 0.35.1 is accepted for Veil (`VEIL_QUINT_VERSION`): sections 3 and 6 rely on its files. Another version: exit 3, with `--backend tlc` as the alternative. Windows: Quint refuses Veil there; Raven says so before doing anything.
 
 **Steps of `install`.** (1) If the lock file exists, take its shared lock and check readiness. Print `ready` and exit 0 if the marker and the tools pass the checks. (2) When the installation needs repair or the lock is absent, release any shared lock and take the lock exclusively. Recheck readiness in case another installer completed setup while this invocation waited. If a lock is busy, print `raven: waiting for another raven veil command`, then block.
 (3) Remove Quint's `veil/.setup.lock` under the exclusive Raven lock. A child installation started by Raven inherits that lock, so a leftover PID can be discarded.
@@ -304,7 +306,7 @@ An interrupted installation has no marker; the next `install` continues where La
 | `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TERM`, `NO_COLOR`, `FORCE_COLOR`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `http_proxy`, `https_proxy`, `no_proxy` (both cases) | the caller's, when set |
 | `ALL_PROXY`, `all_proxy`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `NODE_EXTRA_CA_CERTS`, `npm_config_registry`, `NPM_CONFIG_REGISTRY` | the caller's, for the installer only |
 
-`tools/` links `git`, `curl`, `node` and on Linux `unzip`. For `npm` and `npx` it holds a small script that starts them at their own path, because the script that mise installs as `npm` looks for `node` next to the path it was started by. Raven calls `mise which NAME` through the resolved shim target and continues through `PATH` if that lookup fails. The same lookup applies to `quint`. When no candidate works, Raven names any inactive shim, the project directory, and the corresponding `RAVEN_TOOL_NAME` override. If mise reported an error, Raven includes its first line so an untrusted configuration can be distinguished from a missing tool version. `raven veil install` also works outside a project: if no Quint is active there and `RAVEN_TOOL_QUINT` is unset, it asks `mise where github:quint-co/quint@0.35.0` and uses that copy, without downloading one. Checks never do this. Raven checks each executable in the install environment before downloading. The environment table is exhaustive. Variables such as `SSH_AUTH_SOCK` and npm's user-config override stay in the caller.
+`tools/` links `git`, `curl`, `node` and on Linux `unzip`. For `npm` and `npx` it holds a small script that starts them at their own path, because the script that mise installs as `npm` looks for `node` next to the path it was started by. Raven calls `mise which NAME` through the resolved shim target and continues through `PATH` if that lookup fails. The same lookup applies to `quint`. When no candidate works, Raven names any inactive shim, the project directory, and the corresponding `RAVEN_TOOL_NAME` override. If mise reported an error, Raven includes its first line so an untrusted configuration can be distinguished from a missing tool version. `raven veil install` also works outside a project: if no Quint is active there and `RAVEN_TOOL_QUINT` is unset, it asks `mise where github:quint-co/quint@0.35.1` and uses that copy, without downloading one. Checks never do this. Raven checks each executable in the install environment before downloading. The environment table is exhaustive. Variables such as `SSH_AUTH_SOCK` and npm's user-config override stay in the caller.
 Nothing is written to `~/.quint`, `~/.elan` or a mise directory, and `use_mise_lean` is not called on this path.
 
 An `elan` in a system directory, as some Linux distributions install it: in a run Raven's own comes first. For `install`, when a system directory holds `elan`, `lake` or `lean`, `tools/` also gets a link to every other program of the four directories and is the whole `PATH`; Quint then finds no elan and installs its own (E18).
@@ -574,7 +576,7 @@ Task `test:veil` runs V8 to V19 and is part of `mise run test`; independent case
 | `tests/init_run.py` | I20 without `--backend tlc`, and rows for `veil` and `quint refute`; `tlc()` becomes `violated()` with `raven quint refute`, used by `m4`, `m5`, `never-ready` and `never-refused` |
 | `tests/stage3_quint_connect.py`, `stage5_contract.py`, `stage7_extract_quint.py`, `stage9_examples.py` | section 10. `RAVEN_PY_SKIP_MODEL_CHECK` keeps its meaning |
 
-The fakes need two things. *Answers*: `fake_tool.py`, `FAKE` in `project_verify.py` and `fake_outputs` in `tests/cli/main.odin` write for `compile --out` a compiled module with `init`, `step` and `safe`, for `verify --out` `{"status": "ok", "exploredStates": 4}` or what the case says, and answer `--version` with `0.35.0` and `veil status` with 0.
+The fakes need two things. *Answers*: `fake_tool.py`, `FAKE` in `project_verify.py` and `fake_outputs` in `tests/cli/main.odin` write for `compile --out` a compiled module with `init`, `step` and `safe`, for `typecheck --out` the original declarations, and for `verify --out` `{"status": "ok", "exploredStates": 4}` or what the case says, and answer `--version` with `0.35.1` and `veil status` with 0.
 *Configuration*: Veil's children get a new environment, so `FAKE_LOG` and `FAKE_CFG` of the Python fakes and `RAVEN_FAKE_*` of `tests/cli/main.odin` do not reach them, and Raven must not pass them on. The fixture is a ready `RAVEN_VEIL_HOME` (`.raven-ready`, `veil/elan/bin/elan`, an empty `quint_checkers`, a lock file) in a directory without white space, with a file `fake.json` in the installation directory that holds these values under their own names; a fake whose log variable is not set reads it below `QUINT_HOME`. Without that `fake-quint`, a link to the test program itself, would run the whole test again.
 
 ## 14. Documentation
