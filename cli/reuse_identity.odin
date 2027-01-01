@@ -30,6 +30,8 @@ raven_source_files :: proc() -> []support.File {
 	// tests/reuse_identity.py audits the manifest against Odin's dependency export.
 	singles := [?]support.File{
 		{"cli/alloc.odin", #load("alloc.odin")},
+		{"cli/apple_tools.odin", #load("apple_tools.odin")},
+		{"cli/apple_tools_test.odin", #load("apple_tools_test.odin")},
 		{"cli/audit.odin", #load("audit.odin")},
 		{"cli/audit_program.odin", #load("audit_program.odin")},
 		{"cli/audit_results.odin", #load("audit_results.odin")},

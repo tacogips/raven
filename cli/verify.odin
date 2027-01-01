@@ -429,7 +429,7 @@ cmd_verify :: proc(args: []string) -> int {
 		if env_code := verify_environment(project.plan); env_code != 0 {return env_code}
 		attempt: Attempt
 		out, _ := find_output(&attempt, ".")
-		state := make_verify_reuse(project.plan, out, fresh)
+		state := make_verify_reuse(project.plan, out, fresh, read_only = true)
 		reuse_list(&state, project.config.replays)
 		print_note(project.plan)
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}

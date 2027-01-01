@@ -56,6 +56,19 @@ odin_build_environment :: proc(clang: string, allocator: mem.Allocator) -> []str
 	return env[:]
 }
 
+// lifetime: apple and the returned environment belong to the command arena.
+odin_program_environment :: proc(apple: ^Apple_Tools, clang: Reuse_Tool_Info, allocator: mem.Allocator) -> []string {
+	env := odin_build_environment(clang.path, allocator)
+	if !apple.ok {return env}
+	extra, err := apple_env(apple^, allocator)
+	if err == nil {
+		merged, merge_err := env_merge(env, extra, nil)
+		if merge_err == nil {return merged}
+	}
+	apple.ok = false
+	return odin_build_environment("/usr/bin/clang" if clang.real else clang.path, allocator)
+}
+
 odin_text_flag :: proc(flag: string, has_value: bool) -> bool {
 	if has_value {
 		switch flag {

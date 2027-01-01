@@ -21,7 +21,7 @@ Reuse_Choice :: struct {
 Reuse_Tool :: enum {Odin, C, Lean, Quint, Evaluator, Veil, Clang}
 
 Reuse_Tool_Info :: struct {
-	loaded: bool,
+	loaded, apple, real: bool,
 	path, invocation, version, root, sdk, problem: string,
 	veil: Veil_Settings,
 }
@@ -37,6 +37,7 @@ Verify_Reuse :: struct {
 	environment, odin_env: []string,
 	trusted_runtime: []rule.Digest,
 	tools: [Reuse_Tool]Reuse_Tool_Info,
+	apple: Apple_Tools,
 	cache: reuse.Cache,
 	choices: []Reuse_Choice,
 	run_parts, restore: []bool,
@@ -44,7 +45,8 @@ Verify_Reuse :: struct {
 
 reuse_query :: proc(path: string, args: ..string) -> (string, bool) {
 	if path == "" {return "", false}
-	command := make([]string, len(args)+1)
+	command, alloc_err := make([]string, len(args)+1)
+	if alloc_err != nil {return "", false}
 	command[0] = path
 	copy(command[1:], args)
 	state, stdout, _, err := os.process_exec(os.Process_Desc{command = command}, context.allocator)
@@ -83,6 +85,22 @@ reuse_tool_info :: proc(state: ^Verify_Reuse, tool: Reuse_Tool) -> Reuse_Tool_In
 				info.invocation = info.path
 			}
 		}
+		if (tool == .C || tool == .Clang) && apple_tools(&state.apple, state.allocator) {
+			info.apple = true
+			if (tool == .C && apple_path_tool("cc", "/usr/bin/cc") == "/usr/bin/cc") ||
+			   (tool == .Clang && state.apple.shim_clang) {
+				info.invocation = "/usr/bin/clang" if tool == .Clang else "/usr/bin/cc"
+				info.path = state.apple.clang
+				info.real = true
+			} else if tool == .Clang {
+				compiler, valid := apple_compiler_arg(info.path, state.allocator)
+				state.apple.compiler = compiler
+				if !valid {state.apple.ok = false}
+				if override := os.get_env_alloc("ODIN_CLANG_PATH", state.allocator); override != "" {
+					info.invocation = absolute(override)
+				}
+			}
+		}
 		version_flag := "version" if tool == .Odin else "--version"
 		version, version_ok := reuse_query(info.path, version_flag)
 		if !version_ok {info.problem = fmt.aprintf("cannot identify %s", name)}
@@ -93,7 +111,7 @@ reuse_tool_info :: proc(state: ^Verify_Reuse, tool: Reuse_Tool) -> Reuse_Tool_In
 			if !root_ok || !is_absolute(info.root) {info.problem = "cannot identify Odin root"}
 		}
 		when ODIN_OS == .Darwin {
-			if (tool == .C || tool == .Clang) && info.problem == "" {
+			if (tool == .C || tool == .Clang) && !info.apple && info.problem == "" {
 				xcrun, _ := resolve_real_tool("xcrun")
 				sdk, sdk_ok := reuse_query(xcrun, "--show-sdk-path")
 				info.sdk = sdk
@@ -121,12 +139,20 @@ reuse_add_tool :: proc(state: ^Verify_Reuse, c: ^reuse.Capture, tool: Reuse_Tool
 	if info.problem != "" {reuse.give_up(c, info.problem); return}
 	switch tool {
 	case .Odin, .C, .Lean, .Quint, .Clang:
-		reuse.add_required_file(c, info.path, tool = true)
+		if !info.real {reuse.add_required_file(c, info.path, tool = true)}
 		if info.invocation != "" && info.invocation != info.path {
 			reuse.add_required_file(c, info.invocation, tool = true)
 		}
 		reuse.add_value(c, fmt.aprintf("version.%v", tool), info.version)
-		if tool == .C || tool == .Clang {reuse.add_value(c, "sdk", info.sdk)}
+		if tool == .C || tool == .Clang {
+			sdk := info.sdk
+			if info.apple {
+				sdk = apple_key(&state.apple, c.allocator)
+				if sdk == "" {reuse.give_up(c, "cannot identify Darwin SDK"); return}
+				if tool == .Clang {reuse.add_value(c, "odin-clang", state.apple.compiler)}
+			}
+			reuse.add_value(c, "sdk", sdk)
+		}
 		if tool == .Odin {
 			reuse.add_tree(c, join_path(info.root, "core"), tool = true)
 			reuse.add_tree(c, join_path(info.root, "base"), tool = true)
@@ -341,6 +367,7 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 		case .Build:
 			runtime = part_odin_inputs(state, &c, part)
 			reuse_add_tool(state, &c, .C)
+			if state.apple.ok {reuse_add_tool(state, &c, .Clang)}
 		case .Model:
 			reuse.add_quint(&c, part.path)
 			reuse_add_tool(state, &c, .Quint)
@@ -395,7 +422,7 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 	return Reuse_Choice{before = before, reason = c.reason, odin_runtime = runtime, inputs = inputs}
 }
 
-make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify_Reuse {
+make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool, read_only := false) -> Verify_Reuse {
 	cache, cache_err := reuse.cache_make(context.allocator)
 	state := Verify_Reuse{
 		plan = plan,
@@ -406,6 +433,13 @@ make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool) -> Verify
 		restore = make([]bool, len(plan.parts)),
 		odin_env = split_flags(os.get_env_alloc("RAVEN_ODIN_FLAGS", context.allocator)),
 		lean_path = os.get_env_alloc("LEAN_PATH", context.allocator),
+	}
+	when ODIN_OS == .Darwin {
+		state.apple.read_only = read_only
+		state.apple.off = apple_names_target(state.odin_env)
+		for part in plan.parts {
+			if part.kind == .Build && apple_names_target(part.flags) {state.apple.off = true}
+		}
 	}
 	state.root, _ = os.get_working_directory(context.allocator)
 	state.cache.project_root = state.root

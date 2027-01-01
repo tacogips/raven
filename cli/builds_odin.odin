@@ -156,11 +156,12 @@ odin_program_error :: proc(s: reuse.Program_Store, err: reuse.Program_Error, use
 acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, compiler: string) -> (reuse.Program, int) {
 	allocator := context.allocator
 	state := Verify_Reuse{allocator = allocator, system = verify_system()}
+	state.apple.off = apple_names_target(opts.flags[:])
 	state.root, _ = os.get_working_directory(allocator)
 	state.raven_source = raven_source_identity()
 	odin := reuse_tool_info(&state, .Odin)
 	clang := reuse_tool_info(&state, .Clang)
-	env := odin_build_environment(clang.path, allocator)
+	env := odin_program_environment(&state.apple, clang, allocator)
 	variables := Odin_Link_Environment{library_path = os.get_env_alloc("LIBRARY_PATH", allocator)}
 	when ODIN_OS == .Linux {
 		variables.search, variables.search_ok = reuse_query(clang.path, "-print-search-dirs")
@@ -219,6 +220,9 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 	if work_err != .None {return {}, odin_program_error(s, work_err)}
 	defer reuse.work_discard(&work)
 	runner_path := join_path(odin.root, "core/testing/runner.odin")
+	if clang.apple && !apple_current(&state.apple) {
+		env = odin_build_environment("/usr/bin/clang" if clang.real else clang.path, allocator)
+	}
 	if code := odin_compile(compiler, opts, work, runner, runner_path, env, opts.slots); code != 0 {return {}, code}
 	record: rule.Record
 	reason := before.reason if before.reason != "" else "out of memory capturing inputs"
@@ -229,7 +233,7 @@ acquire_odin_program :: proc(s: reuse.Program_Store, opts: Odin_Build, name, com
 			state.tools[.Clang] = {}
 			after_odin := reuse_tool_info(&state, .Odin)
 			after_clang := reuse_tool_info(&state, .Clang)
-			after_env := odin_build_environment(after_clang.path, allocator)
+			after_env := odin_program_environment(&state.apple, after_clang, allocator)
 			when ODIN_OS == .Linux {
 				variables.search, variables.search_ok = reuse_query(after_clang.path, "-print-search-dirs")
 			}

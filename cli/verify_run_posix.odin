@@ -176,6 +176,17 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 		}
 		defer delete(extra)
 		append(&extra, ..step.env)
+		if r.plan.parts[p.part].kind == .Build && apple_current(&r.reuse_state.apple) {
+			apple_extra, err := apple_env(r.reuse_state.apple, context.allocator)
+			if err != nil {
+				r.reuse_state.apple.ok = false
+			} else if _, push_err := append(&extra, ..apple_extra); push_err != nil {
+				os.close(null_in)
+				os.close(log)
+				append_log(p.log, "cannot allocate child environment\n")
+				return true, EXIT_FAILURE
+			}
+		}
 		slot_path := ""
 		if p.borrowed_slot {
 			slot_path = r.slots.inherited
