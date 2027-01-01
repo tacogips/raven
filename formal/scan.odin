@@ -302,7 +302,7 @@ scan_lean :: proc(text: string, allocator: mem.Allocator) -> (file: Lean_File, e
 				attr_depth -= 1
 			}
 		}
-		if is_word(t, "theorem") {file.theorem = true}
+		if is_word(t, "theorem") || is_word(t, "lemma") {file.theorem = true}
 		if is_word(t, "namespace") && file.namespace == "" && i + 1 < len(list) {
 			// A dotted name is one word followed by dots and words without blanks.
 			end := list[i + 1].start + len(list[i + 1].text)

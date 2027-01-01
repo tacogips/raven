@@ -81,3 +81,15 @@ uncommitted edits or evidence.
   to remove managed links while keeping the output.
 
 Inside `raven builds run`, Quint simulation traces remain available until the outer command exits and are removed on success. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain the run, or `RAVEN_QUINT_KEEP_ALL=1` to retain simulation traces separately. Standalone simulations retain their traces.
+
+## Share a test program across packages
+
+Put `tests.roots` and `tests.programs.NAME.flags` in `raven.json`. A program
+can name one `main` package. Put excluded packages in `tests.apart` with a
+reason. Use `raven builds tests --list` to inspect membership, then run
+`raven builds tests [NAME...]` before the checks. Each matching
+`raven builds odin test` still starts one process and runs its package's
+tests. A missing or stale shared program falls back to the small build.
+`RAVEN_SHARED_TESTS=off` forces small builds. `require` reports a missing
+shared program for an eligible request. Test commands in an opted-in
+project require the runner to report completion of the selected tests.

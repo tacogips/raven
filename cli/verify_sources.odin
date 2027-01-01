@@ -12,6 +12,7 @@ import q "../quint-odin"
 SUPPORT_MARK :: "quint-odin/.raven-support"
 
 Outside :: struct {
+	dots: bool,
 	list:    [dynamic]formal.Finding,
 	dot_top: map[string]bool, // top dot directories that hold formal files
 }
@@ -55,12 +56,20 @@ apalache_path :: proc(path: string) -> bool {
 // Adds a regular file of the project to the candidates, or the reason it is none.
 candidate :: proc(path: string, files: ^[dynamic]string, outside: ^Outside) -> int {
 	if apalache_path(path) {return 0}
+	if outside.dots {
+		rest := path
+		for component in strings.split_iterator(&rest, "/") {
+			if component == ".git" || component == ".raven" {return 0}
+		}
+	}
 	if top, dot := dot_directory(path); dot {
 		if top == ".git" || top == ".raven" || strings.has_suffix(top, "/.raven") || strings.has_suffix(top, "/.git") {return 0}
-		if formal_name(path) {outside.dot_top[top] = true}
-		return 0
+		if !outside.dots {
+			if formal_name(path) {outside.dot_top[top] = true}
+			return 0
+		}
 	}
-	if strings.has_prefix(basename(path), ".") {return 0}
+	if !outside.dots && strings.has_prefix(basename(path), ".") {return 0}
 	info, errno := stat_entry(path, true)
 	if errno != 0 {
 		if is_missing_errno(errno) {return 0}
@@ -117,7 +126,7 @@ walk_project :: proc(dir: string, files: ^[dynamic]string, outside: ^Outside) ->
 		rel := join_path(dir, info.name)
 		if info.type == .Directory {
 			if info.name == ".git" || info.name == ".raven" || info.name == "_apalache-out" {continue}
-			if !strings.has_prefix(info.name, ".") && path_lexists(join_path(rel, ".git")) {
+			if (outside.dots || !strings.has_prefix(info.name, ".")) && path_lexists(join_path(rel, ".git")) {
 				nested_checkout(outside, rel)
 				continue
 			}

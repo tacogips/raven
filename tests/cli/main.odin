@@ -332,7 +332,7 @@ test_dispatch :: proc() {
 
 	// Root help names every builds action and separates home from path.
 	r = exec({tool("raven"), "--help"})
-	for needle in ([]string{"raven home", "raven builds path", "raven builds prepare", "raven builds migrate", "raven builds run --"}) {
+	for needle in ([]string{"raven home", "raven builds path", "raven builds prepare", "raven builds migrate", "raven builds run --", "raven builds odin", "raven builds tests", "raven formal places|require"}) {
 		check_contains(r.out, needle, "root help lists builds commands")
 	}
 	// Group help: both spellings identical, stdout only, status 0.
@@ -345,6 +345,8 @@ test_dispatch :: proc() {
 	check_contains(flag.out, "migrate", "builds help lists migrate")
 	check_contains(flag.out, "unlink", "builds help lists unlink")
 	check_contains(flag.out, "run -- PROGRAM", "builds help lists run")
+	check_contains(flag.out, "raven builds odin build|test PACKAGE", "builds help lists odin")
+	check_contains(flag.out, "raven builds tests [--list] [NAME...]", "builds help lists tests")
 	check_contains(flag.out, `output="$(raven home)"`, "builds help quotes home capture")
 	check_contains(flag.out, `target="$(raven builds path)"`, "builds help quotes path capture")
 	check_contains(flag.out, "one managed foreground child", "builds help explains child")
@@ -364,7 +366,7 @@ test_dispatch :: proc() {
 		append(&argv, ..bad)
 		r = exec(argv[:])
 		check(r.code == 2 && r.out == "", fmt.tprintf("builds usage error %v exits 2 with empty stdout", bad))
-		check_contains(r.err, "path, prepare, migrate, unlink, run or odin", fmt.tprintf("builds usage error %v lists actions", bad))
+		check_contains(r.err, "path, prepare, migrate, unlink, run, odin or tests", fmt.tprintf("builds usage error %v lists actions", bad))
 		check_contains(r.err, "raven builds --help", fmt.tprintf("builds usage error %v points to help", bad))
 	}
 	run_bad := [][]string{{"builds", "run"}, {"builds", "run", "--"}, {"builds", "run", "--bogus"}, {"builds", "run", "--help", "--", "marker"}, {"builds", "run", "--help", "extra"}, {"builds", "run", "--", ""}}
@@ -375,6 +377,25 @@ test_dispatch :: proc() {
 		r = exec(argv[:])
 		check(r.code == 2 && r.out == "", fmt.tprintf("run usage error %v exits 2 with empty stdout", bad))
 		check_contains(r.err, "expected raven builds run -- PROGRAM", fmt.tprintf("run usage error %v keeps run syntax", bad))
+	}
+
+	tests_help := exec({tool("raven"), "builds", "tests", "--help"})
+	check(tests_help.code == 0 && tests_help.err == "", "builds tests --help succeeds on stdout")
+	check_contains(tests_help.out, "raven builds tests [--list] [NAME...]", "builds tests help shows syntax")
+	r = exec({tool("raven"), "builds", "tests", "--bogus"})
+	check(r.code == 2 && r.out == "", "builds tests usage error exits 2 with empty stdout")
+	check_contains(r.err, "raven builds tests [--list] [NAME...]", "builds tests usage error keeps its syntax")
+	formal_help := exec({tool("raven"), "formal", "--help"})
+	check(formal_help.code == 0 && formal_help.err == "", "formal --help succeeds on stdout")
+	check_contains(formal_help.out, "raven formal places [--json]", "formal help lists places")
+	check_contains(formal_help.out, "raven formal require [--planned]", "formal help lists require")
+	for bad in ([][]string{{"formal"}, {"formal", "bogus"}, {"formal", "places", "--bogus"}, {"formal", "require"}}) {
+		argv := make([dynamic]string)
+		append(&argv, tool("raven"))
+		append(&argv, ..bad)
+		r = exec(argv[:])
+		check(r.code == 2 && r.out == "", fmt.tprintf("formal usage error %v exits 2 with empty stdout", bad))
+		check_contains(r.err, "raven formal places [--json]", fmt.tprintf("formal usage error %v shows syntax", bad))
 	}
 
 	for t in ([]string{"ir", "lean", "quint"}) {

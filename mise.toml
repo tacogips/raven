@@ -51,7 +51,7 @@ depends = [
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:store-race", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
   "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
-  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary",
+  "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary", "test:one-owner",
 ]
 
 [tasks."test:controls"]
@@ -480,3 +480,8 @@ run = "python -B tests/java_free.py python -B tests/reuse_inputs.py"
 depends = ["test:prepare", "test:formal-unit", "test:reuse-unit", "test:cli-unit"]
 description = "Shared pass models and native replay, key facts, local rules, products, lock, pruning bound and mutants"
 run = "python -B tests/java_free.py python -B tests/shared_passes.py"
+
+[tasks."test:one-owner"]
+depends = ["test:prepare", "test:formal-unit", "test:reuse-unit", "test:cli-unit"]
+description = "Shared test programs, places that start Quint or Lean, required coverage, and mutants"
+run = "python -B tests/java_free.py python -B tests/one_owner.py"

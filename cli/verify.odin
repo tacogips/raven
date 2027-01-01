@@ -148,6 +148,7 @@ read_selection :: proc(operands: []string, refuse_options: bool) -> ([dynamic]st
 }
 
 Project :: struct {
+	sources: []formal.Source,
 	plan:    formal.Plan,
 	outside: []formal.Finding,
 	config:  formal.Config,
@@ -174,7 +175,7 @@ load_project :: proc(selection: []string) -> (project: Project, code: int) {
 		}
 		if keep {append(&kept, f)}
 	}
-	return Project{plan = plan, outside = kept[:], config = config}, 0
+	return Project{sources = sources, plan = plan, outside = kept[:], config = config}, 0
 }
 
 listed_count :: proc(plan: formal.Plan) -> (n: int) {

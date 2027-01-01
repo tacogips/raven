@@ -284,6 +284,10 @@ read_verify_config :: proc() -> (config: formal.Config, found: bool, code: int) 
 			version = true
 			n, ok := member.value.(q.Json_Int)
 			if !ok || string(n) != "1" {complain(&r, key, "only version 1 is known")}
+		case "tests":
+			config.tests = tests_config(&r, member.value)
+		case "outside":
+			config.outside = outside_config(&r, member.value)
 		case "time":
 			config.time = time_config(&r, member.value)
 		case "odin_flags":
@@ -378,4 +382,120 @@ read_verify_config :: proc() -> (config: formal.Config, found: bool, code: int) 
 	config.lean_roots, config.bindings = lean_roots[:], bindings[:]
 	config.skip, config.extractions = skips[:], extractions[:]
 	return config, true, 0
+}
+
+// lifetime: the command owns r and the parsed JSON through discovery.
+@(private = "file")
+tests_config :: proc(r: ^Reader, value: q.Json_Value) -> formal.Tests_Config {
+	tests := formal.Tests_Config{set = true}
+	roots := make([dynamic]string)
+	programs := make([dynamic]formal.Test_Program)
+	apart := make([dynamic]formal.Path_Pair)
+	for member in object_of(r, "tests", value) {
+		switch member.key {
+		case "roots":
+			for name in strings_of(r, "tests.roots", member.value) {
+				root := "." if name == "." else path_of(r, "tests.roots", name, .Directory)
+				if _, err := append(&roots, root); err != nil {out_of_memory()}
+			}
+		case "programs":
+			for entry in object_of(r, "tests.programs", member.value) {
+				at := fmt.aprintf("tests.programs.%s", entry.key)
+				program := formal.Test_Program{name = entry.key}
+				if entry.key == "" || strings.has_prefix(entry.key, "-") {complain(r, at, "expected a program name")}
+				for option in object_of(r, at, entry.value) {
+					switch option.key {
+					case "flags":
+						program.flags = strings_of(r, at, option.value)
+						for flag in program.flags {
+							if !formal.test_program_flag_allowed(flag) || strings.has_prefix(flag, "-collection:raven_tests=") {
+								complain(r, at, fmt.aprintf("unsupported program flag %q", flag))
+							}
+						}
+					case "main":
+						name := string_of(r, at, option.value)
+						program.main = "." if name == "." else path_of(r, at, name, .Directory)
+					case:
+						complain(r, at, fmt.aprintf("unknown key %q", option.key))
+					}
+				}
+				if _, err := append(&programs, program); err != nil {out_of_memory()}
+			}
+		case "apart":
+			for entry in object_of(r, "tests.apart", member.value) {
+				at := fmt.aprintf("tests.apart.%s", entry.key)
+				reason := string_of(r, at, entry.value)
+				if strings.trim_space(reason) == "" {complain(r, at, "needs a non-blank reason")}
+				path := "." if entry.key == "." else path_of(r, at, entry.key, .Directory)
+				if _, err := append(&apart, formal.Path_Pair{path, reason}); err != nil {out_of_memory()}
+			}
+		case:
+			complain(r, "tests", fmt.aprintf("unknown key %q", member.key))
+		}
+	}
+	if len(roots) == 0 {complain(r, "tests.roots", "expected at least one root")}
+	if len(programs) == 0 {complain(r, "tests.programs", "expected at least one program")}
+	tests.roots, tests.programs, tests.apart = roots[:], programs[:], apart[:]
+	return tests
+}
+
+// lifetime: the command owns r and the parsed JSON through inventory.
+@(private = "file")
+outside_config :: proc(r: ^Reader, value: q.Json_Value) -> formal.Outside_Config {
+	config: formal.Outside_Config
+	places := make([dynamic]formal.Declared_Place)
+	for member in object_of(r, "outside", value) {
+		switch member.key {
+		case "starters":
+			config.starters = strings_of(r, "outside.starters", member.value)
+			for &name in config.starters {
+				name = strings.trim_prefix(name, "./")
+				if name == "" {complain(r, "outside.starters", "expected non-empty starters")}
+			}
+		case "places":
+			for entry in object_of(r, "outside.places", member.value) {
+				at := fmt.aprintf("outside.places.%s", entry.key)
+				place := formal.Declared_Place{key = entry.key}
+				// A deleted file is a stale declaration, so do not require its existence.
+				if entry.key == "" {complain(r, at, "expected a place key")}
+				for field in object_of(r, at, entry.value) {
+					switch field.key {
+					case "count": place.count = positive_of(r, at, field.value)
+					case "why": place.why = string_of(r, at, field.value)
+					case "reason":
+						switch string_of(r, at, field.value) {
+						case "tamper": place.reason = .Tamper
+						case "coverage": place.reason = .Coverage
+						case "control": place.reason = .Control
+						case "release": place.reason = .Release
+						}
+					case: complain(r, at, fmt.aprintf("unknown key %q", field.key))
+					}
+				}
+				if place.count == 0 {complain(r, at, "needs a positive count")}
+				if place.reason == .Invalid {complain(r, at, "reason must be tamper, coverage, control, or release")}
+				if strings.trim_space(place.why) == "" {complain(r, at, "needs a non-blank why")}
+				if _, err := append(&places, place); err != nil {out_of_memory()}
+			}
+		case: complain(r, "outside", fmt.aprintf("unknown key %q", member.key))
+		}
+	}
+	config.places = places[:]
+	return config
+}
+
+// The test entry point can still use its local program during a partial configuration edit.
+read_tests_config :: proc() -> (tests: formal.Tests_Config, problem: string) {
+	if !path_lexists(CONFIG_FILE) {return}
+	if !os.is_file(CONFIG_FILE) {return {}, "raven.json is not a regular file"}
+	data, read_err := os.read_entire_file(CONFIG_FILE, context.allocator)
+	if read_err != nil {return {}, fmt.aprintf("cannot read %s: %v", CONFIG_FILE, read_err)}
+	value, json_err := q.json_parse(data, context.allocator)
+	if fault, failed := json_err.?; failed {return {}, fmt.aprintf("%s: %s at byte %d", CONFIG_FILE, fault.detail, fault.offset)}
+	r := Reader{errors = make([dynamic]string)}
+	for member in object_of(&r, "top level", value) {
+		if member.key == "tests" {tests = tests_config(&r, member.value)}
+	}
+	if len(r.errors) > 0 {return tests, strings.join(r.errors[:], "\n")}
+	return
 }

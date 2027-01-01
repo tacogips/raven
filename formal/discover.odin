@@ -76,6 +76,8 @@ Model_Entry :: struct {
 }
 
 Config :: struct {
+	tests: Tests_Config,
+	outside: Outside_Config,
 	time:        Budget,
 	odin_flags:  []string,
 	models:      []Model_Entry,
