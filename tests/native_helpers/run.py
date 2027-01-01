@@ -265,6 +265,9 @@ def parallel(function, items):
         return list(pool.map(function, items))
 
 
+COUNTS = re.compile(r"\((\d+) declarations(?:, (\d+) theorems)?")
+
+
 def compare(item: dict, reference: dict, actual: dict) -> str | None:
     expected = reference
     if item["expect"] is not None:
@@ -280,6 +283,13 @@ def compare(item: dict, reference: dict, actual: dict) -> str | None:
         # N9: the same probe fails with the decided directory in its diagnostic.
         expected = {**expected, "stderr": expected["stderr"].replace(
             ".raven/shrink.<R>/", "<W>/p/.raven/shrink.<R>/")}
+    if item["id"].startswith("real-lean/") and COUNTS.search(expected["stdout"]):
+        # These are Raven's own proof files, which grow. The counting itself is compared exactly on the fixed files of
+        # the other cases, so here the two numbers may change and everything else must match.
+        found = COUNTS.search(actual["stdout"])
+        if found is None or int(found[1]) < max(1, int(found[2] or 0)):
+            return f"  no plausible counts: {actual['stdout'][:300]!r}"
+        expected, actual = ({**side, "stdout": COUNTS.sub("(<counts>", side["stdout"])} for side in (expected, actual))
     if actual == expected:
         return None
     lines = [f"  {key}:\n    expected {json.dumps(expected[key])[:1500]}\n    actual   {json.dumps(actual[key])[:1500]}"
