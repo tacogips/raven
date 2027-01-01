@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import regex_common "core:text/regex/common"
 import "../support"
 
 when ODIN_OS == .Darwin {
@@ -231,6 +232,7 @@ raven_source_files :: proc() -> []support.File {
 		#config(POSIX_FD_SETSIZE, 256 when ODIN_OS == .NetBSD else 1024),
 		#config(ODIN_CRYPTO_COMPACT, false),
 		compress.COMPRESS_OUTPUT_ALLOCATE_MAX, compress.COMPRESS_MEMORY_MAX, deflate.SMALL_INPUT_OPTIMIZATION,
+		regex_common.MAX_CAPTURE_GROUPS, regex_common.ODIN_DEBUG_REGEX,
 	})
 	if _, err := append(&files,
 		support.File{"@compiler/options", transmute([]byte)options},
