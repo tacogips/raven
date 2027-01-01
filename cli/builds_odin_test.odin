@@ -1,10 +1,11 @@
 package main
 
+@(require) import "base:runtime"
 import "core:os"
 @(require) import "core:strconv"
 import "core:strings"
 @(require) import "core:sys/posix"
-import "core:time"
+@(require) import "core:time"
 import "core:testing"
 
 @(test)
@@ -51,11 +52,12 @@ when ODIN_TEST && (ODIN_OS == .Darwin || ODIN_OS == .Linux) {
 
 	// Intercept only the fixture invocation, before the Odin test runner parses argv.
 	@(init, private = "file")
-	supervisor_fixture_init :: proc() {
+	supervisor_fixture_init :: proc "contextless" () {
 		args := os.args
 		if len(args) < 2 || args[1] != SUPERVISOR_FIXTURE_ARG {return}
 		if len(args) < 4 {posix._exit(SUPERVISOR_FIXTURE_SETUP_ERROR)}
 
+		context = runtime.default_context()
 		PREFIX :: "-complete:"
 		completion := args[len(args)-1]
 		if !strings.has_prefix(completion, PREFIX) {posix._exit(SUPERVISOR_FIXTURE_SETUP_ERROR)}
@@ -67,8 +69,9 @@ when ODIN_TEST && (ODIN_OS == .Darwin || ODIN_OS == .Linux) {
 		if !ok || n < 3 || n > u64(max(i32)) {posix._exit(SUPERVISOR_FIXTURE_SETUP_ERROR)}
 		writer := posix.FD(n)
 		flags := posix.fcntl(writer, .GETFL)
-		access := posix.O_Flags(flags) & posix.O_ACCMODE
-		if flags == -1 || (access != {.WRONLY} && access != {.RDWR}) {
+		if flags == -1 {posix._exit(SUPERVISOR_FIXTURE_SETUP_ERROR)}
+		access := transmute(posix.O_Flags)flags & posix.O_ACCMODE
+		if access != {.WRONLY} && access != {.RDWR} {
 			posix._exit(SUPERVISOR_FIXTURE_SETUP_ERROR)
 		}
 
