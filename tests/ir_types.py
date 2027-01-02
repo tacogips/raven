@@ -308,6 +308,7 @@ def verify_allocation():
     stage = OUT / "allocation-check"
     source = stage / "tests/ir_allocation"
     shutil.copytree(ROOT / "tests/ir_allocation", source)
+    shutil.copytree(ROOT / "tests/ir_concurrency", stage / "tests/ir_concurrency")
     shutil.copytree(ROOT / "ir", stage / "ir", ignore=shutil.ignore_patterns("*_test.odin", "adv_tests", "cmd"))
     hooks = stage / "ir/alloc_gate.odin"
     hooks.write_text(hooks.read_text().replace("when ODIN_TEST", "when true"))

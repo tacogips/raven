@@ -57,7 +57,7 @@ sha256_hex :: proc(s: string, allocator := context.allocator) -> string {
     return hex_string(sum[:], allocator)
 }
 
-@(private = "file")
+@(private)
 Q :: struct {
     m:        ^Module,
     b:        strings.Builder, // body of the current definition
@@ -212,7 +212,7 @@ is_reserved :: proc(s: string) -> bool {
 }
 
 // Value level identifier: lower-case words stay, collisions get the `u_` prefix.
-@(private = "file")
+@(private)
 qval :: proc(name: string) -> string {
     if is_reserved(name) || is_helper_name(name) || is_temp_name(name) || name[0] == '_' || name[0] == 'l' && is_local_name(name) {
         return strings.concatenate({"u_", name})
@@ -279,6 +279,11 @@ is_simple :: proc(s: string) -> bool {
 @(private = "file")
 q_diag :: proc(q: ^Q, code: Diag_Code, span: Source_Span, format: string, args: ..any) {
     append(&q.diags, Diagnostic{code, span, fmt.aprintf(format, ..args)})
+}
+
+@(private)
+schedule_quint_line :: proc(q: ^Q, format: string, args: ..any) {
+    w(q, format, ..args)
 }
 
 @(private = "file")
@@ -1881,7 +1886,7 @@ order_units :: proc(m: ^Module) -> [][]^Proc_Decl {
     return out[:]
 }
 
-@(private = "file")
+@(private)
 claim :: proc(q: ^Q, name, what: string, span: Source_Span) {
     if prev, dup := q.taken[name]; dup {
         q_diag(q, .E_DUPLICATE_DECL, span, "the Quint name %s is produced by both %s and %s", name, prev, what)
@@ -2092,6 +2097,9 @@ quint_extraction :: proc(m: ^Module, opts: Quint_Options) -> (text: string, diag
         } else {
             emit_proc(q, unit[0], -1)
         }
+    }
+    if m.schedule.present {
+        emit_schedule_quint(q)
     }
     proc_text := strings.to_string(q.b)
     if len(q.diags) > 0 {

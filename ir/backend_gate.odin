@@ -53,7 +53,7 @@ module_is_advanced :: proc(m: ^Module) -> bool {
 
 // Not ok: the question could not be answered, and a generator must not pick a fragment.
 probe_advanced :: proc(m: ^Module) -> (advanced, ok: bool) {
-    if m.linked || m.value_extensions || m.word_bits != 0 || m.target_os != "" || m.target_arch != "" {
+    if m.linked || m.schedule.present || m.value_extensions || m.word_bits != 0 || m.target_os != "" || m.target_arch != "" {
         return true, true
     }
     for &p in m.procs {

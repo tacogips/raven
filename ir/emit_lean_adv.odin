@@ -14,7 +14,7 @@ Ctx_Kind :: enum u8 {
     Post, // the post statements of a loop
 }
 
-@(private = "file")
+@(private)
 LA :: struct {
     m:          ^Module,
     ns:         string,
@@ -48,6 +48,11 @@ LA :: struct {
 @(private = "file")
 la_diag :: proc(q: ^LA, code: Diag_Code, span: Source_Span, format: string, args: ..any) {
     append(&q.diags, Diagnostic{code, span, fmt.aprintf(format, ..args)})
+}
+
+@(private)
+schedule_lean_line :: proc(q: ^LA, format: string, args: ..any) {
+    w(q, format, ..args)
 }
 
 @(private = "file")
@@ -1791,7 +1796,7 @@ la_emit_loop :: proc(q: ^LA, n: For_Loop_Stmt, span: Source_Span) {
 
 // ---------------------------------------------------------------- procedures
 
-@(private = "file")
+@(private)
 la_claim :: proc(q: ^LA, name, what: string, span: Source_Span) {
     if prev, dup := q.taken[name]; dup {
         la_diag(q, .E_DUPLICATE_DECL, span, "the Lean name %s is produced by both %s and %s", name, prev, what)
@@ -2214,6 +2219,9 @@ lean_advanced_extraction :: proc(m: ^Module, opts: Lean_Options) -> (text: strin
         for p in unit {
             la_emit_entry(q, p, &procs)
         }
+    }
+    if m.schedule.present {
+        emit_schedule_lean(q, &procs)
     }
     proc_text := strings.to_string(procs)
     if len(q.diags) > 0 {

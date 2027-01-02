@@ -1,0 +1,138 @@
+package main
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:strconv"
+import "repo:ir"
+import workers "../src"
+
+Operation :: enum { Plain, Lock, Unlock }
+Instruction :: struct {
+    body: proc(^workers.State),
+    operation: Operation,
+    mutex: u8,
+}
+
+INSTRUCTIONS :: $INSTRUCTIONS
+
+native_step :: proc(before: ir.Run_State, tid, pc: u8) -> (ir.Run_State, ir.Step_Status) {
+    counts := $COUNTS
+    if before.m0 > 2 || before.m1 > 2 || before.pc[0] > counts[0] || before.pc[1] > counts[1] ||
+       tid > 1 || pc != before.pc[tid] {
+        return before, .Invalid
+    }
+    if pc == counts[tid] {
+        return before, .Done
+    }
+    table := INSTRUCTIONS
+    instruction := table[tid][pc]
+    state := workers.State{before.x, before.a, before.l0, before.l1, before.m0, before.m1, before.ok0, before.ok1}
+    owner := state.m0 if instruction.mutex == 0 else state.m1
+    switch instruction.operation {
+    case .Plain:
+    case .Lock:
+        if owner == tid+1 do return before, .Double_Lock
+        if owner != 0 do return before, .Blocked
+    case .Unlock:
+        if owner != tid+1 do return before, .Unowned
+    }
+    next := before
+    if instruction.operation == .Lock {
+        if instruction.mutex == 0 && state.m1 == tid+1 do next.seen10 = true
+        if instruction.mutex == 1 && state.m0 == tid+1 do next.seen01 = true
+    }
+    // lifetime: state belongs to this call. The fixture only updates it in place.
+    instruction.body(&state)
+    next.x, next.a, next.l0, next.l1 = state.x, state.a, state.l0, state.l1
+    next.m0, next.m1, next.ok0, next.ok1 = state.m0, state.m1, state.ok0, state.ok1
+    next.pc[tid] += 1
+    return next, .Advanced
+}
+
+print_row :: proc(s: ir.Run_State, status: string, m: ^ir.Module) {
+    complete, deadlock, race, inversion, valid := ir.schedule_flags(m, s)
+    fmt.println(status, s.x, s.a, s.l0, s.l1, s.m0, s.m1, s.ok0, s.ok1, s.pc[0], s.pc[1], s.seen01, s.seen10,
+        complete, deadlock, race, inversion, valid)
+}
+
+read_byte :: proc(s: string) -> u8 {
+    n, ok := strconv.parse_int(s)
+    if !ok || n < 0 || n > 255 do os.exit(2)
+    return u8(n)
+}
+
+Refusal :: struct {
+    backing: mem.Allocator,
+    remaining: int,
+    fired: bool,
+}
+
+refuse_one :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr,
+                  old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+    // lifetime: check_refusals owns the allocator state for the whole attempted call.
+    refusal := (^Refusal)(data)
+    #partial switch mode {
+    case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+        refusal.remaining -= 1
+        if refusal.remaining == 0 {
+            refusal.fired = true
+            return nil, .Out_Of_Memory
+        }
+    }
+    backing := refusal.backing
+    return backing.procedure(backing.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+check_refusals :: proc(m: ^ir.Module, s: ir.Run_State, tid, pc: u8, expected: ir.Run_State,
+                       scratch: ^mem.Dynamic_Arena) -> bool {
+    for nth in 1..=64 {
+        refusal := Refusal{mem.dynamic_arena_allocator(scratch), nth, false}
+        // lifetime: this iteration owns refusal and keeps it alive through schedule_step.
+        result, status, ok := ir.schedule_step(m, s, tid, pc, {refuse_one, &refusal})
+        mem.dynamic_arena_free_all(scratch)
+        if !refusal.fired {
+            return nth > 1 && ok && status == .Advanced && result == expected
+        }
+        if ok || status != .Invalid || result != s {
+            return false
+        }
+    }
+    return false
+}
+
+main :: proc() {
+    if len(os.args) < 14 || len(os.args) % 2 != 0 do os.exit(2)
+    // lifetime: main owns the module and scratch arena through every transition.
+    m := ir.load_path(os.args[1], ir.Options{fragment = .Advanced})
+    defer ir.destroy_module(m)
+    if m == nil || !ir.module_ok(m) || !m.schedule.present do os.exit(2)
+    fields: [12]u8
+    for arg, i in os.args[2:14] do fields[i] = read_byte(arg)
+    s := ir.Run_State{fields[0], fields[1], fields[2], fields[3], fields[4], fields[5],
+        fields[6] != 0, fields[7] != 0, {fields[8], fields[9]}, fields[10] != 0, fields[11] != 0}
+    scratch: mem.Dynamic_Arena
+    mem.dynamic_arena_init(&scratch)
+    defer mem.dynamic_arena_destroy(&scratch)
+    print_row(s, "Init", m)
+    for i := 14; i < len(os.args); i += 2 {
+        tid, pc := read_byte(os.args[i]), read_byte(os.args[i+1])
+        expected, expected_status := native_step(s, tid, pc)
+        next, status, ok := ir.schedule_step(m, s, tid, pc, mem.dynamic_arena_allocator(&scratch))
+        if !ok || next != expected || status != expected_status {
+            fmt.eprintfln("native divergence at step %d: evaluator %v %v %v / compiled %v %v",
+                (i-14)/2, next, status, ok, expected, expected_status)
+            os.exit(1)
+        }
+        if status == .Advanced {
+            failed, refused_status, transported := ir.schedule_step(m, s, tid, pc, {})
+            if transported || refused_status != .Invalid || failed != s do os.exit(3)
+            mem.dynamic_arena_free_all(&scratch)
+            // lifetime: main owns scratch until this check returns.
+            if !check_refusals(m, s, tid, pc, next, &scratch) do os.exit(3)
+        }
+        s = next
+        mem.dynamic_arena_free_all(&scratch)
+        print_row(s, fmt.tprintf("%v", status), m)
+    }
+}

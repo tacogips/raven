@@ -449,6 +449,44 @@ family_sweep :: proc(t: ^testing.T, family: Family) {
 }
 
 @(test)
+ir_refused_schedule_publication :: proc(t: ^testing.T) {
+	nil_t = t
+	sc := Source_Case{
+		name = "bounded schedule",
+		files = {{"workers.odin", #load("../ir_concurrency/counter.odin.txt", string)}},
+		fragment = .Advanced,
+	}
+	// lifetime: this test owns the validated module through both sweeps.
+	m := ir.load_files(sc.files, {fragment = sc.fragment}, context.allocator)
+	defer ir.destroy_module(m)
+	if !testing.expect(t, ir.module_ok(m) && m.schedule.present) {
+		return
+	}
+	before, kept := fixture_clone(dump(m), context.temp_allocator)
+	if !testing.expect(t, kept, "fixture: no copy of the scheduled module") {
+		return
+	}
+	for family in ([4]Family{.Json, .Quint, .Lean, .Obligations}) {
+		extract_sweep(t, m, sc, family, false)
+		extract_sweep(t, m, sc, family, true)
+		testing.expectf(t, dump(m) == before && ir.module_ok(m), "%v: extraction changed the scheduled module", family)
+	}
+
+	initial := ir.Run_State{}
+	refused, refused_status, refused_ok := ir.schedule_step(m, initial, 0, 0, {})
+	testing.expect(t, !refused_ok && refused_status == .Invalid && refused == initial,
+		"a step without scratch must preserve the input state")
+
+	next, status, ok := ir.schedule_step(m, initial, 0, 0, context.temp_allocator)
+	testing.expect(t, ok && status == .Advanced && next == (ir.Run_State{m0 = 1, pc = {1, 0}}),
+		"retry must acquire mutex 0 and advance only worker 0")
+	complete, deadlock, race, inversion, valid := ir.schedule_flags(m, next)
+	testing.expect(t, valid && !complete && !deadlock && !race && !inversion,
+		"worker 0 can read while worker 1 waits")
+	testing.expect(t, dump(m) == before && ir.module_ok(m), "step and flag checks changed the scheduled module")
+}
+
+@(test)
 ir_refused_json_is_not_published :: proc(t: ^testing.T) {family_sweep(t, .Json)}
 @(test)
 ir_refused_lean_is_not_published :: proc(t: ^testing.T) {family_sweep(t, .Lean)}

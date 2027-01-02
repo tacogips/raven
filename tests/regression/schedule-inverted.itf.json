@@ -1,0 +1,5 @@
+{"#meta":{"format":"ITF","source":"inverted schedule source control","status":"violation"},"vars":["current","faulted","op","pc","tid"],"states":[
+{"#meta":{"index":0},"current":{"pc0":{"#bigint":"0"},"pc1":{"#bigint":"0"},"seen01":false,"seen10":false,"st":{"a":{"#bigint":"0"},"l0":{"#bigint":"0"},"l1":{"#bigint":"0"},"m0":{"#bigint":"0"},"m1":{"#bigint":"0"},"ok0":false,"ok1":false,"x":{"#bigint":"0"}}},"faulted":false,"op":"init","pc":{"#bigint":"-1"},"tid":{"#bigint":"-1"}},
+{"#meta":{"index":1},"current":{"pc0":{"#bigint":"0"},"pc1":{"#bigint":"1"},"seen01":false,"seen10":false,"st":{"a":{"#bigint":"0"},"l0":{"#bigint":"0"},"l1":{"#bigint":"0"},"m0":{"#bigint":"0"},"m1":{"#bigint":"2"},"ok0":false,"ok1":false,"x":{"#bigint":"0"}}},"faulted":false,"op":"step","pc":{"#bigint":"0"},"tid":{"#bigint":"1"}},
+{"#meta":{"index":2},"current":{"pc0":{"#bigint":"1"},"pc1":{"#bigint":"1"},"seen01":false,"seen10":false,"st":{"a":{"#bigint":"0"},"l0":{"#bigint":"0"},"l1":{"#bigint":"0"},"m0":{"#bigint":"1"},"m1":{"#bigint":"2"},"ok0":false,"ok1":false,"x":{"#bigint":"0"}}},"faulted":false,"op":"step","pc":{"#bigint":"0"},"tid":{"#bigint":"0"}}
+]}

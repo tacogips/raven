@@ -770,6 +770,7 @@ Package_Origin :: struct {
 }
 
 Module :: struct {
+    schedule:     Schedule,
     origins:      map[string]Package_Origin,
     linked:       bool,
     fragment:     Fragment,

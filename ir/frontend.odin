@@ -66,6 +66,7 @@ Entry :: struct {
     proc_index: int,
     using_params: [dynamic]int,
     defaults:   [dynamic]^Expr, // lifetime: signature lowering keeps the expressions in the module arena
+    thread:     bool,
     checked:    Maybe(bool), // proc attribute: true raven_checked, false raven_wrap
     // stage 12
     gparams:    []Gparam, // Generic_Struct / Generic_Proc: compile-time parameters in declaration order
@@ -107,6 +108,8 @@ Ctx :: struct {
     when_ctx:  bool,
     promotions: map[string]map[string][]Field_Decl, // lifetime: view of field paths owned by load scratch
     pending_when: [dynamic]^ast.When_Stmt, // lifetime: the source AST owns the statements
+    has_threads: bool,
+    has_import: bool,
     advanced:  bool, // Options.fragment == .Advanced
     target: Build_Target,
     // lifetime: graph records and their AST nodes belong to the syntax arena.
@@ -550,6 +553,10 @@ lower_entries :: proc(c: ^Ctx) {
     if m.refused || (m.linked && m.rejected) {
         return
     }
+    check_thread_sources(c)
+    if c.has_threads && !module_ok(m) {
+        return
+    }
     if c.advanced {
         // Procedure and struct instances are appended while other bodies are being lowered; code holds pointers
         // into these arrays, so their storage must never move (instantiate_* fails closed at the capacity).
@@ -613,6 +620,7 @@ lower_entries :: proc(c: ^Ctx) {
     } else if module_ok(m) {
         check_recursion(c)
     }
+    lower_schedule(c)
     if module_ok(m) {
         for msg in validate_module(m) {
             diag(c, .E_INTERNAL, Source_Span{}, "%s", msg)
@@ -631,6 +639,7 @@ collect_decl :: proc(c: ^Ctx, d: ^ast.Stmt, defer_when: bool) {
     case ^ast.Value_Decl:
         collect_value_decl(c, n)
     case ^ast.Import_Decl:
+        c.has_import = true
         if !c.m.linked {
             collect_import(c, n)
         }
@@ -837,6 +846,12 @@ check_attributes :: proc(c: ^Ctx, vd: ^ast.Value_Decl, entry: ^Entry, is_proc: b
                 }
             }
             switch {
+            case name == "raven_thread" && c.advanced:
+                c.has_threads = true
+                if !is_proc || has_value || entry.thread {
+                    diag_node(c, .E_UNSUPPORTED_SYNTAX, elem, "raven_thread requires a unique valueless marker on a procedure")
+                }
+                entry.thread = true
             case name == "private":
                 entry.is_private = true
                 if c.m.linked && has_value {

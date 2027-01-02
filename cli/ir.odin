@@ -324,7 +324,7 @@ cmd_ir :: proc(args: []string) -> int {
 			}
 			append(&argv, "-no-entry-point")
 			append(&argv, ..extra)
-			append(&argv, IR_ATTRIBUTE)
+			append(&argv, IR_ATTRIBUTE + ",raven_thread" if parsed.advanced else IR_ATTRIBUTE)
 			if code := run(argv[:]); code != 0 {
 				return code
 			}

@@ -1,0 +1,27 @@
+package workers
+
+State :: struct { x, a, l0, l1, m0, m1: u8, ok0, ok1: bool }
+
+@(raven_thread)
+t0_0_lock0 :: proc(s: ^State) { s.m0 = 1 }
+
+@(raven_thread)
+t0_1_read :: proc(s: ^State) { s.l0 = s.x }
+
+@(raven_thread, raven_wrap)
+t0_2_write_add :: proc(s: ^State) { s.x = s.l0 + 1 }
+
+@(raven_thread)
+t0_3_unlock0 :: proc(s: ^State) { s.m0 = 0 }
+
+@(raven_thread)
+t1_0_lock0 :: proc(s: ^State) { s.m0 = 2 }
+
+@(raven_thread)
+t1_1_read :: proc(s: ^State) { s.l1 = s.x }
+
+@(raven_thread, raven_wrap)
+t1_2_write_add :: proc(s: ^State) { s.x = s.l1 + 1 }
+
+@(raven_thread)
+t1_3_unlock0 :: proc(s: ^State) { s.m0 = 0 }

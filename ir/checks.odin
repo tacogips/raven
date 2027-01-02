@@ -236,6 +236,8 @@ Obligation_Kind :: enum u8 {
     Live_Access,
     Live_Release,
     No_Leak,
+    Mutex_Free,
+    Mutex_Owned,
 }
 
 Obligation :: struct {
@@ -348,6 +350,9 @@ collect_obligations :: proc(m: ^Module, allocator := context.allocator) -> (obli
         collect_proc_into(&p, &out)
     }
     if refused {
+        return nil, .Out_Of_Memory
+    }
+    if m.schedule.present && !schedule_obligations(m, &out) {
         return nil, .Out_Of_Memory
     }
     // An exact copy: the caller's delete then frees the size that was allocated.

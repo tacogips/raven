@@ -270,6 +270,9 @@ json_build :: proc(m: ^Module, allocator: mem.Allocator) -> strings.Builder {
     }
     j_close(&j, ']')
 
+    if m.schedule.present {
+        schedule_json(&j, m)
+    }
     j_arr_in_key(&j, "diagnostics")
     for d in m.diags {
         j_obj_elem(&j)
@@ -720,4 +723,22 @@ j_expr_body :: proc(j: ^Json, e: ^Expr) {
     }
     j_type(j, "type", e.type)
     j_kv_span(j, e.span)
+}
+
+@(private = "file")
+schedule_json :: proc(j: ^Json, m: ^Module) {
+    j_arr_in_key(j, "schedule")
+    for count, tid in m.schedule.count {
+        for pc in 0..<count {
+            step := m.schedule.steps[tid][pc]
+            j_obj_elem(j)
+            j_kv_int(j, "tid", i128(tid))
+            j_kv_int(j, "pc", i128(pc))
+            j_kv_str(j, "proc", m.procs[step.proc_index].name)
+            j_kv_str(j, "op", fmt.tprintf("%v", step.op))
+            j_kv_int(j, "mutex", i128(step.mutex))
+            j_close(j, '}')
+        }
+    }
+    j_close(j, ']')
 }

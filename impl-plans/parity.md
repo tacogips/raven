@@ -75,3 +75,19 @@ model-only checked overflow. It checked 21 refusal fixtures and caught two
 source mutants. The Rust Quint checks cover six checked-update boundary
 combinations and two directed reachable transitions. The audited Lean proofs
 cover the extracted word successor and checked update.
+
+## Bounded sequentially consistent schedules
+
+| Capability | Evidence |
+|---|---|
+| Scheduler and mutexes | Veil exhausted 19 states for the protected counter and 18 for the consistent lock order. Rust ITF replay exercised both first workers and terminal idle. |
+| Scalar state and atomics | Native Odin, the IR evaluator, Rust Quint and Lean agreed on 26 clean transitions, including wrapping fetch-add, both CAS outcomes, contention and injected misuse. Nine independent Lean theorems passed the axiom audit. |
+| Refusals and compatibility | The focused driver checked 19 malformed sources, the core marker rejection and the Odin compiler gate. The ordinary state-update IR, Quint and Lean snapshots matched. |
+| Allocation failure | Native replay swept scratch refusals on successful transitions. The Odin publication test swept single and persistent refusals during schedule dump, obligation collection and both extractions, then checked a refused step, a successful retry, the scheduler flags and the unchanged module dump. |
+| Source controls | Removing worker 0's lock exposed a conflicting access and a completed counter of 1. Reversing worker 1's lock order exposed both a deadlock and an inversion. Each mutant made its old extractions stale, diverged on a clean native replay, failed its named Lean theorem, and yielded Veil and Rust witnesses. The minimized lost-update and deadlock traces are replayed from `tests/regression`. |
+
+The normal focused run took 42.71 seconds including preparation on Darwin arm64.
+The opt-in controls took 177.54 seconds including preparation. The two
+inverted-order Veil queries took 57.42 and 63.09 seconds. The model covers two
+straight-line workers with up to eight steps each. Dynamic spawning, weak memory,
+arbitrary native threads and general happens-before analysis remain open.
