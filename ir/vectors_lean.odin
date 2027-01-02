@@ -169,7 +169,7 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
     watch := Alloc_Gate{mem.dynamic_arena_allocator(&scratch), &refused}
     temp := Alloc_Gate{context.temp_allocator, &refused}
     context.allocator, context.temp_allocator = gate_allocator(&watch), gate_allocator(&temp)
-    if vec_native != nil && vec_native.unusable {
+    if vec_native != nil && (vec_native.unusable || oracle_has_sites(m)) {
         return "", false
     }
     mark := vec_native_mark(vec_native)

@@ -39,6 +39,7 @@ Package_File :: struct {
     pkg:     ^Package_Node,
     imports: map[string]^Package_Node,
     spec:    bool,
+    oracle_aliases: map[string]Oracle_Library,
     visibility: File_Visibility,
     ordinal: int,
     names:   map[string]^Entry, // file declarations only
@@ -455,9 +456,10 @@ append_package_file :: proc(c: ^Ctx, pkg: ^Package_Node, parsed: ^ast.File, visi
 
 @(private = "file")
 bind_package_import :: proc(c: ^Ctx, file: ^Package_File, imp: ^ast.Import_Decl) -> bool {
+    if handled, ok := bind_oracle_import(c, file, imp); handled do return ok
     literal := imp.relpath.text
     if strings.trim(literal, "\"\x60") == "raven:spec" {
-        if imp.name.text != "" || imp.is_using || len(imp.attributes) != 0 || file.spec || "spec" in file.imports {
+        if imp.name.text != "" || imp.is_using || len(imp.attributes) != 0 || file.spec || "spec" in file.imports || "spec" in file.oracle_aliases {
             diag_node(c, .E_IMPORT, imp, "duplicate or invalid import %s", literal)
             return false
         }
@@ -482,7 +484,7 @@ bind_package_import :: proc(c: ^Ctx, file: ^Package_File, imp: ^ast.Import_Decl)
     if binding == "" {
         binding = target.name
     }
-    if binding == "" || binding == "_" || binding in file.imports || (binding == "spec" && file.spec) {
+    if binding == "" || binding == "_" || binding in file.imports || binding in file.oracle_aliases || (binding == "spec" && file.spec) {
         diag_node(c, .E_IMPORT, imp, "duplicate or invalid binding '%s' for import %s", binding, literal)
         return false
     }

@@ -109,3 +109,19 @@ The opt-in controls took 177.54 seconds including preparation. The two
 inverted-order Veil queries took 57.42 and 63.09 seconds. The model covers two
 straight-line workers with up to eight steps each. Dynamic spawning, weak memory,
 arbitrary native threads and general happens-before analysis remain open.
+
+## Formatting observations and JSON contracts
+
+| Capability | Evidence |
+|---|---|
+| Formatting | The advanced fixture exercises the eight print procedures and a 32-byte temporary. The evaluator preserves state on observations and rolls back state on division and indexing faults in print arguments. |
+| JSON | The evaluator checks all eight combinations of old state, failure status and decoded boolean. Native Odin supplies status and target values for true, false and malformed input, including a record with an array that fails after a write. Parse and marshal compare their permitted projections with native results. |
+| Extraction | Veil exhausted 33 states and 64 transitions at diameter one. Rust Quint produced success and failure traces at seed 17. Lean audited five theorems over arbitrary typed inputs and choices. Both backends ran the generated model vectors. |
+| Refusal and mutation | The focused task checked 41 CLI cases and nine loader allocation refusals. Publishing state on JSON error and moving cleanup below the error return each changed native and evaluator results, violated Veil's `safe` invariant, and failed the unchanged Lean `apply_contract` proof. |
+
+On the prepared Darwin arm64 toolchain, `mise run --jobs 2 test:ir-oracles`
+passed in 27.68 seconds including preparation. The driver took 21.88 seconds.
+The checks concern the supported observations and caller state under the
+[documented library assumptions](../docs/migration/raven-types-9.md).
+General formatting, owned decoded strings, serialized content, dynamic tree
+access, and multiple codec calls in one translated procedure remain open.

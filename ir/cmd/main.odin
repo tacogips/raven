@@ -91,7 +91,13 @@ main :: proc() {
         write_stdout(ir.module_to_json(m))
     case "obligations":
         m := must_load(paths[0], opts)
-        for ob in ir.collect_obligations(m) {
+        obligations, err := ir.collect_obligations(m)
+        if err != nil {
+            fmt.eprintln("cannot allocate obligation list")
+            os.exit(1)
+        }
+        defer delete(obligations)
+        for ob in obligations {
             write_stdout(fmt.tprintfln("%s: %v %s (%s)", ir.fmt_span(ob.span), ob.kind, ob.proc_name, ir.type_string(ob.type)))
         }
     case "bounds":

@@ -440,7 +440,7 @@ def refusals(logs, root):
     )):
         add(f"unknown-{i}", f'import a "{path}"\nf :: proc(x: u8) -> u8 {{ return a.{member}(x) }}',
             "E_UNKNOWN_CALL", 3, f"{path}.{member}")
-    for path in ("core:os", "core:sys/posix", "core:c", "core:fmt", "core:encoding/json",
+    for path in ("core:os", "core:sys/posix", "core:c", "core:net", "core:time",
                  "core:crypto/sha256", "core:crypto/sha2", "core:mem/", "core:mem_extra", "core:./mem"):
         add("path-" + path.replace(":", "-").replace("/", "-"), f'import "{path}"', "E_IMPORT", 2, path)
     add("raw-import", 'import `core:mem`', "E_IMPORT", 2, "core:mem")

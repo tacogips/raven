@@ -1,6 +1,6 @@
 package corpus
 
-import "core:fmt"
+import "core:os"
 import s "raven:spec"
 
 Cell :: struct {

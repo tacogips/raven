@@ -238,6 +238,13 @@ Obligation_Kind :: enum u8 {
     No_Leak,
     Mutex_Free,
     Mutex_Owned,
+    Fmt_No_State_Write,
+    Fmt_Temp_Valid,
+    Json_Unmarshal_Arbitrary_Post,
+    Json_Parse_Arbitrary_Value,
+    Json_Marshal_Arbitrary_Bytes,
+    Json_Arena_Reclaimed,
+    Json_Opaque_Released,
 }
 
 Obligation :: struct {
@@ -335,6 +342,7 @@ collect_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
 
 @(private = "file")
 collect_proc_into :: proc(p: ^Proc_Decl, out: ^[dynamic]Obligation) {
+    append(out, ..p.oracle_sites[:]) // collection's gated allocator propagates refusal
     c := Collect{p.name, out}
     walk_stmts(p.body, &c, collect_cb)
     visit_stmts(p.body, &c, collect_stmt_cb)

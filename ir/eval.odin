@@ -1097,7 +1097,7 @@ call_proc_borrows :: proc(m: ^Module, name: string, state: ^Value, args: []Value
         return {}, nil, {}, false
     }
     pd := find_proc(m, name)
-    if pd == nil || len(args) != pd.param_count || (pd.kind == .State_Update) != (state != nil) {
+    if pd == nil || len(args) != pd.param_count || (pd.kind == .State_Update) != (state != nil) || !oracle_args_valid(m, pd, args) {
         return {}, nil, {}, false
     }
     if pd.calls_cleanup_effect {
@@ -1134,7 +1134,7 @@ call_proc_with :: proc(m: ^Module, name: string, state: ^Value, args: []Value, o
         return {}, {}, false
     }
     pd := find_proc(m, name)
-    if pd == nil || len(args) != pd.param_count || (pd.kind == .State_Update) != (state != nil) {
+    if pd == nil || len(args) != pd.param_count || (pd.kind == .State_Update) != (state != nil) || !oracle_args_valid(m, pd, args) {
         return {}, {}, false
     }
     if pd.calls_cleanup_effect {

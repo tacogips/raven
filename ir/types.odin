@@ -681,6 +681,8 @@ Proc_Decl :: struct {
     state_nominal: string,
     state_name:  string,
     mode:        Overflow_Mode,
+    oracle_sites: [dynamic]Obligation,
+    oracle_arity: int,
     param_count: int, // locals[0:param_count] are the value parameters
     locals:      [dynamic]Local,
     has_result:  bool,

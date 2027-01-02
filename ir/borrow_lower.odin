@@ -324,6 +324,10 @@ Call_Prep :: struct {
 lower_update_args :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry) -> (prep: Call_Prep, ok: bool) {
     sp := node_span(c, ce)
     pd := &c.m.procs[entry.proc_index]
+    if pd.oracle_arity != 0 {
+        diag(c, .E_UNSUPPORTED_SYNTAX, sp, "JSON oracle entry '%s' cannot be called by translated code", pd.name)
+        return {}, false
+    }
     cur := &c.m.procs[c.fn.pi]
     if c.advanced && has_named_args(ce.args) {
         diag(c, .E_ARITY, sp, "named arguments are only supported for direct value procedures")

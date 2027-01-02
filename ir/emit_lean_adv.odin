@@ -1890,7 +1890,8 @@ la_emit_header :: proc(q: ^LA, p: ^Proc_Decl) {
         w(q, "-- overflow mode: checked (arithmetic that leaves the type range faults with Overflow)")
     }
     for ob in collect_proc_obligations(p) {
-        w(q, "-- fault site %s:%d:%d: %v (%s)", ob.span.file, ob.span.start_line, ob.span.start_col, ob.kind, type_string(ob.type))
+        label := "contract assumption" if ob.kind >= .Fmt_No_State_Write && ob.kind <= .Json_Opaque_Released else "fault site"
+        w(q, "-- %s %s:%d:%d: %v (%s)", label, ob.span.file, ob.span.start_line, ob.span.start_col, ob.kind, type_string(ob.type))
     }
 }
 

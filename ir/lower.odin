@@ -778,6 +778,7 @@ binary_op_of :: proc(k: tokenizer.Token_Kind) -> (op: Binary_Op, ok: bool) {
 }
 
 lower_binary :: proc(c: ^Ctx, n: ^ast.Binary_Expr, hint: Type, sp: Source_Span) -> ^Expr {
+    if status := json_status_comparison(c, n, sp); status != nil do return status
     op, ok := binary_op_of(n.op.kind)
     if !ok {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported binary operator `%s`", n.op.text)
@@ -1195,6 +1196,10 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
 }
 
 lower_args :: proc(c: ^Ctx, args: []^ast.Expr, pd: ^Proc_Decl, call: ^ast.Node) -> (out: []^Expr, ok: bool) {
+    if pd.oracle_arity != 0 {
+        diag_node(c, .E_UNSUPPORTED_SYNTAX, call, "JSON oracle entry '%s' cannot be called by translated code", pd.name)
+        return nil, false
+    }
     if c.advanced && pd.kind == .Pure && !has_mut_ptr(pd) && !has_slice_param(pd) && pd.mono.origin == "" &&
        (has_named_args(args) || len(args) != pd.param_count) {
         return bind_value_args(c, args, pd, call)
@@ -1446,10 +1451,13 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     fn.state_name = pd.state_name
     c.fn = fn
     defer c.fn = nil
+    previous_site, previous_body := c.json_site, c.oracle_body
+    c.json_site, c.oracle_body = e.json_site, pl.body
+    defer c.json_site, c.oracle_body = previous_site, previous_body
     if !push_scope(c) { return }
     fn.ptrs = make(map[int]bool)
     // A lost name or pointer mark would change how the body resolves: check each insertion.
-    for i in 0 ..< pd.param_count {
+    for i in 0 ..< pd.param_count - pd.oracle_arity {
         l := pd.locals[i]
         if l.name != "_" {
             fn.scopes[0][l.name] = l.id
@@ -1631,6 +1639,7 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Return_Stmt:
         lower_return(c, n, out, sp)
     case ^ast.Expr_Stmt:
+        if lower_fmt_stmt(c, n.expr, out, sp) do return
         if ptr_active(c) && (ptr_release(c, n.expr, out, sp) || ptr_call_expr(c, n.expr, out, true) != nil) { return }
         if _, handled := collection_mutation(c, n.expr, out, false); handled {
             return
@@ -1668,6 +1677,7 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Unroll_Range_Stmt:
         diag(c, .E_LOOP, sp, "loops are not supported (no unbounded iteration in the verified fragment)")
     case ^ast.Defer_Stmt:
+        if lower_json_cleanup(c, s, sp) do return
         if c.advanced {
             lower_defer(c, n, sp)
             return
@@ -1729,6 +1739,7 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         diag(c, .E_ATTRIBUTE, sp, "attributes on local declarations are not supported (`@(static)` is state that outlives the call)")
         return
     }
+    if lower_json_decl(c, n, out, sp) || lower_fmt_decl(c, n, out, sp) do return
     if collection_pair(c, n, out, sp) || collection_make(c, n, out, sp) {
         return
     }

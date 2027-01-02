@@ -73,6 +73,7 @@ Entry :: struct {
     ptr_helper: bool,
     // lifetime: the frontend scratch arena owns the expanded signature.
     ptr_signature: ^Proc_Decl,
+    json_site: ^Json_Site, // lifetime: syntax arena owns the site
     checked:    Maybe(bool), // proc attribute: true raven_checked, false raven_wrap
     // stage 12
     gparams:    []Gparam, // Generic_Struct / Generic_Proc: compile-time parameters in declaration order
@@ -123,6 +124,9 @@ Ctx :: struct {
     graph: ^Package_Graph,
     active_file: ^Package_File,
     stdlib_selectors: map[^ast.Selector_Expr]bool, // lifetime: keys and map belong to the syntax arena.
+    json_site: ^Json_Site, // lifetime: syntax arena owns the active entry's site
+    oracle_inputs: [dynamic]^Expr, // lifetime: expressions belong to the module arena
+    oracle_body: ^ast.Stmt, // lifetime: syntax arena owns the active body
     spec_name: string, // local name of `import "raven:spec"`, "" when not imported
     // stage 12 (monomorphization, see mono.odin)
     subst:       ^Subst, // active substitution while an instance is lowered
@@ -682,6 +686,7 @@ lower_entries :: proc(c: ^Ctx, entry_package: ^Package_Node = nil) {
                 return // a write set is incomplete: no parameter mode and no borrow check may use it
             }
             finalize_param_modes(c)
+            oracle_check_edges(c)
             reject_dependency_effects(c, true)
             check_cleanup_effects(c)
             if module_ok(m) {
@@ -740,6 +745,7 @@ collect_decl :: proc(c: ^Ctx, d: ^ast.Stmt, defer_when: bool) {
 
 collect_import :: proc(c: ^Ctx, n: ^ast.Import_Decl) {
     if handled, _ := bind_stdlib_import(c, c.active_file, n); handled do return
+    if handled, _ := bind_oracle_import(c, c.active_file, n); handled do return
     path := strings.trim(n.relpath.text, "\"`")
     if !c.advanced || path != "raven:spec" {
         diag_node(c, .E_IMPORT, n, "import %s is outside the verified fragment (no IO, OS or FFI)", n.relpath.text)
@@ -749,7 +755,7 @@ collect_import :: proc(c: ^Ctx, n: ^ast.Import_Decl) {
         diag_node(c, .E_IMPORT, n, "import \"raven:spec\" must be imported without an alias, `using` or attributes")
         return
     }
-    if c.spec_name != "" || (c.active_file != nil && "spec" in c.active_file.imports) {
+    if c.spec_name != "" || (c.active_file != nil && ("spec" in c.active_file.imports || "spec" in c.active_file.oracle_aliases)) {
         diag_node(c, .E_IMPORT, n, "duplicate binding 'spec' for import %s", n.relpath.text)
         return
     }
@@ -1892,6 +1898,7 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
         }
     }
 
+    if ok && c.advanced do ok = json_signature(c, e, &pd, pl)
     pd.valid = ok
     e.failed = !ok
     if e.ptr_helper {

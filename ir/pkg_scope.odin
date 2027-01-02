@@ -73,7 +73,7 @@ refresh_file_views :: proc(c: ^Ctx, pkg: ^Package_Node) {
 @(private)
 graph_reserved :: proc(c: ^Ctx, name: string) -> bool {
     return is_reserved_name(name) || (c.m.linked && strings.has_prefix(name, "RvnDep")) ||
-           (c.advanced && (strings.has_prefix(name, PTR_PREFIX) || strings.has_prefix(name, "RvnFile") || strings.has_prefix(name, "RvnValueEq")))
+           (c.advanced && (strings.has_prefix(name, PTR_PREFIX) || strings.has_prefix(name, "RvnFile") || (strings.has_prefix(name, "RvnValueEq") || oracle_choice_name(name))))
 }
 
 @(private)
@@ -135,6 +135,10 @@ qualified_entry :: proc(c: ^Ctx, expr: ^ast.Expr) -> (entry: ^Entry, matched: bo
     selector, ok := ast.unparen_expr(expr).derived_expr.(^ast.Selector_Expr)
     if !ok {
         return nil, false
+    }
+    if library, name := oracle_selector(c, expr); library != .None {
+        oracle_unsupported(c, expr, library, name)
+        return nil, true
     }
     pkg := unshadowed_package_alias(c, selector)
     if pkg == nil {
