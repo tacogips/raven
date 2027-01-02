@@ -296,7 +296,7 @@ declare_local :: proc(c: ^Ctx, at: ^ast.Node, name: string, type: Type) -> (id: 
     }
     if name != "_" {
         scope := &c.fn.scopes[len(c.fn.scopes) - 1]
-        if is_reserved_name(name) {
+        if graph_reserved(c, name) {
             diag_node(c, .E_DUPLICATE_DECL, at, "'%s' redeclares a universe name or compiler temporary; the verified fragment does not model shadowing it", name)
         } else if _, dup := scope[name]; dup {
             diag_node(c, .E_DUPLICATE_DECL, at, "'%s' is already declared in this scope", name)
@@ -496,7 +496,7 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
             if !resolve_entry(c, entry) {
                 return invalid_expr(c, sp)
             }
-            return new_expr(c, sp, entry.type, Const_Ref{iname, entry.cvalue})
+            return new_expr(c, sp, entry.type, Const_Ref{entry.name, entry.cvalue})
         }
         diag(c, .E_UNKNOWN_IDENT, sp, "'%s' is a type or procedure, not a value", iname)
         return invalid_expr(c, sp)
@@ -521,6 +521,34 @@ enum_member :: proc(c: ^Ctx, enum_name, member: string, sp: Source_Span) -> ^Exp
 lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr {
     if n.op.kind != .Period {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported selector `%s`", n.op.text)
+        return invalid_expr(c, sp)
+    }
+    if entry, matched := qualified_entry(c, n); matched {
+        if entry != nil {
+            classify_unknown(c, entry)
+            if entry.kind == .Const && resolve_entry(c, entry) {
+                return new_expr(c, sp, entry.type, Const_Ref{entry.name, entry.cvalue})
+            }
+            if entry.kind != .Const {
+                diag_node(c, .E_UNKNOWN_IDENT, n, "'%s' is a type or procedure, not a value", n.field.name)
+            }
+        }
+        return invalid_expr(c, sp)
+    }
+    if entry, matched := qualified_entry(c, n.expr); matched {
+        if entry != nil && resolve_entry(c, entry) {
+            if entry.kind == .Enum {
+                return enum_member(c, entry.name, n.field.name, sp)
+            }
+            if entry.kind == .Alias && entry.type.kind == .Enum {
+                return enum_member(c, entry.type.name, n.field.name, sp)
+            }
+            if entry.kind == .Const {
+                diag_node(c, .E_TYPE_MISMATCH, n, "a constant has no fields")
+            } else {
+                diag_node(c, .E_UNKNOWN_FIELD, n, "qualified member is not an enum")
+            }
+        }
         return invalid_expr(c, sp)
     }
     base: ^Expr
@@ -856,6 +884,28 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
     callee := ast.unparen_expr(ce.expr)
     id, is_id := callee.derived_expr.(^ast.Ident)
     if !is_id {
+        if entry, matched := qualified_entry(c, callee); matched {
+            if entry == nil {
+                return invalid_expr(c, sp)
+            }
+            if ce.ellipsis.text != "" {
+                diag(c, .E_UNSUPPORTED_SYNTAX, sp, "spreading arguments is not supported")
+                return invalid_expr(c, sp)
+            }
+            if entry.kind == .Proc {
+                return lower_pure_call(c, ce, entry, sp)
+            }
+            classify_unknown(c, entry)
+            if entry.kind == .Alias && resolve_entry(c, entry) && entry.type.kind == .Int {
+                if len(ce.args) == 1 {
+                    return lower_cast(c, entry.type, ce.args[0], sp)
+                }
+                diag(c, .E_ARITY, sp, "a conversion takes exactly one argument")
+                return invalid_expr(c, sp)
+            }
+            diag(c, .E_UNKNOWN_CALL, sp, "qualified member is not a callable procedure or fixed-width conversion")
+            return invalid_expr(c, sp)
+        }
         if c.advanced && is_spec_call(c, ce) {
             diag(c, .E_SPEC_PLACEMENT, sp,
                 "spec annotations are only allowed as the leading statements of a `for` loop body or a procedure body")
@@ -1149,6 +1199,8 @@ lower_comp_lit :: proc(c: ^Ctx, n: ^ast.Comp_Lit, hint: Type, sp: Source_Span) -
 // ---------------------------------------------------------------- statements
 
 lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
+    prior := activate_package_file(c, e.file)
+    defer restore_package_scope(c, prior)
     pl := ast.unparen_expr(e.vd.values[0]).derived_expr.(^ast.Proc_Lit)
     pd := &c.m.procs[e.proc_index]
     fn, ferr := new(Fn)

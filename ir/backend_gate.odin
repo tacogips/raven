@@ -53,6 +53,9 @@ module_is_advanced :: proc(m: ^Module) -> bool {
 
 // Not ok: the question could not be answered, and a generator must not pick a fragment.
 probe_advanced :: proc(m: ^Module) -> (advanced, ok: bool) {
+    if m.linked {
+        return true, true
+    }
     found := advanced_constructs(m, "probe", context.temp_allocator)
     if len(found) == 1 && found[0].code == .E_INTERNAL {
         return false, false

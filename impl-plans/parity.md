@@ -28,3 +28,19 @@ positive and negative corpora after the initial fail-closed checks. Keep the
 original invalid cases for constructs still outside the supported domain.
 Rust-specific traits have no identical Odin construct. Measure instantiated
 polymorphic procedures separately. Report every unsupported case.
+
+## Advanced file selection and package imports
+
+| Capability | Evidence |
+|---|---|
+| Compiler frontend | The advanced import suite passed 31 refusals on Darwin arm64. Compiler-first checks agreed on the diamond's selected files. Editing an inactive body and relocating the fixture preserved the IR dump, Quint output, and Lean output. Windows was checked with synthetic selection cases. |
+| Values and computations | The diamond produced 84 indexed, fault-free rows in both generated vector suites and the native replay. The independent probes returned 8, 10, 0, and 6. |
+| Mutation | Changing the shared constant made both old extractions stale and changed the zero-input result from 8 to 9. The unchanged Quint zero assertion and four Lean guards failed. Inverting the build guard exposed the dependency's `core:os` import and produced `E_IMPORT` at that file. |
+| Allocation refusal | The public linked-package loader rejected 79 single allocation refusals and 79 persistent refusals, with no tracked arena blocks left after destruction. |
+
+`mise run --jobs 2 test:ir-imports` completed in 9.36 seconds including
+preparation. The import driver took 5.65 seconds. The results cover the native
+Darwin arm64 fixture and the exercised target-selection rows. Live Linux and
+Windows parity, cross-target selection, broader build expressions, imported
+generics, and writable dependency interfaces remain open. The vector checks
+cover their sampled inputs and the independent probes.

@@ -1225,3 +1225,54 @@ ir_refused_evaluation_restores_the_caller_slice :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Drive the public loader with a selected source and an imported package.
+// The shared sweep excludes the core parser's fallible internal node creation.
+@(test)
+ir_refused_linked_package_requests :: proc(t: ^testing.T) {
+	dir, err := os.make_directory_temp(".raven", "ir-import-allocation-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) {
+		return
+	}
+	defer testing.expect(t, os.remove_all(dir) == nil)
+	dep, join_err := os.join_path({dir, "dep"}, context.temp_allocator)
+	if !testing.expect(t, join_err == nil && os.make_directory(dep) == nil) {
+		return
+	}
+	write_fixture(t, dep, "main.odin", "package dep\nK :: u8(3)\n")
+	write_fixture(t, dir, "main.odin", "package app\nimport \"dep\"\nf :: proc() -> u8 { return dep.K }\n")
+	write_fixture(t, dir, "inactive.odin",
+		"#+build " + ("windows" when ODIN_OS != .Windows else "linux") + "\npackage app\n")
+	opts := ir.Options{fragment = .Advanced}
+	control := ir.load_path(dir, opts)
+	defer ir.destroy_module(control)
+	if !testing.expectf(t, ir.module_ok(control) && len(control.consts) == 1 && len(control.procs) == 1,
+		"control did not load the dependency: %v", control.diags[:]) {
+		return
+	}
+	want := dump(control)
+	for persistent in ([2]bool{false, true}) {
+		for nth := 1; ; nth += 1 {
+			track: mem.Tracking_Allocator
+			mem.tracking_allocator_init(&track, runtime.heap_allocator())
+			sweep = {nth = nth, persistent = persistent}
+			ir.test_deny_alloc = sweep_denies
+			m := ir.load_path(dir, opts, mem.tracking_allocator(&track))
+			ir.test_deny_alloc = nil
+			fired := sweep.fired != 0
+			if fired {
+				testing.expectf(t, !ir.module_ok(m), "accepted refused request %d (%v)", nth, sweep.at)
+			} else {
+				testing.expectf(t, ir.module_ok(m) && dump(m) == want, "retry differed on request %d", nth)
+				testing.expectf(t, nth > 1, "did not exercise an allocation refusal")
+				fmt.printfln("linked package allocation sweep: %d refusals (persistent %v)", nth - 1, persistent)
+			}
+			ir.destroy_module(m)
+			testing.expect_value(t, len(track.allocation_map), 0)
+			mem.tracking_allocator_destroy(&track)
+			if !fired {
+				break
+			}
+		}
+	}
+}

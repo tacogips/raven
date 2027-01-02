@@ -229,6 +229,9 @@ quint_vectors :: proc(m: ^Module, module_name: string, seed: u64, count: int, al
     faults := 0
     total := 0
     for &p in m.procs {
+        if !is_vector_proc(m, &p) {
+            continue
+        }
         r := Vec_Rng{s = seed * 0x9E3779B97F4A7C15 + u64(len(p.name)) * 2654435761 + 1, small_bias = adv}
         for _ in 0 ..< 4 {
             vec_rng_next(&r)

@@ -1,0 +1,128 @@
+package ir
+
+import "core:fmt"
+import "core:odin/ast"
+import "core:strings"
+
+@(private)
+Package_Scope :: struct {
+    // lifetime: these references are scoped to the active syntax arena.
+    file:      ^Package_File,
+    names:     map[string]^Entry,
+    spec_name: string,
+}
+
+@(private)
+activate_package_file :: proc(c: ^Ctx, file: ^Package_File) -> Package_Scope {
+    prior := Package_Scope{c.active_file, c.by_name, c.spec_name}
+    if file != nil {
+        c.active_file = file
+        c.by_name = file.pkg.by_name
+        c.spec_name = "spec" if file.spec else ""
+    }
+    return prior
+}
+
+@(private)
+restore_package_scope :: proc(c: ^Ctx, prior: Package_Scope) {
+    c.active_file, c.by_name, c.spec_name = prior.file, prior.names, prior.spec_name
+}
+
+@(private)
+graph_reserved :: proc(c: ^Ctx, name: string) -> bool {
+    return is_reserved_name(name) || (c.m.linked && strings.has_prefix(name, "RvnDep"))
+}
+
+@(private)
+add_package_origin :: proc(c: ^Ctx, e: ^Entry, source_name: string) -> bool {
+    pkg := e.file.pkg
+    if pkg.index != 0 {
+        e.name = fmt.aprintf("RvnDep%d_%s", pkg.index, source_name, allocator = c.m.alloc)
+    }
+    if c.m.refused {
+        return false
+    }
+    if e.name in c.m.origins {
+        diag_node(c, .E_DUPLICATE_DECL, e.vd, "linked declaration name '%s' collides", e.name)
+        return false
+    }
+    directory := intern(c, pkg.label)
+    c.m.origins[e.name] = {directory, source_name, pkg.index, !e.is_private}
+    if e.name not_in c.m.origins {
+        c.m.refused = true
+    }
+    return !c.m.refused
+}
+
+@(private)
+unshadowed_package_alias :: proc(c: ^Ctx, selector: ^ast.Selector_Expr) -> ^Package_Node {
+    if c.active_file == nil || selector.op.kind != .Period || selector.expr == nil {
+        return nil
+    }
+    id, ok := ast.unparen_expr(selector.expr).derived_expr.(^ast.Ident)
+    if !ok {
+        return nil
+    }
+    if c.fn != nil {
+        if _, local := lookup_local(c.fn, id.name); local {
+            return nil
+        }
+    }
+    if c.subst != nil {
+        if _, bound := subst_find(c.subst, id.name); bound {
+            return nil
+        }
+    }
+    return c.active_file.imports[id.name]
+}
+
+// matched distinguishes a bad reference through an import from a field selector.
+// lifetime: the returned entry belongs to the active frontend context.
+@(private)
+qualified_entry :: proc(c: ^Ctx, expr: ^ast.Expr) -> (entry: ^Entry, matched: bool) {
+    if c.active_file == nil || expr == nil {
+        return nil, false
+    }
+    selector, ok := ast.unparen_expr(expr).derived_expr.(^ast.Selector_Expr)
+    if !ok {
+        return nil, false
+    }
+    pkg := unshadowed_package_alias(c, selector)
+    if pkg == nil {
+        return nil, false
+    }
+    e, found := pkg.by_name[selector.field.name]
+    if !found || e.is_private {
+        diag_node(c, .E_IMPORT, selector, "package '%s' has no accessible member '%s'", pkg.name, selector.field.name)
+        return nil, true
+    }
+    return e, true
+}
+
+@(private)
+reject_dependency_effects :: proc(c: ^Ctx, slices: bool) {
+    if !c.m.linked {
+        return
+    }
+    for &p in c.m.procs {
+        if c.m.origins[p.name].index == 0 {
+            continue
+        }
+        effect := p.kind == .State_Update
+        for mode in p.param_modes {
+            effect ||= mode == .Mut_Ptr || (slices && mode == .Mut_Slice)
+        }
+        if effect {
+            diag(c, .E_IMPORT, p.span, "dependency procedure '%s' must not take a pointer or write through a slice", c.m.origins[p.name].source_name)
+        }
+    }
+}
+
+@(private)
+is_vector_proc :: proc(m: ^Module, p: ^Proc_Decl) -> bool {
+    if !m.linked {
+        return true
+    }
+    origin, found := m.origins[p.name]
+    return found && origin.index == 0 && origin.visible
+}

@@ -62,6 +62,9 @@ lean_vectors_adv :: proc(m: ^Module, namespace, import_name: string, seed: u64, 
     for t in m.enums { type_names[t.name] = ltype_name(t.name) }
     for t in m.structs { type_names[t.name] = ltype_name(t.name) }
     for &p in m.procs {
+        if !is_vector_proc(m, &p) {
+            continue
+        }
         r := Vec_Rng{s = seed * 0x9E3779B97F4A7C15 + u64(len(p.name)) * 2654435761 + 1, small_bias = true}
         for _ in 0 ..< 4 {
             vec_rng_next(&r)
@@ -200,6 +203,9 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
     for t in m.enums { type_names[t.name] = ltype_name(t.name) }
     for t in m.structs { type_names[t.name] = ltype_name(t.name) }
     for &p in m.procs {
+        if !is_vector_proc(m, &p) {
+            continue
+        }
         r := Vec_Rng{s = seed * 0x9E3779B97F4A7C15 + u64(len(p.name)) * 2654435761 + 1}
         for _ in 0 ..< 4 {
             vec_rng_next(&r)

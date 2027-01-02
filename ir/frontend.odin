@@ -21,8 +21,8 @@ import "core:strings"
 Options :: struct {
     // Overflow mode of procedures without @(raven_checked) / @(raven_wrap).
     default_mode: Overflow_Mode,
-    // .Core (default) is the stage 6-9 fragment; .Advanced adds arrays, slices,
-    // annotated loops and `import "raven:spec"`.
+    // .Core (default) is the stage 6-9 fragment. .Advanced includes native
+    // file selection, local pure packages, arrays, slices and annotated loops.
     fragment:     Fragment,
 }
 
@@ -50,6 +50,9 @@ Resolve_State :: enum u8 {
 
 Entry :: struct {
     name:       string,
+    // lifetime: the syntax arena owns the file record and declaration AST.
+    file:       ^Package_File,
+    is_private: bool,
     kind:       Entry_Kind,
     vd:         ^ast.Value_Decl,
     state:      Resolve_State,
@@ -90,6 +93,10 @@ Ctx :: struct {
     fn:        ^Fn,
     const_ctx: bool,
     advanced:  bool, // Options.fragment == .Advanced
+    target: Build_Target,
+    // lifetime: graph records and their AST nodes belong to the syntax arena.
+    graph: ^Package_Graph,
+    active_file: ^Package_File,
     spec_name: string, // local name of `import "raven:spec"`, "" when not imported
     // stage 12 (monomorphization, see mono.odin)
     subst:       ^Subst, // active substitution while an instance is lowered
@@ -114,7 +121,8 @@ load_source :: proc(name, src: string, opts := Options{}, backing := context.all
     return load_files(files, opts, backing)
 }
 
-// Load one .odin file or every non-test .odin file of a directory (one package).
+// Load one .odin file or the selected files of a directory. Advanced
+// directory loads also resolve local imports within the workspace.
 load_path :: proc(path: string, opts := Options{}, backing := context.allocator) -> ^Module {
     arena: mem.Dynamic_Arena
     mem.dynamic_arena_init(&arena, backing, backing)
@@ -127,7 +135,11 @@ load_path :: proc(path: string, opts := Options{}, backing := context.allocator)
     files.allocator = tmp
     io_error := ""
     // Every step stops at the first refusal: a shorter list of names or files is not a smaller package.
-    if os.is_directory(path) {
+    directory := os.is_directory(path)
+    if directory && opts.fragment == .Advanced {
+        return load_inputs(nil, opts, backing, true, path)
+    }
+    if directory {
         infos, err := os.read_all_directory_by_path(path, tmp)
         if err != nil {
             io_error = fmt.aprintf("cannot read directory %s", path, allocator = tmp)
@@ -178,7 +190,8 @@ load_path :: proc(path: string, opts := Options{}, backing := context.allocator)
     }
     // Incomplete input is never parsed: an empty load gives the rejected module.
     incomplete := refused || io_error != ""
-    m := load_files(nil if incomplete else files[:], opts, backing)
+    inputs := nil if incomplete else files[:]
+    m := load_files(inputs, opts, backing) if opts.fragment == .Core else load_inputs(inputs, opts, backing, directory, "")
     if incomplete && m != &rejected_module {
         m.rejected = true
         m.refused ||= refused
@@ -197,7 +210,12 @@ rejected_module := Module{rejected = true}
 
 // The result is rejected, and still readable and destroyable, when an allocation is refused.
 load_files :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator) -> ^Module {
-    m, merr := new(Module, backing)
+    return load_inputs(inputs, opts, backing, true, "")
+}
+
+@(private)
+load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator, suffixes: bool, directory: string, loc := #caller_location) -> ^Module {
+    m, merr := new(Module, backing, loc = loc)
     if merr != nil {
         return &rejected_module
     }
@@ -220,36 +238,55 @@ load_files :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator)
     context.allocator = m.alloc
     // Temporaries of lowering and analysis live as long as the module, and refuse like it does.
     context.temp_allocator = gate_allocator(&m.scratch_gate)
-    c, cerr := new(Ctx)
+    // lifetime: the syntax arena owns the frontend context until lowering ends.
+    c, cerr := new(Ctx, ast_alloc, loc = loc)
     if cerr != nil {
         m.rejected = true
         return m
     }
     c.m = m
     c.advanced = opts.fragment == .Advanced
-    c.by_name = make(map[string]^Entry)
-    c.interned = make(map[string]string)
+    c.target = {ODIN_OS_STRING, ODIN_ARCH_STRING}
+    c.by_name = make(map[string]^Entry, ast_alloc)
+    c.entries.allocator = ast_alloc
+    c.interned = make(map[string]string, ast_alloc)
     c.insts = make(map[string]^Inst)
     c.struct_insts = make(map[string]^Inst)
     c.call_cache = make(map[Call_Key]Call_Inst)
 
+    if directory != "" {
+        discover_packages(c, directory, ast_alloc)
+        if !m.refused && !m.rejected {
+            lower_graph(c)
+        }
+    } else {
+        lower_inputs(c, inputs, suffixes, ast_alloc)
+    }
+    finish_diags(m)
+    if m.refused {
+        m.rejected = true
+    }
+    return m
+}
+
+@(private = "file")
+lower_inputs :: proc(c: ^Ctx, inputs: []Source_File, suffixes: bool, ast_alloc: mem.Allocator) {
+    m := c.m
     parsed: [dynamic]^ast.File
     parse_errors := 0
     for in_file in inputs {
-        sum: [sha2.DIGEST_SIZE_256]byte
-        sctx: sha2.Context_256
-        sha2.init_256(&sctx)
-        sha2.update(&sctx, transmute([]byte)in_file.src)
-        sha2.final(&sctx, sum[:])
-        append(&m.files, File_Info{strings.clone(in_file.name), hex_string(sum[:])})
         if m.refused {
-            break // a file may be missing: nothing that depends on the whole package may run
+            break
         }
-
+        if c.advanced && !include_source(c, in_file, suffixes) {
+            continue
+        }
+        hash_source(c, in_file)
+        if m.refused {
+            break
+        }
         before := len(m.diags)
-        if reason := build_selection_reason(in_file); reason != "" {
-            diag(c, .E_UNSUPPORTED_SYNTAX,
-                Source_Span{file = intern(c, in_file.name), start_line = 1, start_col = 1, end_line = 1, end_col = 1}, "%s", reason)
+        if !c.advanced && !include_source(c, in_file, suffixes) {
             parse_errors += 1
             continue
         }
@@ -260,19 +297,33 @@ load_files :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator)
             append(&parsed, f)
         }
     }
-    if parse_errors == 0 && !m.refused {
+    if c.advanced && len(parsed) == 0 && !m.rejected && !m.refused {
+        diag(c, .E_IO, {}, "no selected .odin files")
+    }
+    if parse_errors == 0 && !m.refused && (!c.advanced || !m.rejected) {
         lower_files(c, parsed[:])
     }
-    finish_diags(m)
-    if m.refused {
-        m.rejected = true
+}
+
+@(private)
+hash_source :: proc(c: ^Ctx, in_file: Source_File) {
+    sum: [sha2.DIGEST_SIZE_256]byte
+    sctx: sha2.Context_256
+    sha2.init_256(&sctx)
+    sha2.update(&sctx, transmute([]byte)in_file.src)
+    sha2.final(&sctx, sum[:])
+    info := File_Info{intern(c, in_file.name), hex_string(sum[:])}
+    if c.m.refused {
+        return
     }
-    return m
+    if count, err := append(&c.m.files, info); err != nil || count != 1 {
+        c.m.refused = true
+    }
 }
 
 // Odin excludes files by `#+build` lines and by `_<os>` / `_<arch>` file name
-// suffixes. The extractor does not evaluate build constraints, so it would load
-// files the native package never compiles. Reject them instead.
+// suffixes. Core refuses these names; advanced shares the table to identify
+// known suffixes outside its supported target axes.
 BUILD_SUFFIXES :: []string{
     "windows", "darwin", "linux", "essence", "freebsd", "openbsd", "netbsd", "haiku", "wasi", "js", "orca",
     "freestanding", "amd64", "i386", "arm32", "arm64", "wasm32", "wasm64p32", "riscv64",
@@ -376,6 +427,9 @@ pos_span :: proc(c: ^Ctx, p: tokenizer.Pos) -> Source_Span {
 }
 
 file_label :: proc(c: ^Ctx, path: string) -> string {
+    if c.graph != nil {
+        return intern(c, path)
+    }
     _, base := os.split_path(path)
     return intern(c, base)
 }
@@ -463,14 +517,21 @@ lower_files :: proc(c: ^Ctx, files: []^ast.File) {
     for f in files {
         collect_decls(c, f)
     }
+    lower_entries(c)
+}
+
+@(private)
+lower_entries :: proc(c: ^Ctx) {
+    m := c.m
     // A lost declaration or name would change what the rest of the package means.
-    if m.refused {
+    if m.refused || (m.linked && m.rejected) {
         return
     }
     if c.advanced {
         // Procedure and struct instances are appended while other bodies are being lowered; code holds pointers
         // into these arrays, so their storage must never move (instantiate_* fails closed at the capacity).
-        if reserve(&c.m.procs, len(c.entries) + MAX_MONO_INSTANCES) != nil ||
+        if len(c.entries) > max(int) - MAX_MONO_INSTANCES ||
+           reserve(&c.m.procs, len(c.entries) + MAX_MONO_INSTANCES) != nil ||
            reserve(&c.m.structs, len(c.entries) + MAX_MONO_INSTANCES) != nil {
             c.m.rejected = true
             return // without the reserved storage the held pointers would move
@@ -488,6 +549,10 @@ lower_files :: proc(c: ^Ctx, files: []^ast.File) {
         if e.kind == .Proc && !m.refused {
             resolve_signature(c, e)
         }
+    }
+    reject_dependency_effects(c, false)
+    if m.linked && !module_ok(m) {
+        return
     }
     for e in c.entries {
         if e.kind == .Proc && !e.failed && !m.refused {
@@ -512,7 +577,10 @@ lower_files :: proc(c: ^Ctx, files: []^ast.File) {
                 return // a write set is incomplete: no parameter mode and no borrow check may use it
             }
             finalize_param_modes(c)
-            check_borrows(c)
+            reject_dependency_effects(c, true)
+            if !m.linked || module_ok(m) {
+                check_borrows(c)
+            }
         }
         if module_ok(m) {
             analyze_loops(c)
@@ -533,7 +601,9 @@ collect_decls :: proc(c: ^Ctx, f: ^ast.File) {
         case ^ast.Value_Decl:
             collect_value_decl(c, n)
         case ^ast.Import_Decl:
-            collect_import(c, n)
+            if !c.m.linked {
+                collect_import(c, n)
+            }
         case ^ast.Foreign_Import_Decl:
             diag_node(c, .E_FOREIGN, n, "foreign imports are not part of the verified fragment")
         case ^ast.Foreign_Block_Decl:
@@ -587,17 +657,19 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
         return
     }
     name := intern(c, name_ident.name)
-    if is_reserved_name(name) {
+    if graph_reserved(c, name) {
         diag_node(c, .E_DUPLICATE_DECL, name_ident, "'%s' redeclares a universe name or compiler temporary; the verified fragment does not model shadowing it", name)
         return
     }
-    entry, entry_err := new(Entry)
+    // lifetime: the syntax arena owns the declaration entry through lowering.
+    entry, entry_err := new(Entry, c.entries.allocator)
     if entry_err != nil {
         c.m.rejected = true
         return
     }
     entry.name = name
     entry.vd = vd
+    entry.file = c.active_file
     entry.proc_index = -1
 
     value := ast.unparen_expr(vd.values[0])
@@ -625,6 +697,9 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
     case ^ast.Enum_Type:
         entry.kind = .Enum
         check_attributes(c, vd, entry, false)
+    case ^ast.Selector_Expr:
+        entry.kind = .Unknown if c.advanced else .Const
+        check_attributes(c, vd, entry, false)
     case ^ast.Ident:
         entry.kind = .Unknown
         check_attributes(c, vd, entry, false)
@@ -650,7 +725,7 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
         diag_node(c, .E_UNSUPPORTED_TYPE, value, "this type declaration is not part of the verified fragment")
         return
     case ^ast.Bad_Expr, ^ast.Implicit, ^ast.Undef, ^ast.Basic_Lit, ^ast.Basic_Directive, ^ast.Ellipsis, ^ast.Comp_Lit,
-         ^ast.Tag_Expr, ^ast.Unary_Expr, ^ast.Binary_Expr, ^ast.Paren_Expr, ^ast.Selector_Expr, ^ast.Implicit_Selector_Expr,
+         ^ast.Tag_Expr, ^ast.Unary_Expr, ^ast.Binary_Expr, ^ast.Paren_Expr, ^ast.Implicit_Selector_Expr,
          ^ast.Selector_Call_Expr, ^ast.Index_Expr, ^ast.Deref_Expr, ^ast.Slice_Expr, ^ast.Matrix_Index_Expr,
          ^ast.Field_Value, ^ast.Ternary_If_Expr, ^ast.Ternary_When_Expr, ^ast.Or_Else_Expr, ^ast.Or_Return_Expr,
          ^ast.Or_Branch_Expr, ^ast.Type_Assertion, ^ast.Type_Cast, ^ast.Auto_Cast, ^ast.Asm_Template, ^ast.Asm_Register,
@@ -666,8 +741,23 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
         diag_node(c, .E_DUPLICATE_DECL, name_ident, "'%s' is already declared", name)
         return
     }
+    if c.m.linked {
+        if entry.kind == .Generic_Struct || entry.kind == .Generic_Proc {
+            diag_node(c, .E_GENERIC_SPEC, vd, "generic declarations are unsupported in linked packages")
+            return
+        }
+        if !add_package_origin(c, entry, name) {
+            return
+        }
+    }
     c.by_name[name] = entry
-    append(&c.entries, entry)
+    if c.by_name[name] != entry {
+        c.m.refused = true
+        return
+    }
+    if count, err := append(&c.entries, entry); err != nil || count != 1 {
+        c.m.refused = true
+    }
 }
 
 // Names the frontend resolves itself before (or without) consulting scopes.
@@ -704,6 +794,14 @@ check_attributes :: proc(c: ^Ctx, vd: ^ast.Value_Decl, entry: ^Entry, is_proc: b
             }
             switch {
             case name == "private":
+                entry.is_private = true
+                if c.m.linked && has_value {
+                    field := elem.derived_expr.(^ast.Field_Value)
+                    literal, is_literal := ast.unparen_expr(field.value).derived_expr.(^ast.Basic_Lit)
+                    if !is_literal || (literal.tok.text != "\"package\"" && literal.tok.text != "`package`") {
+                        diag_node(c, .E_ATTRIBUTE, elem, "only package-private visibility is supported in linked packages")
+                    }
+                }
             case is_proc && (name == "raven_checked" || name == "raven_wrap") && has_value:
                 diag_node(c, .E_ATTRIBUTE, elem, "attribute '%s' takes no value", name)
             case is_proc && name == "raven_checked":
@@ -784,32 +882,7 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
             diag_node(c, .E_UNKNOWN_TYPE, x, "unknown type '%s'", name)
             return {}, false
         }
-        if entry.kind == .Unknown {
-            classify_unknown(c, entry)
-        }
-        #partial switch entry.kind {
-        case .Generic_Struct:
-            entry.inst_count += 1
-            diag_node(c, .E_GENERIC_SPEC, x, "parametric struct '%s' needs its arguments: write %s(...)", name, name)
-            return {}, false
-        case .Struct:
-            if !resolve_entry(c, entry) {
-                return {}, false
-            }
-            return Type{kind = .Struct, name = entry.name}, true
-        case .Enum:
-            if !resolve_entry(c, entry) {
-                return {}, false
-            }
-            return Type{kind = .Enum, name = entry.name}, true
-        case .Alias:
-            if !resolve_entry(c, entry) {
-                return {}, false
-            }
-            return entry.type, true
-        }
-        diag_node(c, .E_UNKNOWN_TYPE, x, "'%s' is not a type", name)
-        return {}, false
+        return resolve_named_type(c, entry, x, name)
     case ^ast.Pointer_Type:
         switch where_ {
         case .Field:  diag_node(c, .E_POINTER_FIELD, x, "pointer-typed struct fields are not supported")
@@ -856,6 +929,12 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
     case ^ast.Proc_Type:
         diag_node(c, .E_PROC_VALUE, x, "procedure-typed values are not supported")
     case ^ast.Selector_Expr:
+        if entry, matched := qualified_entry(c, x); matched {
+            if entry == nil {
+                return {}, false
+            }
+            return resolve_named_type(c, entry, x, n.field.name)
+        }
         diag_node(c, .E_UNKNOWN_TYPE, x, "package-qualified types are not supported")
     case ^ast.Struct_Type, ^ast.Enum_Type:
         diag_node(c, .E_UNSUPPORTED_TYPE, x, "anonymous struct/enum types are not supported; declare a named type")
@@ -872,6 +951,36 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
     case:
         diag_node(c, .E_UNSUPPORTED_TYPE, x, "this is not a supported type")
     }
+    return {}, false
+}
+
+@(private = "file")
+resolve_named_type :: proc(c: ^Ctx, entry: ^Entry, x: ^ast.Expr, name: string) -> (Type, bool) {
+    if entry.kind == .Unknown {
+        classify_unknown(c, entry)
+    }
+    #partial switch entry.kind {
+    case .Generic_Struct:
+        entry.inst_count += 1
+        diag_node(c, .E_GENERIC_SPEC, x, "parametric struct '%s' needs its arguments: write %s(...)", name, name)
+        return {}, false
+    case .Struct:
+        if !resolve_entry(c, entry) {
+            return {}, false
+        }
+        return Type{kind = .Struct, name = entry.name}, true
+    case .Enum:
+        if !resolve_entry(c, entry) {
+            return {}, false
+        }
+        return Type{kind = .Enum, name = entry.name}, true
+    case .Alias:
+        if !resolve_entry(c, entry) {
+            return {}, false
+        }
+        return entry.type, true
+    }
+    diag_node(c, .E_UNKNOWN_TYPE, x, "'%s' is not a type", name)
     return {}, false
 }
 
@@ -938,8 +1047,21 @@ classify_unknown :: proc(c: ^Ctx, e: ^Entry) {
         e.kind = .Const // `A :: B`, `B :: A`: a cycle, reported when resolved
         return
     }
+    prior := activate_package_file(c, e.file)
+    defer restore_package_scope(c, prior)
     e.classifying = true
     defer e.classifying = false
+    value := ast.unparen_expr(e.vd.values[0])
+    if _, is_sel := value.derived_expr.(^ast.Selector_Expr); is_sel {
+        e.kind = .Const
+        if other, matched := qualified_entry(c, value); matched && other != nil {
+            classify_unknown(c, other)
+            if other.kind == .Struct || other.kind == .Enum || other.kind == .Alias {
+                e.kind = .Alias
+            }
+        }
+        return
+    }
     if call, is_call := ast.unparen_expr(e.vd.values[0]).derived_expr.(^ast.Call_Expr); is_call {
         // only reachable in the advanced fragment: `A :: G(args)` is a type when G is a parametric struct
         e.kind = .Const
@@ -977,6 +1099,8 @@ classify_unknown :: proc(c: ^Ctx, e: ^Entry) {
 }
 
 resolve_entry :: proc(c: ^Ctx, e: ^Entry) -> bool {
+    prior := activate_package_file(c, e.file)
+    defer restore_package_scope(c, prior)
     if c.m.refused {
         return false
     }
@@ -1267,6 +1391,8 @@ lower_const :: proc(c: ^Ctx, e: ^Entry) -> bool {
 // ---------------------------------------------------------------- procedures
 
 resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
+    prior := activate_package_file(c, e.file)
+    defer restore_package_scope(c, prior)
     vd := e.vd
     pl := ast.unparen_expr(vd.values[0]).derived_expr.(^ast.Proc_Lit)
     pd := Proc_Decl{}
@@ -1344,7 +1470,7 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
                     continue
                 }
                 pname := intern(c, id.name)
-                if is_reserved_name(pname) {
+                if graph_reserved(c, pname) {
                     diag_node(c, .E_DUPLICATE_DECL, nm, "'%s' redeclares a universe name or compiler temporary; the verified fragment does not model shadowing it", pname)
                     ok = false
                     continue

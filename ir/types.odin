@@ -743,7 +743,16 @@ Fragment :: enum u8 {
     Advanced, // stage 10+: arrays, slices, annotated loops
 }
 
+@(private)
+Package_Origin :: struct {
+    directory, source_name: string, // lifetime: the Module arena owns both names
+    index:                  int,
+    visible:                bool,
+}
+
 Module :: struct {
+    origins:      map[string]Package_Origin,
+    linked:       bool,
     fragment:     Fragment,
     package_name: string,
     files:        [dynamic]File_Info,

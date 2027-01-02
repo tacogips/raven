@@ -203,11 +203,17 @@ lower_call_stmt :: proc(c: ^Ctx, e: ^ast.Expr, out: ^[dynamic]^Stmt, sp: Source_
     if !is_call {
         return false
     }
-    id, is_id := ast.unparen_expr(ce.expr).derived_expr.(^ast.Ident)
-    if !is_id {
-        return false
+    entry, found := qualified_entry(c, ce.expr)
+    if found && entry == nil {
+        return true
     }
-    entry, found := c.by_name[intern(c, id.name)]
+    if !found {
+        id, is_id := ast.unparen_expr(ce.expr).derived_expr.(^ast.Ident)
+        if !is_id {
+            return false
+        }
+        entry, found = c.by_name[intern(c, id.name)]
+    }
     call := ce
     if found && entry.kind == .Generic_Proc {
         inst, fce := instantiate_call(c, entry, ce, sp)
