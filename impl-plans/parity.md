@@ -20,6 +20,7 @@ must be checked explicitly or exposed as proof obligations.
 | Control flow | Loop state, invariant and decreasing measure or explicit finite bound, and well-founded recursion. Demonstrate failure outside the domain. |
 | References | Read-only references, disjoint mutable updates and write-back for supported borrowed subobjects. Reject escaping or overlapping aliases. |
 | Usability | Source-oriented CLI, reusable proof support, actionable diagnostics, documented assumptions and independent adversarial regression tests. |
+| Model simulation diagnostics | Raven checks terminal and guard-local Quint retry products before random simulations, reports slow runs using processor time, and stops over-limit model process groups. See [measurements and remaining gaps](raven-slow-models.md). |
 | Project checks | Shared Odin test programs and read-only formal coverage requirements are available through the native CLI. Compatible Quint simulations and refutations share launches and retain per-part reuse keys. The launch-count tests and the Quint 0.35.1 compatibility work are described in the [Quint migration](../docs/migration/raven-quint-once.md). See the [one-owner migration](../docs/migration/raven-one-owner.md) for configuration, adoption, macOS measurements, and the open Linux runtime checks. |
 
 Stages 6–9 establish the initial fragment. The advanced cases extend it with

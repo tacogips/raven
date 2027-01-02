@@ -422,6 +422,8 @@ dispatch :: proc(argv: []string) -> int {
 		return cmd_formal(args[1:])
 	case "verify":
 		return cmd_verify(args[1:])
+	case "exec-limited":
+		when ODIN_OS != .Windows {return cmd_exec_limited(args[1:])}
 	case "self-link":
 		return cmd_self_link(args[1:])
 	case "install":

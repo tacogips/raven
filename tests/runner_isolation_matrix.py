@@ -42,8 +42,10 @@ os.chmod(out, 0o755)
 ''' % RUNNER_SRC
 
 def run(work, args, **env):
-    # RAVEN_RUNNER from the caller must not leak into "unset" cases.
-    base = {k: v for k, v in os.environ.items() if k not in ("RAVEN_RUNNER", "RAVEN_RUNNER_BIN", "RAVEN_BUILD_ROOT")}
+    # Isolate the runner defaults and select the fixture compiler through PATH.
+    base = os.environ.copy()
+    for key in ("RAVEN_RUNNER", "RAVEN_RUNNER_BIN", "RAVEN_BUILD_ROOT", "RAVEN_TOOL_ODIN"):
+        base.pop(key, None)
     full = dict(base, HOME=str(work), XDG_CONFIG_HOME=str(work / "config"),
                 LOG=str(work / "log"), PATH=f"{work}{os.pathsep}{os.environ['PATH']}", **env)
     return subprocess.run([CLI, "quint", *args], cwd=work, env=full, text=True,

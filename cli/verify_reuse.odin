@@ -28,6 +28,7 @@ Reuse_Tool_Info :: struct {
 
 Verify_Reuse :: struct {
 	plan: formal.Plan,
+	budget: formal.Budget,
 	allocator: mem.Allocator, // owns everything the state keeps for the whole command
 	store, shared: reuse.Store,
 	project, unshared, failed_store, output: string,
@@ -380,6 +381,10 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 			reuse_add_tool(state, &c, .C)
 			if state.apple.ok {reuse_add_tool(state, &c, .Clang)}
 		case .Model:
+			if part.simulate {
+				entry, _ := verify_part_budget(state.budget, state.plan, index)
+				reuse.add_value(&c, "simulation-combination-limit", fmt.aprint(formal.combination_limit(state.budget, entry)))
+			}
 			reuse.add_quint(&c, part.path)
 			reuse_add_tool(state, &c, .Quint)
 			reuse_add_tool(state, &c, .Evaluator)
@@ -435,10 +440,10 @@ verify_part_inputs :: proc(state: ^Verify_Reuse, cache: ^reuse.Cache, index: int
 	return Reuse_Choice{before = before, reason = c.reason, is_local = is_local, local = c.local, odin_runtime = runtime, inputs = inputs}
 }
 
-make_verify_reuse :: proc(plan: formal.Plan, out: Output, fresh: bool, read_only := false) -> Verify_Reuse {
+make_verify_reuse :: proc(plan: formal.Plan, budget: formal.Budget, out: Output, fresh: bool, read_only := false) -> Verify_Reuse {
 	cache, cache_err := reuse.cache_make(context.allocator)
 	state := Verify_Reuse{
-		plan = plan,
+		plan = plan, budget = budget,
 		allocator = context.allocator,
 		store = reuse.Store{dir = join_path(out.dir, "verify-store/v1")} if out.dir != "" else {},
 		fresh = fresh, cache = cache, output = out.dir,

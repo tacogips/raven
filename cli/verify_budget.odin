@@ -44,7 +44,7 @@ print_verify_budget :: proc(budget: formal.Budget, plan: formal.Plan, results: [
 		if result.verdict == .Within {continue}
 		label := part_label(plan, index)
 		entry, found := verify_part_budget(budget, plan, index)
-		limit := entry.limit if found else ordinary
+		limit := entry.limit if found && entry.limit != 0 else ordinary
 		cpu := f64(result.cpu_ms) / 1000
 		switch result.verdict {
 		case .Within:
@@ -58,7 +58,7 @@ print_verify_budget :: proc(budget: formal.Budget, plan: formal.Plan, results: [
 			used := min(i64(result.seconds * 1000), result.cpu_ms)
 			fmt.printfln("slow %s: ran %.3f s, processor %.3f s, limit %d s", label, result.seconds, cpu, limit)
 			fmt.println("  make it smaller or split it; if it must take this long, write in raven.json:")
-			print_budget_suggestion(budget, label, max(formal.suggested_limit(used), ordinary + 1))
+			fmt.println(" ", print_budget_suggestion(budget, label, "limit", max(formal.suggested_limit(used), ordinary + 1)))
 		case .Allowed:
 			fmt.printfln("allowed %s: ran %.3f s, processor %.3f s, limit %d s (%s)", label, result.seconds, cpu, limit, entry.reason)
 		case .Stale:
@@ -69,10 +69,9 @@ print_verify_budget :: proc(budget: formal.Budget, plan: formal.Plan, results: [
 	return budget.enforced && slow > 0
 }
 
-@(private = "file")
-print_budget_suggestion :: proc(budget: formal.Budget, label: string, limit: int) {
+print_budget_suggestion :: proc(budget: formal.Budget, label, key: string, limit: int) -> string {
 	entry := Json_Dict{
-		{"limit", Json_Number_Int(fmt.aprint(limit))},
+		{key, Json_Number_Int(fmt.aprint(limit))},
 		{"reason", string("WHY")},
 	}
 	parts := Json_Dict{{label, entry}}
@@ -80,5 +79,5 @@ print_budget_suggestion :: proc(budget: formal.Budget, label: string, limit: int
 	if budget.limit != 0 {
 		fields = Json_Dict{{"limit", Json_Number_Int(fmt.aprint(budget.limit))}, {"parts", parts}}
 	}
-	fmt.println(" ", json_dumps(Json_Dict{{"version", Json_Number_Int("1")}, {"time", fields}}))
+	return json_dumps(Json_Dict{{"version", Json_Number_Int("1")}, {"time", fields}})
 }

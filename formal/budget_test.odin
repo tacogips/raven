@@ -17,8 +17,8 @@ verify_budget_boundaries :: proc(t: ^testing.T) {
 		}
 	}
 	entries := [?]Part_Budget{
-		{"model queue.qnt", 400, "short"},
-		{"model queue.qnt (safety)", 600, "exact"},
+		{label = "model queue.qnt", limit = 400, reason = "short"},
+		{label = "model queue.qnt (safety)", limit = 600, reason = "exact"},
 	}
 	b.parts = entries[:]
 	entry, found := part_budget(b, "model queue.qnt (safety)", "model queue.qnt")
@@ -37,4 +37,26 @@ verify_budget_boundaries :: proc(t: ^testing.T) {
 	testing.expect_value(t, suggested_limit(1), 60)
 	testing.expect_value(t, suggested_limit(300_001), 480)
 	testing.expect_value(t, suggested_limit(600_000), 900)
+}
+
+@(test)
+model_budget_boundaries :: proc(t: ^testing.T) {
+	testing.expect_value(t, model_stop({}, {}, false), 900)
+	testing.expect_value(t, model_stop({}, {limit = 480}, true), 1440)
+	testing.expect_value(t, model_stop({}, {stop = 1500}, true), 1500)
+	testing.expect(t, model_stop({}, {limit = max(int)}, true) <= MAX_MODEL_STOP)
+	testing.expect_value(t, time_verdict({}, {stop = 1500}, true, 1000, 1000), Time_Verdict.Within)
+	fixtures := [?]struct{samples: int, wall, cpu: i64, slow: bool}{
+		{100, 60_000, 9_999, false}, {100, 60_000, 10_000, true}, {200, 10_000, 10_000, false},
+		{100, 60_000, -1, false}, {max(int), max(i64), max(i64), false},
+	}
+	for test in fixtures {
+		_, slow := slow_rate(test.samples, test.wall, test.cpu, 20)
+		testing.expect_value(t, slow, test.slow)
+	}
+	ms, ok := simulation_ms("[ok] No violation found (11000ms at 9 traces/second).")
+	testing.expect(t, ok)
+	testing.expect_value(t, ms, i64(11000))
+	_, ok = simulation_ms("[ok] No violation found (11000ms at 9")
+	testing.expect(t, !ok)
 }

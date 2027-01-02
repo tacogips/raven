@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "../formal"
 
 QUINT_USAGE :: `raven-quint check [spec]
 raven-quint simulate [spec [invariant [traces [steps [seed]]]]] [--after-simulate PROGRAM [ARG...]]
@@ -121,6 +122,55 @@ quint_verify_args :: proc(args: []string, allocate: proc() -> (string, bool)) ->
 	return result, true
 }
 
+@(private = "file")
+quint_check_choices :: proc(spec, main, step, found: string) -> int {
+	if spec == "" || main == "" || step == "" || found == "" {
+		return fail(EXIT_USAGE, "quint check requires a specification, main, step and report path")
+	}
+	compiled := join_path(dirname(found), "typecheck.json")
+	if os.exists(compiled) && os.remove(compiled) != nil {
+		fmt.eprintln("choice analysis unavailable: cannot clear typecheck output")
+		return run({"quint", "typecheck", spec})
+	}
+	if os.exists(found) && os.remove(found) != nil {
+		return fail(EXIT_FAILURE, "cannot clear choice report %s", found)
+	}
+	defer if os.exists(compiled) && os.remove(compiled) != nil {
+		fmt.eprintln("choice analysis: cannot remove typecheck output")
+	}
+	null_path :: "NUL" when ODIN_OS == .Windows else "/dev/null"
+	null, err := os.open(null_path, {.Write})
+	if err != nil {return run({"quint", "typecheck", spec})}
+	// lifetime: this call owns null until the typecheck child has been reaped.
+	code := run({"quint", "typecheck", spec, "--out", compiled}, stdout = null, stderr = null)
+	if os.close(null) != nil {fmt.eprintln("choice analysis: cannot close null output")}
+	if code != 0 {return run({"quint", "typecheck", spec})}
+	text, ok := read_text(compiled)
+	if !ok {
+		fmt.eprintln("choice analysis unavailable: step choice product is unknown (cannot read Quint typecheck output)")
+		return 0
+	}
+	cutoff := formal.RETRIED_BELOW
+	valid_cutoff := true
+	if value, exists := os.lookup_env_alloc("QUINT_RETRY_NONDET_SMALLER_THAN", context.allocator); exists {
+		cutoff, valid_cutoff = strconv.parse_u64(value, 10)
+	}
+	choices := formal.Choices{product = 1, open = true}
+	if valid_cutoff {
+		analyzed, problem := formal.step_choices(text, main, step, cutoff)
+		if problem == "" {choices = analyzed} else {
+			fmt.eprintfln("choice analysis unavailable: %s", problem)
+		}
+	}
+	if choices.open || choices.product > 1 || choices.guard.product > 1 {
+		report := formal.choices_text(choices)
+		if report == "" || os.write_entire_file(found, transmute([]byte)report) != nil {
+			fmt.eprintln("choice analysis unavailable: cannot write report")
+		}
+	}
+	return 0
+}
+
 cmd_quint :: proc(args: []string) -> int {
 	cmd := args[0] if len(args) > 0 else "help"
 	rest := args[1:] if len(args) > 0 else args
@@ -143,6 +193,10 @@ cmd_quint :: proc(args: []string) -> int {
 		fmt.println(QUINT_USAGE)
 		return 0
 	case "check":
+		if len(rest) == 9 && rest[1] == "--main" && rest[3] == "--init" && rest[5] == "--step" && rest[7] == "--found" {
+			if rest[4] == "" {return fail(EXIT_USAGE, "quint check requires an init action")}
+			return quint_check_choices(rest[0], rest[2], rest[6], rest[8])
+		}
 		if len(rest) > 1 {return fail(EXIT_USAGE, "quint check accepts at most one specification")}
 		return run({"quint", "typecheck", quint_operand(rest, 0, "specs/counter.qnt")})
 	case "verify":

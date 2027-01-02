@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import time
 
-from retention_faults import TOOL, ROOT
+from retention_faults import TOOL, ROOT, fixture_env
 
 with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as tmp:
     base = Path(tmp).resolve()
@@ -52,7 +52,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     cli = ROOT / "bin/raven"
     project = base / "quint-arguments"
     project.mkdir()
-    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+    env = fixture_env(base,
                RAVEN_BUILD_ROOT=str(base / "external"), FAULT="ok")
     for args in (["check", "first.qnt", "second.qnt"],
                  ["simulate", "--after-simulate"], ["simulate", "--after-simulate", ""],
@@ -107,7 +107,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     (base / "raven-quint").symlink_to(ROOT / "bin/raven")
     project = base / "path-alias"
     project.mkdir()
-    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+    env = fixture_env(base,
                RAVEN_BUILD_ROOT=str(base / "external"), FAULT="ok",
                **{"RAVEN_TOOL_CONSUMER WITH SPACES": "/definitely/missing"})
     env.pop("RAVEN_QUINT_KEEP_ALL", None)
@@ -142,7 +142,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
         project = base / mode
         project.mkdir()
         (project / "neighbor-evidence").write_text("untouched")
-        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+        env = fixture_env(base,
                    RAVEN_BUILD_ROOT=str(base / "external"), FAULT="replay" if mode == "replay" else "ok",
                    SENTINEL="inherited", RAVEN_TRACE_DIR="stale")
         env.pop("RAVEN_QUINT_KEEP_ALL", None)
@@ -197,13 +197,14 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     for suffix in (["--after-replay"], ["--after-replay", ""], ["a", "b", "1", "1", "1", "extra", "--after-replay", str(consumer)]):
         project = base / ("invalid" + str(len(list(base.iterdir()))))
         project.mkdir()
-        result = subprocess.run([str(ROOT / "bin/raven"), "quint", "test", *suffix], cwd=project, env=dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"], FAULT="ok"), capture_output=True)
+        result = subprocess.run([str(ROOT / "bin/raven"), "quint", "test", *suffix], cwd=project,
+                                env=fixture_env(base, FAULT="ok"), capture_output=True)
         assert result.returncode == 2 and not (project / ".raven").exists()
         assert not (project / "quint.args").exists() and not (project / "odin.args").exists()
     for mode, keep in ((mode, keep) for mode in ("generator", "incomplete", "build", "preextra", "extra", "file", "link", "dir", "placement", "numbering", "replayedit") for keep in (False, True)):
         project = base / ("guard-" + mode + str(keep))
         project.mkdir()
-        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+        env = fixture_env(base,
                    RAVEN_BUILD_ROOT=str(base / "external"), FAULT=mode)
         env.pop("RAVEN_QUINT_KEEP_ALL", None)
         if keep: env["RAVEN_QUINT_KEEP_ALL"] = "1"
@@ -229,7 +230,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     # A native executable receives literal argv, including shell metacharacters.
     project = base / "native-argv"
     project.mkdir()
-    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+    env = fixture_env(base,
                RAVEN_BUILD_ROOT=str(base / "external"), FAULT="ok")
     env.pop("RAVEN_QUINT_KEEP_ALL", None)
     (base / "native printf with spaces").symlink_to("/usr/bin/printf")
@@ -243,7 +244,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     # A failed lookup must preserve the fully replayed corpus.
     project = base / "missing-program"
     project.mkdir()
-    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+    env = fixture_env(base,
                RAVEN_BUILD_ROOT=str(base / "external"), FAULT="ok")
     env.pop("RAVEN_QUINT_KEEP_ALL", None)
     result = subprocess.run([str(ROOT / "bin/raven"), "quint", "test", "x", "safe", "2", "7", "111",
@@ -257,7 +258,7 @@ sys.exit(int(os.environ.get("CONSUMER_EXIT", "0")))
     for command in ("test", "simulate"):
         project = base / ("plain-" + command)
         project.mkdir()
-        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+        env = fixture_env(base,
                    RAVEN_BUILD_ROOT=str(base / "external"), FAULT="ok")
         env.pop("RAVEN_QUINT_KEEP_ALL", None)
         suffix = ["x", "safe", "2", "7", "111"]
@@ -296,7 +297,7 @@ assert folder.exists()
     for keep in (False, True):
         project = base / str(keep)
         project.mkdir()
-        env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+        env = fixture_env(base,
                    RAVEN_BUILD_ROOT=str(base / "external"), RAVEN_RUNNER="distinct", FAULT="overlap")
         env.pop("RAVEN_QUINT_KEEP_ALL", None)
         if keep: env["RAVEN_QUINT_KEEP_ALL"] = "1"

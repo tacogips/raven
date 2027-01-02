@@ -9,6 +9,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 
+
+def fixture_env(tools, **settings):
+    env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"], **settings)
+    env.pop("RAVEN_TOOL_ODIN", None)
+    return env
+
+
 # A fixed, small corpus makes partial output and post-replay changes deterministic.
 TOOL = '''#!/usr/bin/env python3
 import json, os, shutil, signal, sys
@@ -80,7 +87,7 @@ else:
 def exercise(base, mode, code):
     project = base / mode
     project.mkdir()
-    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+    env = fixture_env(base,
                RAVEN_BUILD_ROOT=str(base / "external volume"), RAVEN_RUNNER="replay", FAULT=mode)
     env.pop("RAVEN_QUINT_KEEP_ALL", None)
     subprocess.run([ROOT / "bin/raven", "builds", "prepare"], cwd=project, env=env, check=True)
@@ -121,7 +128,7 @@ def exercise(base, mode, code):
 def overlap(base):
     project = base / "two concurrent replays"
     project.mkdir()
-    env = dict(os.environ, PATH=str(base) + os.pathsep + os.environ["PATH"],
+    env = fixture_env(base,
                RAVEN_BUILD_ROOT=str(base / "external volume"), RAVEN_RUNNER="distinct", FAULT="overlap")
     env.pop("RAVEN_QUINT_KEEP_ALL", None)
     cli = ROOT / "bin/raven"

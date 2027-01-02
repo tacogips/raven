@@ -19,6 +19,7 @@ Step :: struct {
 	problem:       string, // when the step could not be prepared
 	count:         int,      // -1: at least one
 	runner_traces: []string, // directories whose sorted *.itf.json are appended to argv at start
+	probe, simulates: bool,
 	run_traces:    string,   // the same for D/runs, without traces whose vars is empty; "" for none
 }
 
@@ -111,8 +112,11 @@ part_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: 
 		append(&steps, Step{argv = argv[:]})
 	case .Model:
 		c := part.config
-		append(&steps, Step{argv = arguments(raven, "quint", "check", part.path)})
-		if part.simulate {append(&steps, simulation_step(part, d, nil))}
+		if part.simulate {
+			append(&steps, ..simulation_steps(part, d, raven, nil))
+		} else {
+			append(&steps, Step{argv = arguments(raven, "quint", "check", part.path)})
+		}
 		if len(part.runs) > 0 || c.runs != "" {
 			runs := join_path(d, "runs")
 			match := c.runs
@@ -214,7 +218,7 @@ simulation_step :: proc(part: formal.Part, dir: string, names: []string) -> Step
 	}
 	if _, e := append(&argv, "--max-samples", fmt.aprint(c.samples), "--max-steps", fmt.aprint(c.steps),
 		"--seed", simulation_seed(c), "--backend", "rust", "--verbosity", "1"); e != nil {return Step{problem = "cannot allocate simulation command"}}
-	step := Step{}
+	step := Step{simulates = true}
 	if part.traces {
 		random := join_path(dir, "random")
 		if _, e := append(&argv, "--n-traces", fmt.aprint(c.traces), "--out-itf", strings.concatenate({random, "/{seq}.itf.json"})); e != nil {
@@ -227,8 +231,24 @@ simulation_step :: proc(part: formal.Part, dir: string, names: []string) -> Step
 	return step
 }
 
+@(private = "file")
+simulation_steps :: proc(part: formal.Part, dir, raven: string, names: []string) -> []Step {
+	steps, err := make([]Step, 3)
+	if err != nil {out_of_memory()}
+	c := part.config
+	steps[0] = Step{argv = arguments(raven, "quint", "check", part.path, "--main", part.module,
+		"--init", c.init, "--step", c.step, "--found", join_path(dir, "choices"))}
+	steps[1] = Step{probe = true, argv = arguments("quint", "run", part.path, "--main", part.module,
+		"--init", c.init, "--step", c.step, "--no-invariant", "--max-samples", "1",
+		"--max-steps", fmt.aprint(c.steps), "--seed", simulation_seed(c), "--n-threads", "1",
+		"--backend", "rust", "--verbosity", "2")}
+	steps[2] = simulation_step(part, dir, names)
+	return steps
+}
+
 Together :: struct {
 	names: []string, // one report per group part, owned by the command arena
+	stopped: []string,
 }
 
 short_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index: int, raven: string,
@@ -240,19 +260,16 @@ short_steps :: proc(part: formal.Part, plan: formal.Plan, dirs: []string, index:
 	}
 	full := part_steps(part, plan, dirs, index, raven, odin_env)
 	if part.kind != .Model || len(full) < 2 {return full, false}
-	start := 1
-	if group, found := formal.together_of(plan, index); found && decided.names[group] != "" {start += 1}
-	return full[start:], true
+	if !part.simulate {return full[1:], true}
+	if group, found := formal.together_of(plan, index); found && decided.names[group] != "" {
+		return full[3:], true
+	}
+	return full, false
 }
 
 group_steps :: proc(part: formal.Part, dir, raven: string, names: []string) -> []Step {
 	if part.tool == .Simulations {
-		step := simulation_step(part, dir, names)
-		if len(step.argv) == 0 {return nil}
-		steps, err := make([]Step, 1)
-		if err != nil {return nil}
-		steps[0] = step
-		return steps
+		return simulation_steps(part, dir, raven, names)
 	}
 	argv, err := make([dynamic]string)
 	if err != nil {return nil}

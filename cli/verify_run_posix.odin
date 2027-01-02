@@ -2,7 +2,8 @@
 package main
 
 // Runs a plan with at most `jobs` parts at a time. No threads: every step is one child of
-// this process, awaited with waitpid(-1). Everything lives in the command arena.
+// this process, awaited with waitpid(-1). Model commands run in bounded process groups.
+// Everything lives in the command arena.
 
 import "core:fmt"
 import "core:mem"
@@ -25,6 +26,15 @@ Running :: struct {
 	process: os.Process,
 	start:   time.Tick,
 	cpu_us:  i64,
+	step_start: time.Tick,
+	step_cpu_us: i64,
+	probe_wall_ms: i64,
+	bound: int,
+	wall_killed: bool,
+	limits: Model_Limits,
+	choices: formal.Choices,
+	notes: [dynamic]string,
+	stopped: string,
 	log:     string,
 	manifest: string,
 	slot:    reuse.Slot,
@@ -125,6 +135,21 @@ with_traces :: proc(step: Step, log: string) -> (argv: []string, message: string
 advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 	for p.next < len(p.steps) {
 		step := p.steps[p.next]
+		if step.probe {
+			p.choices = read_model_choices(r.dirs[p.part])
+			probe_can_confirm := p.choices.certain && p.choices.exhaustive && !p.choices.open
+			if p.choices.enabled || p.choices.product <= p.limits.combinations ||
+			   (p.choices.guard.product > p.limits.combinations && !probe_can_confirm) {
+				if p.choices.guard.product > p.limits.combinations {
+					return true, stop_for_combinations(p, guard_warning(model_name(r.plan, p.part), p.choices.guard, p.limits.combinations))
+				}
+				if p.choices.open {
+					model_note(p, choices_note(model_name(r.plan, p.part), p.choices))
+				}
+				p.next += 1
+				continue
+			}
+		}
 		if step.problem != "" {
 			append_log(p.log, fmt.aprintf("%s\n", step.problem))
 			return true, EXIT_FAILURE
@@ -221,7 +246,33 @@ advance :: proc(r: ^Run, p: ^Running) -> (done: bool, code: int) {
 				return true, EXIT_FAILURE
 			}
 		}
+		p.bound, p.wall_killed = 0, false
+		before: posix.sigset_t
+		if p.limits.stop > 0 {
+			p.bound = max(1, p.limits.stop - int(max(p.cpu_us, 0) / 1_000_000))
+			if step.probe {p.bound = PROBE_SECONDS}
+			desc.command = limited_command(r.raven, p.bound, command)
+			if desc.command == nil {
+				os.close(null_in)
+				os.close(log)
+				return true, EXIT_FAILURE
+			}
+			before = block_signals()
+		}
+		p.step_start = time.tick_now()
 		process, start_err := os.process_start(desc)
+		if p.bound > 0 {
+			if start_err == nil && !group_add(posix.pid_t(process.pid)) {
+				group_end(posix.pid_t(process.pid))
+				wait_exit_code(process)
+				restore_signals(before)
+				os.close(null_in)
+				os.close(log)
+				append_log(p.log, "cannot register verification process group\n")
+				return true, EXIT_FAILURE
+			}
+			restore_signals(before)
+		}
 		if p.slot.lock != 0 && !reuse.slot_lend(p.slot, false) {
 			append_log(p.log, "cannot reset the verification slot descriptor\n")
 		}
@@ -261,7 +312,17 @@ step_result :: proc(p: Running, code: int) -> int {
 @(private = "file")
 advance_part :: proc(r: ^Run, p: ^Running, previous: int) -> (done: bool, code: int) {
 	ended, result := true, previous
-	if previous == 0 {ended, result = advance(r, p)}
+	if previous == 0 {
+		for {
+			ended, result = advance(r, p)
+			if !ended || result == 0 || p.stopped != "" || p.next >= len(p.steps) || !p.steps[p.next].probe {break}
+			if p.choices.guard.product > p.limits.combinations {
+				return true, stop_for_combinations(p, guard_warning(model_name(r.plan, p.part), p.choices.guard, p.limits.combinations))
+			}
+			model_note(p, choices_note(model_name(r.plan, p.part), p.choices))
+			p.next += 1
+		}
+	}
 	if !ended || result == 0 || !p.short {return ended, result}
 
 	dir := r.dirs[p.part]
@@ -305,13 +366,14 @@ finish_part :: proc(r: ^Run, p: ^Running, step_code: int) {
 	code := step_code
 	if formal.group_tool(r.plan.parts[p.part].tool) {
 		group_result(r, p^, step_code)
+		if p.stopped != "" {r.decided.stopped[p.part] = p.stopped}
 		code = 0
 	}
 	elapsed := time.tick_since(p.start)
 	wall_ms := i64(elapsed / time.Millisecond)
 	cpu_ms := p.cpu_us / 1000 if p.cpu_us >= 0 else -1
 	verdict: formal.Time_Verdict
-	if r.plan.parts[p.part].kind != .Tool && r.plan.parts[p.part].kind != .Setup {
+	if p.stopped == "" && r.plan.parts[p.part].kind != .Tool && r.plan.parts[p.part].kind != .Setup {
 		entry, found := verify_part_budget(r.budget, r.plan, p.part)
 		verdict = formal.time_verdict(r.budget, entry, found, wall_ms, cpu_ms)
 	}
@@ -319,7 +381,7 @@ finish_part :: proc(r: ^Run, p: ^Running, step_code: int) {
 	if p.borrowed_slot {r.slots.inherited_used = false}
 	passed := code == 0
 	r.results[p.part] = Part_Result{state = .Passed if passed else .Failed, code = code, seconds = time.duration_seconds(elapsed), log = p.log,
-		cpu_ms = cpu_ms, verdict = verdict}
+		cpu_ms = cpu_ms, verdict = verdict, notes = p.notes[:], stopped = p.stopped}
 	formal.schedule_finish(&r.schedule, p.part, passed)
 	report(r, p.part, passed)
 	verify_after_part(r.reuse_state, p.part, code, r.budget.enforced && verdict == .Slow, r.dirs[p.part])
@@ -368,11 +430,25 @@ fill :: proc(r: ^Run) {
 		}
 		p.manifest = lean_share_for(r.reuse_state, r.dirs, part)
 		item := r.plan.parts[part]
+		p.limits = model_limits(r.budget, r.plan, part)
+		if item.kind == .Model {
+			if group, found := formal.together_of(r.plan, part); found && r.decided.stopped[group] != "" {
+				p.stopped = r.decided.stopped[group]
+				append_log(p.log, p.stopped)
+				finish_part(r, &p, EXIT_FAILURE)
+				continue
+			}
+		}
 		if formal.group_tool(item.tool) {
 			names, members, names_err := formal.together_names(r.plan, r.reuse_state.run_parts, part, context.allocator)
 			if names_err == nil && members >= 2 && (item.tool != .Witnesses || len(names) >= 2) {
-				p.group_names = names
-				p.steps = group_steps(item, r.dirs[part], r.raven, names)
+				if item.tool == .Simulations {
+					p.limits.combinations = common_combinations(r.budget, r.plan, part, r.reuse_state.run_parts)
+				}
+				if item.tool != .Simulations || p.limits.combinations != 0 {
+					p.group_names = names
+					p.steps = group_steps(item, r.dirs[part], r.raven, names)
+				}
 			}
 		} else {
 			p.steps, p.short = short_steps(item, r.plan, r.dirs, part, r.raven, r.odin_env, r.decided)
@@ -421,6 +497,8 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 	if after_err != nil || imported_err != nil {return nil, false}
 	decided, decided_err := make([]string, len(plan.parts))
 	if decided_err != nil {return nil, false}
+	stopped, stopped_err := make([]string, len(plan.parts))
+	if stopped_err != nil {return nil, false}
 	dirs := make([]string, len(plan.parts))
 	for part, i in plan.parts {
 		after[i] = part.after
@@ -441,7 +519,7 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 		dirs     = dirs,
 		results  = make([]Part_Result, len(plan.parts)),
 		schedule = schedule,
-		decided  = {decided},
+		decided  = {names = decided, stopped = stopped},
 		running  = make([dynamic]Running),
 		raven    = exe,
 		odin_env = reuse_state.odin_env,
@@ -460,6 +538,11 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 			r.results[i] = Part_Result{state = .Passed, reused = plan.parts[i].kind != .Tool}
 		}
 	}
+	if !group_signals() {
+		fail(EXIT_FAILURE, "cannot install verification process-group handlers")
+		return r.results, false
+	}
+	defer group_signals_end()
 	fill(&r)
 	for !formal.schedule_settled(r.schedule) {
 		if len(r.running) == 0 && !r.slots.waiting {
@@ -472,16 +555,21 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 		wait_err: posix.Errno
 		if len(r.running) > 0 {
 			flags: posix.Wait_Flags
-			if r.slots.waiting {flags = {.NOHANG}}
+			if r.slots.waiting || has_limited_children(&r) {flags = {.NOHANG}}
 			before := children_cpu_us()
 			pid = posix.waitpid(-1, &status, flags)
 			if pid == -1 {wait_err = posix.errno()}
 			after := children_cpu_us()
 			if before >= 0 && after >= before {cpu_us = after - before}
 		}
-		if pid == 0 && r.slots.waiting {
-			time.sleep(50*time.Millisecond)
-			fill(&r)
+		if pid == 0 {
+			for &running in r.running {enforce_wall_limit(&running)}
+			if r.slots.waiting {
+				time.sleep(50*time.Millisecond)
+				fill(&r)
+			} else {
+				time.sleep(10*time.Millisecond)
+			}
 			continue
 		}
 		if pid == -1 && wait_err == .EINTR {continue}
@@ -501,16 +589,26 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 		}
 		code := 128 + int(posix.WTERMSIG(status)) if posix.WIFSIGNALED(status) else int(posix.WEXITSTATUS(status))
 		p := r.running[at]
-		if cpu_us < 0 || p.cpu_us < 0 || cpu_us > max(i64) - p.cpu_us {
-			p.cpu_us = -1
+		if p.bound > 0 {
+			// The leader was reaped. Signal any remaining group members, then forget the group.
+			group_end(pid, leader_alive = false)
+			group_remove(pid)
+		}
+		p.step_cpu_us = cpu_us
+		if p.steps[p.next].probe {
+			p.probe_wall_ms += i64(time.tick_since(p.step_start) / time.Millisecond)
 		} else {
-			p.cpu_us += cpu_us
+			if cpu_us < 0 || p.cpu_us < 0 || cpu_us > max(i64) - p.cpu_us {
+				p.cpu_us = -1
+			} else {
+				p.cpu_us += cpu_us
+			}
 		}
 		// On Linux the handle of a process is a pidfd that the caller of waitpid closes.
 		when ODIN_OS == .Linux {
 			if p.process.handle != max(uintptr) {posix.close(posix.FD(p.process.handle))}
 		}
-		previous := step_result(p, code)
+		previous := verify_step_status(&r, &p, code)
 		if previous == 0 {p.next += 1}
 		done, part_code := advance_part(&r, &p, previous)
 		if done {
@@ -526,6 +624,108 @@ run_plan :: proc(plan: formal.Plan, budget: formal.Budget, dir: string, jobs: in
 	}
 	verify_times_write(reuse_state, r.results)
 	return r.results, true
+}
+
+@(private = "file")
+PROBE_SECONDS :: 10
+
+@(private = "file")
+read_model_choices :: proc(dir: string) -> formal.Choices {
+	if text, ok := read_text(join_path(dir, "choices")); ok {
+		if choices, parsed := formal.choices_parse(text); parsed {return choices}
+	}
+	return {}
+}
+
+// lifetime: the runner owns the current part and its notes live in the command arena.
+@(private = "file")
+model_note :: proc(p: ^Running, note: string) {
+	if note == "" {return}
+	fmt.println(note)
+	if _, err := append(&p.notes, note); err != nil {
+		append_log(p.log, "cannot retain model diagnostic for the summary\n")
+	}
+}
+
+// lifetime: the runner owns p; the message belongs to its command arena.
+@(private = "file")
+stop_for_combinations :: proc(p: ^Running, message: string) -> int {
+	p.stopped = message
+	p.short = false
+	fmt.println(message)
+	append_log(p.log, fmt.aprintf("%s\n", message))
+	return EXIT_FAILURE
+}
+
+// lifetime: the runner owns r and its currently executing part owns p.
+@(private = "file")
+verify_step_status :: proc(r: ^Run, p: ^Running, code: int) -> int {
+	step := p.steps[p.next]
+	over := p.bound > 0 && code != 0 && (p.wall_killed ||
+		code == 128 + int(posix.Signal.SIGXCPU) || p.step_cpu_us / 1_000_000 >= i64(p.bound))
+	config := r.plan.parts[p.part].config
+	if step.probe {
+		answer: formal.Probe_Answer
+		taken: int
+		if code == 0 {
+			text, _ := read_text(p.log)
+			answer, taken = formal.probe_answer(text[strings.last_index(text, "\n$ ") + 1:], config.steps)
+			if answer == .Ended && p.choices.certain && p.choices.exhaustive && !p.choices.open {
+				return stop_for_combinations(p, choices_warning(model_name(r.plan, p.part), p.choices, p.limits.combinations, taken, config.steps))
+			}
+		}
+		if p.choices.guard.product > p.limits.combinations {
+			return stop_for_combinations(p, guard_warning(model_name(r.plan, p.part), p.choices.guard, p.limits.combinations))
+		}
+		if answer != .Runs_On || p.choices.open {
+			model_note(p, choices_note(model_name(r.plan, p.part), p.choices))
+		}
+		return 0
+	}
+	if over {
+		p.stopped = stop_message(model_name(r.plan, p.part), p.limits.stop, p.wall_killed, p.choices, p.limits.combinations, r.budget)
+		p.short = false
+		append_log(p.log, p.stopped)
+		return EXIT_FAILURE
+	}
+	result := step_result(p^, code)
+	if result == 0 && step.simulates && p.limits.rate != 0 {
+		text, _ := read_text(p.log)
+		wall_ms, ok := formal.simulation_ms(text[strings.last_index(text, "\n$ ") + 1:])
+		if ok {
+			cpu_ms := p.step_cpu_us / 1000
+			tenths, slow := formal.slow_rate(config.samples, wall_ms, cpu_ms, p.limits.rate)
+			if slow {
+				model_note(p, rate_warning(model_name(r.plan, p.part), config.samples, min(wall_ms, cpu_ms), tenths, p.limits.rate, p.choices, p.limits.combinations))
+			}
+		}
+	}
+	return result
+}
+
+// lifetime: the runner owns r and all its executing parts.
+@(private = "file")
+has_limited_children :: proc(r: ^Run) -> bool {
+	for p in r.running {
+		if p.bound > 0 {return true}
+	}
+	return false
+}
+
+// lifetime: the currently executing part owns p.
+@(private = "file")
+enforce_wall_limit :: proc(p: ^Running) {
+	if p.bound == 0 || p.wall_killed {return}
+	limit := i64(p.limits.stop) * formal.WALL_FACTOR * 1000
+	elapsed := i64(time.tick_since(p.start) / time.Millisecond) - p.probe_wall_ms
+	if p.steps[p.next].probe {
+		limit = i64(p.bound) * formal.WALL_FACTOR * 1000
+		elapsed = i64(time.tick_since(p.step_start) / time.Millisecond)
+	}
+	if elapsed > limit {
+		p.wall_killed = true
+		group_end(posix.pid_t(p.process.pid))
+	}
 }
 
 verify_system :: proc() -> string {

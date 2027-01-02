@@ -36,6 +36,8 @@ VERIFY_REMOVED_ENV := [?]string{
 }
 
 Part_Result :: struct {
+	notes: []string,
+	stopped: string,
 	state:   formal.State,
 	code:    int,
 	seconds: f64,
@@ -278,7 +280,7 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	if setup_code != 0 {return setup_code}
 	inherited_slot := os.get_env_alloc("RAVEN_VERIFY_SLOT", context.allocator)
 	if code := verify_environment(plan); code != 0 {return code}
-	state := make_verify_reuse(plan, out, fresh)
+	state := make_verify_reuse(plan, project.config.time, out, fresh)
 	dir := ""
 	results: []Part_Result
 	if reuse_runs(&state) {
@@ -319,6 +321,14 @@ run_project :: proc(project: Project, selection: []string, jobs: int, fresh: boo
 	fmt.printfln("raven verify: %d passed, %d failed, %d blocked, %d unresolved, %d skipped", passed, failed, blocked, len(plan.unresolved), len(plan.skipped))
 	fmt.printfln("raven verify: %d ran, %d reused", ran, reused)
 	print_note(plan)
+	for result in results {
+		for note in result.notes {fmt.println(note)}
+	}
+	for result, i in results {
+		if result.stopped == "" {continue}
+		if group, found := formal.together_of(plan, i); found && results[group].stopped == result.stopped {continue}
+		fmt.println(result.stopped)
+	}
 	slow := print_verify_budget(project.config.time, plan, results)
 	for r, i in results {
 		p := plan.parts[i]
@@ -430,7 +440,7 @@ cmd_verify :: proc(args: []string) -> int {
 		if env_code := verify_environment(project.plan); env_code != 0 {return env_code}
 		attempt: Attempt
 		out, _ := find_output(&attempt, ".")
-		state := make_verify_reuse(project.plan, out, fresh, read_only = true)
+		state := make_verify_reuse(project.plan, project.config.time, out, fresh, read_only = true)
 		reuse_list(&state, project.config.replays)
 		print_note(project.plan)
 		if count == 0 {return fail(EXIT_FAILURE, "nothing to verify under %s", selection_text(selection[:]))}

@@ -126,7 +126,7 @@ env_merge :: proc(current, extra, removed: []string) -> ([]string, mem.Allocator
 // Runs argv[0] with the remaining arguments, inheriting stdio, and returns its exit code
 // (128+signal if it was killed). `stdout` may redirect standard output into a file.
 // extra_env holds KEY=VALUE pairs added to the inherited environment.
-run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil, allow_tool_override := true) -> int {
+run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil, allow_tool_override := true, stderr: ^os.File = nil) -> int {
 	export_output()
 	exe, found := find_tool(argv[0], allow_tool_override)
 	if !found {
@@ -143,7 +143,7 @@ run :: proc(argv: []string, stdout: ^os.File = nil, extra_env: []string = nil, a
 		command = command,
 		stdin   = os.stdin,
 		stdout  = stdout if stdout != nil else os.stdout,
-		stderr  = os.stderr,
+		stderr  = stderr if stderr != nil else os.stderr,
 	}
 	if len(extra_env) > 0 {
 		desc.env = env_with(extra_env)

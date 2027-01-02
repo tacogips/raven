@@ -54,7 +54,12 @@ elif verb == "compile":
     record["invariants"] = [name]
     write_out(record)
 elif verb == "typecheck":
-    record = json.loads(Path(option("--out")).with_name("compiled.json").read_text())
+    if case.get("type_error"):
+        sys.exit(9)
+    compiled = Path(option("--out")).with_name("compiled.json")
+    if not compiled.exists():
+        sys.exit(0)
+    record = json.loads(compiled.read_text())
     for module in record["modules"]:
         module["declarations"] = [d for d in module["declarations"] if not d.get("name", "").startswith("q::")]
     write_out(record)
@@ -95,6 +100,9 @@ elif verb == "run" and "--out" in argv:
     sys.exit(1)
 elif verb in ("run", "test") and Path(argv[1]).name == "m.qnt":
     names = options("--invariants") if "--invariants" in argv else [option("--invariant")] if verb == "run" else []
+    if verb == "test" and case.get("directed_fail") == option("--match"):
+        print("DIRECTED: bad operation")
+        sys.exit(8)
     if case.get("run_fail") or case.get("type_error") or any(n in case.get("violated", []) for n in names):
         print("SIMULATION: bad operation")
         sys.exit(8)
@@ -177,7 +185,7 @@ def check(condition, diagnostic, lab):
 def t1(lab):
     lab.models({"refute": list(NAMES[:4])})
     first = lab.run()
-    check(len(lab.witnesses()) == 1 and len(lab.calls()) == 2 and not lab.searches(), "T1: launches", lab)
+    check(len(lab.witnesses()) == 1 and len(lab.calls()) == 3 and not lab.searches(), "T1: launches", lab)
     check("5 ran, 0 reused" in first.stdout, "T1: separate passes", lab)
     lab.clear()
     again = lab.run()
@@ -237,16 +245,16 @@ def verbs(lab):
 def t5(lab):
     lab.models({})
     for case, expected, code, final in (
-        ({}, ["run"], 0, ""),
-        ({"run_fail": True}, ["run", "typecheck", "run"], 1, "SIMULATION: bad operation"),
-        ({"type_error": True}, ["run", "typecheck"], 1, "TYPECHECK: bad operation"),
+        ({}, ["typecheck", "run"], 0, ""),
+        ({"run_fail": True}, ["typecheck", "run"], 1, "SIMULATION: bad operation"),
+        ({"type_error": True}, ["typecheck", "typecheck"], 1, "TYPECHECK: bad operation"),
     ):
         lab.set(**case)
         result = lab.run("--fresh", code=None)
         check(result.returncode == code and verbs(lab) == expected, f"T5: {case} repeats full steps", lab)
         text, = lab.log_texts("model")
         if final:
-            check(text.startswith("$ ") and " quint check m.qnt\n" in text.splitlines(keepends=True)[0] and
+            check(text.startswith("$ ") and " quint check m.qnt --main m --init init --step step --found " in text.splitlines()[0] and
                   text.count(final) == 1 and (not case.get("type_error") or "SIMULATION" not in text),
                   f"T5: {case} preserves original failure log", lab)
     lab.config(lambda cfg: cfg.update(replays={"r": {"models": ["m.qnt"], "inputs": []}}))
@@ -256,8 +264,22 @@ def t5(lab):
     lab.set(short_trace=1)
     lab.run("--fresh", code=1)
     text, = lab.log_texts("model")
-    check(verbs(lab) == ["run", "typecheck", "run"] and text.count("Incomplete trace set: found 1, expected 2") == 1,
-          "T5: incomplete trace set is repeated", lab)
+    check(verbs(lab) == ["typecheck", "run"] and text.count("Incomplete trace set: found 1, expected 2") == 1,
+          "T5: incomplete trace set fails once", lab)
+
+    lab.config(lambda cfg: cfg.pop("replays"))
+    (lab.project / "r/main.odin").unlink()
+    lab.source("  run one = init\n  run two = init\n")
+    lab.models([{"invariant": "a", "runs": "^one$"}, {"invariant": "b", "runs": "^two$"}])
+    lab.set(directed_fail="^two$")
+    lab.run("--fresh", code=1)
+    steps = lab.calls()
+    simulations = [row for row in steps if row[0] == "run"]
+    check(sum(row[0] == "typecheck" for row in steps) == 2 and
+          len(simulations) == 2 and "--invariants" in simulations[0] and
+          option(simulations[1], "--invariant") == "b" and
+          sum(row[0] == "test" and option(row, "--match") == "^two$" for row in steps) == 2,
+          "T5: a grouped member with failed directed runs repeats all its steps", lab)
 
 
 def t6(lab):
@@ -269,7 +291,7 @@ def t6(lab):
           verbs(lab).count("test") == 3, "T6: combined invariants with directed runs", lab)
     lab.set(violated=["b"])
     failed = lab.run("--fresh", code=1)
-    check(len([row for row in lab.calls() if row[0] == "run"]) == 5 and
+    check(len([row for row in lab.calls() if row[0] == "run"]) == 4 and
           failed.stdout.count("FAIL    model") == 1, "T6: group failure checks each configuration", lab)
     lab.set()
     # A configured replay takes the first model's traces. The other two still group.

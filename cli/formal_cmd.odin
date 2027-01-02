@@ -207,7 +207,7 @@ cmd_formal_require :: proc(raw: []string) -> int {
 		if env_code := verify_environment(plan); env_code != 0 {return env_code}
 		attempt: Attempt
 		out, _ := find_output(&attempt, ".")
-		choices = make_verify_reuse(plan, out, false, read_only = true)
+		choices = make_verify_reuse(plan, project.config.time, out, false, read_only = true)
 		passed = make([]bool, len(plan.parts))
 		for choice, i in choices.choices {passed[i] = choice.reusable}
 	}

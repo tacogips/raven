@@ -96,6 +96,7 @@ def source_edits(directory, odin):
     for name in (
         "cli/main.odin", "cli/audit_program.odin", "cli/audit_results.odin",
         "cli/verify_budget.odin", "cli/verify_slots_posix.odin",
+        "cli/process_limit_posix.odin", "cli/verify_models.odin",
         "formal/closure.odin", "formal/schedule_ready_test.odin",
         "ir/types.odin", "ir/args/args.odin",
         "ir/cmd/main.odin", "ir/kernel/kernel.odin", "lean-odin/Audit.lean",

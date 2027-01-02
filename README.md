@@ -310,6 +310,34 @@ its parenthesized detail applies to parts with the same kind and path. Raven
 reports a reason as stale below half the project limit. Use `--fresh` to
 measure a previously stored pass. An enforced overrun removes that pass.
 
+Before a random simulation, Raven reads Quint's typecheck output. The default
+limit is 1,000 retried combinations. Raven checks how many combinations a
+bounded probe exhausts when the step ends. It also checks how many retried
+choices appear above a guard that does not read them, even when another
+action can run. If the product is unknown, the simulation can still run
+under the time limit.
+
+Set `time.combinations` to a positive integer for the project. To override it
+for one model, set `combinations` and a non-blank `reason` under
+`time.parts["model PATH"]`. Raven checks the effective combination limit
+when deciding whether to reuse a simulation pass.
+
+Give every model that can end an idle action. Keep state values unchanged and
+record an `"idle"` operation that replay accepts. Choose the action first and
+choose values inside that action, after its guard. Set the step bound from the
+longest useful run and include a step to exercise terminal idle. See the
+[bounded model template](docs/templates/bounded_model.qnt).
+
+Raven warns below 20 traces per second after at least 10 measured seconds.
+It uses the smaller of the simulation's elapsed time and the process tree's
+processor time, which reduces warnings due to CPU contention. The safety net
+stops a model's process group at three times its effective time limit in
+processor time, with an elapsed backstop four times that size. In
+`time.parts`, use a model label with `stop` (seconds) or `rate` (0 disables the
+rate warning) and a non-blank `reason`. These settings preserve completed
+passes for reuse. Use `--fresh` when you want a new measurement. Keep Quint's
+retry setting: a value of 0 ends a run at its first bad choice and explores less.
+
 Without `raven.json` and without arguments the four starter steps run as before
 (`raven verify --starter` runs them in any project). `raven init --verify` writes a
 `raven.json` with time limits enabled and each open question as a `skip` entry whose reason you fill in.

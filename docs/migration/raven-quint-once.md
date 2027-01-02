@@ -58,6 +58,9 @@ It takes its own `veil_run_directory` and `veil_snapshot`, resolves Quint with `
 2. `--witnessed FILE` (for `raven verify`): run `refute_together`, write one reached name per line, exit 0.
 3. Several names: `refute_together`, then in the order given `violated A: simulator, reached in 9 of 1000 traces, seed 42`, or `refute_one` with a fresh directory. All names are handled; the exit code is the first one that is not 0.
 ## 5. Model parts
+
+Simulated models now type check before running so Raven can check their choice product. See the [slow model migration](raven-slow-models.md).
+
 **Typecheck.** A model part with a simulation or directed runs first tries its steps without `raven quint check`. If any step fails, including an incomplete trace set, Raven empties the log, removes `D/random` and `D/runs`, and runs today's steps from the start. The log, the exit code and the failing step are then those of today. Parts that only type check are unchanged. `verify_starter` is unchanged.
 
 **Several configurations.** A `.Simulations` group has `.Model` parts that simulate, have no `traces` (a replay needs the trace files of its own model) and have equal path, module, init, step, samples, steps and seed. Its launch is today's `quint run` step with `--invariants` and the distinct invariants. After exit 0 a member skips its simulation and runs only its directed runs.

@@ -43,6 +43,7 @@ def overlap(work, args, same_package):
         env = dict(os.environ, OWNER=owner, RAVEN_RUNNER=pkg, RAVEN_BUILD_ROOT=str(work / "output"),
                    REAL_ODIN=shutil.which("odin"), PATH=f"{work}{os.pathsep}{os.environ['PATH']}",
                    SHRINK="yes" if args[0] == "shrink" and owner == "first" else "no")
+        env.pop("RAVEN_TOOL_ODIN", None)
         command = args if owner == "first" else ["replay", "trace.json"]
         return subprocess.Popen([CLI, "quint", *command], cwd=work, env=env,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

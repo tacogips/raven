@@ -75,6 +75,31 @@ positive_of :: proc(r: ^Reader, where_at: string, value: q.Json_Value) -> int {
 	return 0
 }
 
+@(private = "file")
+combinations_of :: proc(r: ^Reader, where_at: string, value: q.Json_Value) -> u64 {
+	if number, ok := value.(q.Json_Int); ok {
+		text := string(number)
+		if len(text) > 0 && text[0] >= '1' && text[0] <= '9' {
+			// JSON has validated the digits. No analyzed product exceeds max(u64).
+			if len(text) > 20 || (len(text) == 20 && text > "18446744073709551615") {return max(u64)}
+			if limit, parsed := strconv.parse_u64(text, 10); parsed {return limit}
+		}
+	}
+	complain(r, where_at, "expected a positive integer")
+	return 0
+}
+
+@(private = "file")
+rate_of :: proc(r: ^Reader, where_at: string, value: q.Json_Value) -> Maybe(int) {
+	if text, ok := value.(q.Json_Int); ok {
+		if n, parsed := strconv.parse_int(string(text), 10); parsed && n >= 0 && n < formal.RATE_FLOOR {
+			return n
+		}
+	}
+	complain(r, where_at, "expected an integer from 0 to 19")
+	return nil
+}
+
 // A path below the root that names something of the right sort.
 @(private = "file")
 path_of :: proc(r: ^Reader, where_at, path: string, sort: Sort) -> string {
@@ -222,6 +247,8 @@ time_config :: proc(r: ^Reader, value: q.Json_Value) -> formal.Budget {
 		case "limit":
 			budget.limit = positive_of(r, "time.limit", member.value)
 			if budget.limit > 300 {complain(r, "time.limit", "expected an integer from 1 to 300")}
+		case "combinations":
+			budget.combinations = combinations_of(r, "time.combinations", member.value)
 		case "parts":
 			variants = object_of(r, "time.parts", member.value)
 		case:
@@ -240,14 +267,29 @@ time_config :: proc(r: ^Reader, value: q.Json_Value) -> formal.Budget {
 			switch member.key {
 			case "limit":
 				entry.limit = positive_of(r, fmt.aprintf("%s.limit", at), member.value)
+			case "stop":
+				entry.stop = positive_of(r, fmt.aprintf("%s.stop", at), member.value)
+			case "combinations":
+				entry.combinations = combinations_of(r, fmt.aprintf("%s.combinations", at), member.value)
+			case "rate":
+				entry.rate = rate_of(r, fmt.aprintf("%s.rate", at), member.value)
 			case "reason":
 				entry.reason = string_of(r, fmt.aprintf("%s.reason", at), member.value)
 			case:
 				complain(r, at, fmt.aprintf("unknown key %q", member.key))
 			}
 		}
-		if entry.limit <= formal.budget_limit(budget) || i64(entry.limit) > max(i64) / 1000 {
+		if entry.limit != 0 && (entry.limit <= formal.budget_limit(budget) || i64(entry.limit) > max(i64) / 1000) {
 			complain(r, at, "limit must be above the project limit and fit in milliseconds")
+		}
+		if (entry.stop != 0 || entry.rate != nil || entry.combinations != 0) && !strings.has_prefix(entry.label, "model ") {
+			complain(r, at, "stop, rate and combinations require a model label")
+		}
+		if entry.stop != 0 && (entry.stop < max(formal.budget_limit(budget), entry.limit) || entry.stop > formal.MAX_MODEL_STOP) {
+			complain(r, at, "stop must be at least the effective limit and fit in wall milliseconds")
+		}
+		if entry.limit == 0 && entry.stop == 0 && entry.rate == nil && entry.combinations == 0 {
+			complain(r, at, "needs at least one of limit, stop, rate or combinations")
 		}
 		if strings.trim_space(entry.reason) == "" {complain(r, at, "needs a non-blank reason")}
 		parts[i] = entry

@@ -47,3 +47,45 @@ When Raven cannot establish definedness across a named action, move its guard
 into the enclosing `all`. Name an explicit backend for options outside the
 automatic path. Re-extract a source
 mutant to confirm that the property detects the defect.
+
+## Write bounded simulations
+
+Choose the operation first. Choose values inside the action that uses them,
+after its guards. A model that can end needs an idle operation, and the replay
+driver must accept it. Take the step bound from the longest useful run.
+A table of input values without lasting state belongs in an ordinary Odin test.
+Use models for recovery, concurrency, permissions, cancellation, and protocols
+where the order of operations matters.
+
+For a model with two useful transitions, set `"steps": 3` to exercise terminal
+idle once. Replay `"advance"` with the recorded value and check that `"idle"`
+preserves the count and value.
+
+```quint
+module bounded_model {
+  var count: int
+  var value: int
+  var op: str
+
+  action init = all { count' = 0, value' = 0, op' = "init" }
+  action advance = all {
+    count < 2,
+    {
+      nondet picked = oneOf(1.to(12))
+      all { count' = count + 1, value' = picked, op' = "advance" }
+    },
+  }
+  action idle = all { count' = count, value' = value, op' = "idle" }
+  action step = if (count == 2) idle else advance
+  val safe = count >= 0 and count <= 2 and value >= 0 and value <= 12
+}
+```
+
+See [the checked template](../../../docs/templates/bounded_model.qnt) for its
+terminal-state test. Raven checks large products of choices before simulation
+and reports slow measured runs by model. The default is 1,000 retried
+combinations. A guard below a larger product of unrelated choices can fail verification
+even if another action keeps the model running. Move the guard before the choices it does
+not read. Keep
+`QUINT_RETRY_NONDET_SMALLER_THAN` at its usual setting. With 0 a run ends at its
+first bad choice and explores less.
