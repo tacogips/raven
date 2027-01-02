@@ -996,3 +996,67 @@ ir_refused_vector_scratch_storage_is_not_a_success :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+ir_types_allocation_refusals :: proc(t: ^testing.T) {
+	src :: `package t
+Word :: distinct int
+Row :: struct { value: Word }
+item :: Row{value = 4}
+pair :: proc(x: Word, y: Word = 3) -> (Word, Word) { return x, y }
+f :: proc() -> Word {
+	a, b := pair(item.value)
+	a, b = b, a
+	return true ? a : b
+}
+`
+	for requester in ([?]string{"literal_from_value", "resolve_results", "store_default", "lower_tuple_values", "declare_temp"}) {
+		m, fired := load_denied(src, {procs = {requester}, nth = 1})
+		testing.expect(t, fired == 1, requester)
+		testing.expect(t, !ir.module_ok(m), requester)
+		qt, _, qok := ir.extract_quint(m, {}, context.temp_allocator)
+		lt, _, lok := ir.extract_lean(m, {}, context.temp_allocator)
+		testing.expect(t, !qok && qt == "" && !lok && lt == "", requester)
+		ir.destroy_module(m)
+	}
+}
+
+@(test)
+ir_types_checked_rollback :: proc(t: ^testing.T) {
+	m := ir.load_path("tests/ir_types/valid", {fragment = .Advanced})
+	defer ir.destroy_module(m)
+	if !testing.expect(t, ir.module_ok(m)) do return
+	arena: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&arena, context.allocator, context.allocator)
+	defer mem.dynamic_arena_destroy(&arena)
+	evaluated := mem.dynamic_arena_allocator(&arena)
+	// lifetime: stack storage supplies the original value through both synchronous calls.
+	fields := [1]ir.Value{ir.value_int(i128(max(u64)))}
+	state := ir.Value{kind = .Struct, fields = fields[:]}
+	args := [1]ir.Value{ir.value_int(1)}
+	_, fault, ran := ir.call_proc(m, "checked_update", &state, args[:], evaluated)
+	testing.expect(t, ran && fault.kind == .Overflow)
+	testing.expect_value(t, state.fields[0].i, i128(max(u64)))
+	testing.expect(t, raw_data(state.fields) == raw_data(fields[:]))
+	fields[0] = ir.value_int(0)
+	result, success, completed := ir.call_proc(m, "checked_update", &state, args[:], evaluated)
+	testing.expect(t, completed && success.kind == .None)
+	testing.expect_value(t, state.fields[0].i, i128(1))
+	testing.expect_value(t, result.i, i128(1))
+	testing.expect_value(t, fields[0].i, i128(0))
+
+	items: [9]ir.Value
+	for &item in items do item = ir.value_int(1)
+	slice_arg := [1]ir.Value{{kind = .Slice, elems = items[:]}}
+	unbounded, no_fault, called := ir.call_proc(m, "sum", nil, slice_arg[:], evaluated)
+	testing.expect(t, called && no_fault.kind == .None)
+	testing.expect_value(t, unbounded.i, i128(9))
+	_, bound_ok := ir.apply_quint_bounds(m, {{proc_name = "sum", limit = 8}})
+	testing.expect(t, bound_ok)
+	_, bound_fault, bound_called := ir.call_proc(m, "sum", nil, slice_arg[:], evaluated)
+	testing.expect(t, bound_called && bound_fault.kind == .Bound_Exceeded)
+	slice_arg[0].elems = items[:8]
+	bound, bound_success, bound_ran := ir.call_proc(m, "sum", nil, slice_arg[:], evaluated)
+	testing.expect(t, bound_ran && bound_success.kind == .None)
+	testing.expect_value(t, bound.i, i128(8))
+}

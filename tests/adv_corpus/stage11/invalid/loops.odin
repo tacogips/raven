@@ -19,7 +19,7 @@ infinite :: proc(n: u32) -> u32 {
 
 range_platform_int :: proc(n: u32) -> u32 {
     k: u32 = 0
-    for i in 0 ..< 4 {
+    for i in uintptr(0) ..< 4 {
         k += 1
     }
     return k
@@ -82,7 +82,7 @@ break_outside_loop :: proc(n: u32) -> u32 {
 // odin-check: fails
 // expect: E_LOOP_NO_TERMINATION 7:5
 // expect: E_LOOP_UNBOUNDED 14:5
-// expect: E_PLATFORM_INT 22:5
+// expect: E_PLATFORM_INT 22:14
 // expect: E_NOT_CONST 31:20
 // expect: E_SPEC_INVALID 41:20
 // expect: E_SPEC_PLACEMENT 52:9

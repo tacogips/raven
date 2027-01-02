@@ -89,7 +89,7 @@ lean_vectors_adv :: proc(m: ^Module, namespace, import_name: string, seed: u64, 
             sp: ^Value
             if p.kind == .State_Update {
                 made: bool
-                state, made = gen_value(m, Type{kind = .Struct, name = p.state_type}, &r, i, 3)
+                state, made = gen_value(m, state_value_type(&p), &r, i, 3)
                 if !made {
                     return "", false
                 }
@@ -100,7 +100,7 @@ lean_vectors_adv :: proc(m: ^Module, namespace, import_name: string, seed: u64, 
             fmt.sbprintf(&call, "(%s.%s", namespace, decl_name(type_names, p.name))
             if sp != nil {
                 strings.write_string(&call, " ")
-                lean_value_adv(&call, namespace, m, Type{kind = .Struct, name = p.state_type}, state)
+                lean_value_adv(&call, namespace, m, state_value_type(&p), state)
             }
             for j in 0 ..< p.param_count {
                 strings.write_string(&call, " ")
@@ -132,7 +132,7 @@ lean_vectors_adv :: proc(m: ^Module, namespace, import_name: string, seed: u64, 
             items := make([dynamic]string)
             if p.kind == .State_Update {
                 b := strings.Builder{}
-                lean_value_adv(&b, namespace, m, Type{kind = .Struct, name = p.state_type}, state)
+                lean_value_adv(&b, namespace, m, state_value_type(&p), state)
                 append(&items, strings.to_string(b))
             }
             if p.has_result {
@@ -227,7 +227,7 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
             sp: ^Value
             if p.kind == .State_Update {
                 made: bool
-                state, made = gen_value(m, Type{kind = .Struct, name = p.state_type}, &r, i, 3)
+                state, made = gen_value(m, state_value_type(&p), &r, i, 3)
                 if !made {
                     return "", false
                 }
@@ -249,7 +249,7 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
             fmt.sbprintf(&call, "(%s.%s", namespace, decl_name(type_names, p.name))
             if sp != nil {
                 strings.write_string(&call, " ")
-                lean_value(&call, namespace, m, Type{kind = .Struct, name = p.state_type}, before)
+                lean_value(&call, namespace, m, state_value_type(&p), before)
             }
             for j in 0 ..< p.param_count {
                 strings.write_string(&call, " ")
@@ -272,12 +272,12 @@ lean_vectors :: proc(m: ^Module, namespace, import_name: string, seed: u64, coun
             if p.kind == .State_Update {
                 if p.has_result {
                     strings.write_string(&res, "(")
-                    lean_value(&res, namespace, m, Type{kind = .Struct, name = p.state_type}, state)
+                    lean_value(&res, namespace, m, state_value_type(&p), state)
                     strings.write_string(&res, ", ")
                     lean_value(&res, namespace, m, p.result, ret)
                     strings.write_string(&res, ")")
                 } else {
-                    lean_value(&res, namespace, m, Type{kind = .Struct, name = p.state_type}, state)
+                    lean_value(&res, namespace, m, state_value_type(&p), state)
                 }
             } else if p.has_result {
                 lean_value(&res, namespace, m, p.result, ret)

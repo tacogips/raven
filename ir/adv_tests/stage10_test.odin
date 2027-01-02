@@ -698,7 +698,7 @@ test_rejection_corpus_with_positions :: proc(t: ^testing.T) {
     cases := []Case{
         {"package t\nf :: proc() { a: [0]u8 }\n", {"E_ARRAY_LEN 2:19"}},
         {"package t\nf :: proc() { a: [257]u8 }\n", {"E_ARRAY_LEN 2:19"}},
-        {"package t\nf :: proc(xs: []u8) -> u32 { return len(xs) }\n", {"E_PLATFORM_INT 2:37"}},
+        {"package t\nf :: proc(xs: []u8) -> u32 { return len(xs) }\n", {"E_TYPE_MISMATCH 2:37"}},
         {"package t\nS :: struct { xs: []u8 }\n", {"E_SLICE_FIELD 2:19"}},
         {"package t\nf :: proc(xs: []u8) { t := xs }\n", {"E_SLICE 2:23"}},
     }

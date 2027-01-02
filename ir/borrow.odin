@@ -1,29 +1,6 @@
 package ir
 
-// Stage 13, back half: sound reference disjointness and borrow write-back (advanced fragment).
-//
-// Every place a call or a scoped borrow may touch is normalised to a `Bpath`: a root (the state or a local, which
-// includes pointer / slice parameters) and steps (field, constant index, dynamic index, slice range).
-//
-// `paths_disjoint(a, b)` is *sound*: it answers true only when the two paths denote disjoint storage on every
-// execution that reaches the check, and false whenever disjointness is not proved:
-//   1. different roots are disjoint: a state, a local variable and every pointer / slice parameter are separate
-//      storage on entry (a caller that creates the entry call is responsible; every call inside the package is checked
-//      by this very predicate, so the assumption is an obligation on top-level callers only);
-//   2. walking both step lists together: distinct fields are disjoint; distinct constant indices are disjoint; two
-//      dynamic indices are disjoint when a dominating `if` fact proves `i != j` or `i < j` (only over locals that are
-//      never assigned, so the fact cannot go stale); two slice ranges are disjoint when constant bounds or a syntactic
-//      split (`xs[:m]`, `xs[m:]`) prove it; an index and a range are disjoint when the index lies outside the range;
-//   3. anything else (equal steps are followed, a prefix overlaps) is NOT proved: the caller must fail closed.
-//
-// Passes (run by the frontend after lowering, in this order):
-//   * check every call: the exclusive borrows (pointer arguments, the borrowed state, slices the callee writes) and
-//     every aggregate read from a place must be pairwise disjoint, else E_ALIAS_OVERLAP;
-//   * scoped borrows `p := &place`: the place is frozen, `p` is a copy; before the first access of the place that
-//     is allowed after the borrow's last use a Borrow_Writeback is inserted; before every return / break / continue
-//     that leaves the scope and at the end of the block likewise (last created, first written back). An access of the
-//     place while the borrow still has a later use is E_BORROW_CONFLICT. A Fault aborts the whole procedure, which
-//     discards every pending write-back (stage 6 atomic rollback).
+// Borrow disjointness and writeback. See docs/migration/ir-extraction.md.
 
 import "core:fmt"
 
@@ -122,6 +99,8 @@ stable_expr :: proc(bc: ^Bctx, e: ^Expr) -> bool {
         return stable_expr(bc, n.operand)
     case Binary:
         return stable_expr(bc, n.left) && stable_expr(bc, n.right)
+    case Select_Expr:
+        return stable_expr(bc, n.cond) && stable_expr(bc, n.on_true) && stable_expr(bc, n.on_false)
     case Cast:
         return stable_expr(bc, n.operand)
     case Field_Read:
@@ -170,6 +149,10 @@ expr_equal :: proc(bc: ^Bctx, a_in, b_in: ^Expr) -> bool {
     case Binary:
         y, ok := b.node.(Binary)
         return ok && x.op == y.op && x.mode == y.mode && expr_equal(bc, x.left, y.left) && expr_equal(bc, x.right, y.right)
+    case Select_Expr:
+        y, ok := b.node.(Select_Expr)
+        return ok && expr_equal(bc, x.cond, y.cond) && expr_equal(bc, x.on_true, y.on_true) &&
+               expr_equal(bc, x.on_false, y.on_false)
     case Cast:
         y, ok := b.node.(Cast)
         return ok && expr_equal(bc, x.operand, y.operand)
@@ -502,6 +485,10 @@ collect_expr_paths :: proc(bc: ^Bctx, e: ^Expr, out: ^[dynamic]Bpath) {
     case Binary:
         collect_expr_paths(bc, n.left, out)
         collect_expr_paths(bc, n.right, out)
+    case Select_Expr:
+        collect_expr_paths(bc, n.cond, out)
+        collect_expr_paths(bc, n.on_true, out)
+        collect_expr_paths(bc, n.on_false, out)
     case Cast:
         collect_expr_paths(bc, n.operand, out)
     case Call:

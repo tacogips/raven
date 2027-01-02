@@ -53,7 +53,7 @@ module_is_advanced :: proc(m: ^Module) -> bool {
 
 // Not ok: the question could not be answered, and a generator must not pick a fragment.
 probe_advanced :: proc(m: ^Module) -> (advanced, ok: bool) {
-    if m.linked {
+    if m.linked || m.value_extensions || m.word_bits != 0 || m.target_os != "" || m.target_arch != "" {
         return true, true
     }
     for &p in m.procs {
@@ -94,6 +94,10 @@ advanced_constructs :: proc(m: ^Module, backend: string, allocator := context.al
         for l in p.locals {
             gate_type(&g, l.type, p.span, "%s '%s' of '%s'", "parameter" if l.is_param else "local", l.name, p.name)
         }
+        if len(p.result_names) > 0 {
+            gate_diag(&g, .E_UNSUPPORTED_SYNTAX, p.span, "named or multiple results of '%s'", p.name)
+        }
+        if p.kind == .State_Update do gate_type(&g, state_value_type(&p), p.span, "state of '%s'", p.name)
         if p.has_result {
             gate_type(&g, p.result, p.span, "result of '%s'", p.name)
         }
@@ -136,6 +140,9 @@ gate_diag :: proc(g: ^Gate_State, code: Diag_Code, span: Source_Span, format: st
 
 @(private = "file")
 gate_type :: proc(g: ^Gate_State, t: Type, span: Source_Span, format: string, args: ..any) {
+    if t.nominal != "" {
+        gate_diag(g, .E_UNSUPPORTED_SYNTAX, span, "nominal type in %s", fmt.tprintf(format, ..args))
+    }
     // formats only when something is refused, so a clean module allocates nothing here
     #partial switch t.kind {
     case .Array:
@@ -153,6 +160,8 @@ gate_expr_cb :: proc(e: ^Expr, data: rawptr) {
         if collection_guard_fault(n.builtin) != .None {
             gate_diag(g, .E_UNSUPPORTED_SYNTAX, e.span, "bounded value guard in '%s'", g.proc_name)
         }
+    case Select_Expr:
+        gate_diag(g, .E_UNSUPPORTED_SYNTAX, e.span, "conditional expression in '%s'", g.proc_name)
     case Index_Read:
         gate_diag(g, .E_UNSUPPORTED_SYNTAX, e.span, "indexing in '%s'", g.proc_name)
     case Slice_Expr:
@@ -247,6 +256,9 @@ Quint_Gate :: struct {
 @(private = "file")
 quint_expr_cb :: proc(e: ^Expr, data: rawptr) {
     qg := cast(^Quint_Gate)data
+    if s, ok := e.node.(Select_Expr); ok && (has_mut_call(qg.m, s.on_true) || has_mut_call(qg.m, s.on_false)) {
+        gate_err(&qg.g, .E_UNSUPPORTED_SYNTAX, e.span, "a conditional arm cannot call a slice-mutating procedure")
+    }
     if b, ok := e.node.(Binary); ok && (b.op == .And || b.op == .Or) && has_mut_call(qg.m, b.right) {
         gate_err(&qg.g, .E_UNSUPPORTED_SYNTAX, e.span,
             "a call that writes through a slice argument is the right operand of a short-circuit operator in '%s'; the Quint extraction cannot model the conditional write-back, hoist the call into its own statement", qg.proc_name)
@@ -363,6 +375,9 @@ lean_spec_cb :: proc(e: ^Expr, data: rawptr) {
 @(private = "file")
 lean_expr_cb :: proc(e: ^Expr, data: rawptr) {
     lg := cast(^Lean_Gate)data
+    if s, ok := e.node.(Select_Expr); ok && (has_mut_call(lg.m, s.on_true) || has_mut_call(lg.m, s.on_false)) {
+        gate_err(&lg.g, .E_UNSUPPORTED_SYNTAX, e.span, "a conditional arm cannot call a slice-mutating procedure")
+    }
     if b, ok := e.node.(Binary); ok && (b.op == .And || b.op == .Or) && has_mut_call(lg.m, b.right) {
         gate_err(&lg.g, .E_UNSUPPORTED_SYNTAX, e.span,
             "a call that writes through a slice argument is the right operand of a short-circuit operator in '%s'; the Lean extraction cannot model the conditional write-back, hoist the call into its own statement", lg.g.proc_name)

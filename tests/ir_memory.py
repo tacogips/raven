@@ -58,7 +58,7 @@ REFUSALS = {
     "arithmetic": ("Cannot convert untyped value", "p := new(u32); q := p + 1; _ = q"),
     "reslice": ("E_BORROW_ESCAPE", "p := make([]u32, 1); q := p[:]; _ = q"),
     "allocator": ("E_HEAP_ALLOC", "p := new(u32, context.allocator); free(p)"),
-    "explicit_error": ("E_UNSUPPORTED_SYNTAX", "p, err := new(u32); _ = err; free(p)"),
+    "explicit_error": ("E_HEAP_ALLOC", "p, err := new(u32); _ = err; free(p)"),
     "resize_slice": ("No procedures or ambiguous call", "p := make([]u32, 1); resize(&p, 2)"),
     "nested_read": ("E_BORROW_ESCAPE", "p := make([]u32, 1); x := false && p[0] == 1; _ = x"),
     "nested_defer": ("E_DEFER", "x: u32; defer { defer x = 1 }"),

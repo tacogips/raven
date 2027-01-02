@@ -133,7 +133,7 @@ ptr_arg_place :: proc(c: ^Ctx, e: ^ast.Expr, form: Ptr_Arg_Form) -> (p: Place, o
     case .Other:
         return {}, false
     case .State_Ident:
-        return Place{root = .State, type = Type{kind = .Struct, name = pd.state_type}}, true
+        return Place{root = .State, type = state_value_type(pd)}, true
     case .Ptr_Local:
         id, _ := ptr_local_ident(c, e)
         return Place{root = .Local, local = id, type = pd.locals[id].type}, true
@@ -149,7 +149,7 @@ addr_target_place :: proc(c: ^Ctx, operand: ^ast.Expr) -> (p: Place, ok: bool) {
     x := ast.unparen_expr(operand)
     if is_state_ident(c, x) {
         pd := &c.m.procs[c.fn.pi]
-        return Place{root = .State, type = Type{kind = .Struct, name = pd.state_type}}, true
+        return Place{root = .State, type = state_value_type(pd)}, true
     }
     pl, pok := lower_place(c, x)
     if !pok {
@@ -184,7 +184,7 @@ ptr_arg_type :: proc(c: ^Ctx, e: ^ast.Expr) -> (t: Type, ok: bool) {
 
 // Evaluate every index of a place once, now: each non-constant index expression becomes a fresh immutable temporary
 // (a local that is never assigned), so that a later write-back denotes the element the borrow was created for.
-freeze_place_indexes :: proc(c: ^Ctx, p: ^Place, out: ^[dynamic]^Stmt, sp: Source_Span) {
+freeze_place_indexes :: proc(c: ^Ctx, p: ^Place, out: ^[dynamic]^Stmt, sp: Source_Span) -> bool {
     for &step in p.path {
         if step.kind != .Index {
             continue
@@ -193,21 +193,22 @@ freeze_place_indexes :: proc(c: ^Ctx, p: ^Place, out: ^[dynamic]^Stmt, sp: Sourc
         case Int_Lit, Const_Ref:
             continue
         }
-        freeze_index(c, &step, out, sp)
+        if !freeze_index(c, &step, out, sp) do return false
     }
+    return true
 }
 
 // Evaluate one index into a new temporary. The step is rewritten only when both the temporary and
 // its declaration exist; otherwise the module is rejected and the step keeps its expression.
-freeze_index :: proc(c: ^Ctx, step: ^Place_Step, out: ^[dynamic]^Stmt, sp: Source_Span) {
+freeze_index :: proc(c: ^Ctx, step: ^Place_Step, out: ^[dynamic]^Stmt, sp: Source_Span) -> bool {
     pd := &c.m.procs[c.fn.pi]
     ref := new_expr(c, step.index.span, step.index.type, Local_Ref{len(pd.locals), "_idx"})
     if ref == &c.refused {
-        return
+        return false
     }
-    if _, ok := declare_temp(c, out, sp, "_idx", step.index.type, step.index); ok {
-        step.index = ref
-    }
+    if _, ok := declare_temp(c, out, sp, "_idx", step.index.type, step.index); !ok do return false
+    step.index = ref
+    return true
 }
 
 // Add a temporary and its declaration. Neither is left behind when an allocation is refused.
@@ -283,7 +284,7 @@ lower_borrow_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp:
         declare_local(c, n.names[0], name, Type{})
         return true
     }
-    freeze_place_indexes(c, &place, out, sp)
+    if !freeze_place_indexes(c, &place, out, sp) do return true
     pd := &c.m.procs[c.fn.pi]
     // everything that can be refused comes before the local is declared and referred to
     s, serr := new(Stmt)
@@ -324,6 +325,10 @@ lower_update_args :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry) -> (prep: 
     sp := node_span(c, ce)
     pd := &c.m.procs[entry.proc_index]
     cur := &c.m.procs[c.fn.pi]
+    if c.advanced && has_named_args(ce.args) {
+        diag(c, .E_ARITY, sp, "named arguments are only supported for direct value procedures")
+        return {}, false
+    }
     arg_base := 0
     state_form := Ptr_Arg_Form.State_Ident
     if pd.kind == .State_Update {
@@ -336,7 +341,7 @@ lower_update_args :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry) -> (prep: 
             return {}, false
         }
         state_form = ptr_arg_form(c, ce.args[0])
-        if (state_form == .Other || state_form == .State_Ident) && pd.state_type != cur.state_type {
+        if (state_form == .Other || state_form == .State_Ident) && !types_equal(state_value_type(pd), state_value_type(cur)) {
             diag(c, .E_TYPE_MISMATCH, sp, "'%s' updates %s but the current state is %s", pd.name, pd.state_type, cur.state_type)
             return {}, false
         }
@@ -381,7 +386,7 @@ lower_update_args :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry) -> (prep: 
         if !pok {
             return {}, false
         }
-        if !types_equal(place.type, Type{kind = .Struct, name = pd.state_type}) {
+        if !types_equal(place.type, state_value_type(pd)) {
             diag_node(c, .E_TYPE_MISMATCH, ce.args[0], "'%s' updates %s but the argument is a %s", pd.name, pd.state_type, type_string(place.type))
             return {}, false
         }
@@ -455,84 +460,6 @@ emit_update_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, prep: Call_
         return push_stmt(c, out, sp, Borrow_Call{pd.name, prep.bargs, prep.has_state, prep.state, prep.state_span, dest})
     }
     return push_stmt(c, out, sp, Update_Call{pd.name, prep.args, dest})
-}
-
-// ---------------------------------------------------------------- parallel assignment
-
-// `a, b = x, y`: the targets' indices are frozen, then every right-hand side is evaluated, then the targets are assigned
-// from left to right.
-lower_tuple_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
-    if n.op.kind != .Eq || len(n.lhs) != len(n.rhs) {
-        diag(c, .E_UNSUPPORTED_SYNTAX, sp, "only `a, b = x, y` with as many values as targets is supported")
-        return
-    }
-    places, perr := make([]Place, len(n.lhs))
-    if perr != nil {
-        c.m.rejected = true
-        return
-    }
-    ok := true
-    for l, i in n.lhs {
-        if id, is_id := l.derived_expr.(^ast.Ident); is_id && id.name == "_" {
-            diag_node(c, .E_UNSUPPORTED_SYNTAX, l, "discarding a value with `_` in a parallel assignment is not supported")
-            ok = false
-            continue
-        }
-        if _, is_ptr := ptr_local_ident(c, l); is_ptr {
-            diag_node(c, .E_BORROW_REBIND, l, "a pointer cannot be reassigned; assign through it (`p^ = ...`)")
-            ok = false
-            continue
-        }
-        p, pok := lower_place(c, l)
-        if !pok {
-            ok = false
-            continue
-        }
-        if p.type.kind == .Slice {
-            diag_node(c, .E_SLICE, l, "a slice variable cannot be reassigned; write through its elements")
-            ok = false
-            continue
-        }
-        places[i] = p
-    }
-    if !ok {
-        return
-    }
-    for &p in places {
-        freeze_place_indexes(c, &p, out, sp)
-    }
-    tmps, terr := make([]int, len(n.rhs))
-    if terr != nil {
-        c.m.rejected = true
-        return
-    }
-    for r, i in n.rhs {
-        if _, _, isup := update_call_of(c, r); isup {
-            diag_node(c, .E_STATE_CALL_POSITION, r, "a state-update call cannot be part of a parallel assignment")
-            ok = false
-            continue
-        }
-        v := coerce(c, lower_expr(c, r, places[i].type), places[i].type)
-        if is_invalid(v) {
-            ok = false
-            continue
-        }
-        tmp, declared := declare_temp(c, out, sp, "_par", v.type, v)
-        if !declared {
-            ok = false
-            continue
-        }
-        tmps[i] = tmp
-    }
-    if !ok {
-        return
-    }
-    for p, i in places {
-        ref := new_expr(c, sp, p.type, Local_Ref{tmps[i], "_par"})
-        if !push_stmt(c, out, sp, Assign{p, ref}) {
-            break
-        }
-    }
 }
 
 // `if call(&place, ...) {` / `if !call(s, ...) {`: a call that updates state or borrows can only be a statement, so the

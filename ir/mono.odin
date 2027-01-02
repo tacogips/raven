@@ -98,6 +98,7 @@ subst_value_expr :: proc(c: ^Ctx, item: ^Subst_Item, name: string, sp: Source_Sp
 // ---------------------------------------------------------------- naming
 
 mangle_type :: proc(t: Type) -> string {
+    if t.nominal != "" do return t.nominal
     switch t.kind {
     case .Invalid, .Untyped_Int: return "invalid"
     case .Bool:                  return "bool"

@@ -1,21 +1,6 @@
 package ir
 
-// Quint backend: `ir.Module` -> executable Quint.
-//
-// Fidelity rules (the reference semantics is eval.odin):
-//   * every integer is a Quint `int`; a value is always inside the range of its
-//     Odin type. `.Wrap` operations reduce modulo 2^W (wrap_*), `.Checked`
-//     operations, / % << >> turn a violated side condition into `fault`.
-//   * a Pure procedure becomes   pure def f(args): { ret: R, fault: bool }
-//     a State_Update procedure   pure def f(state_in: S, args): { st: S, ret: R, fault: bool }
-//     Fields other than `fault` are meaningful only when `fault` is false; a
-//     caller commits the new state only when no fault happened.
-//   * the body is a chain of immutable "frames" { st, done, fault, ret, l<N>_<name> }.
-//     `return` sets done, a fault sets done and fault, every statement after
-//     that is skipped; branches rebuild the frame, so the text stays linear.
-//   * enums are sum types with constructors <Type>_<Member>; structs are records.
-//   * generated text is deterministic and carries the source SHA-256 and a hash
-//     of its own body, so check_quint rejects stale and hand-edited files.
+// Quint extraction. See docs/migration/ir-extraction.md.
 
 import "core:crypto/sha2"
 import "core:fmt"
@@ -28,8 +13,6 @@ Quint_Options :: struct {
     cli_bounds:       []Quint_Bound, // recorded in the header; they were applied to the module by apply_quint_bounds
 }
 
-// `--quint-bound PROC=K`: an explicit finite bound for the loops (and the recursion) of PROC that have none in
-// the source. It is a property of the IR, so the evaluator that produces the expected vectors agrees with it.
 Quint_Bound :: struct {
     proc_name: string,
     limit:     u64,
@@ -124,11 +107,7 @@ RESERVED :: []string{
     "done", "fault",
 }
 
-// Quint builtin operators that `quint typecheck` refuses to see redefined (QNT101),
-// as definitions and as parameters. Each was confirmed against quint
-// (impl-plans/fix-quint.md). A procedure or constant with such a name is rejected
-// (a silent rename would leave the plain name bound to the builtin); a parameter is
-// renamed, nobody calls a parameter by name.
+// Builtins conflicting with user definitions or parameters (QNT101).
 @(private = "file")
 BUILTIN_OPS :: []string{
     "eq", "neq", "item", "field", "fieldNames", "tuples", "isFinite", "getOnlyElement", "allLists", "allListsUpTo",
@@ -414,11 +393,6 @@ zero_expr :: proc(q: ^Q, t: Type, span: Source_Span) -> string {
 }
 
 // ---------------------------------------------------------------- faults
-//
-// Core fragment: a fault is a boolean condition ("" cannot fault), `fault: bool` in frames and results.
-// Advanced fragment: a fault is a str expression naming the Fault_Kind ("" = none inside Quint, a
-// non-empty Odin string only means "can fault"), so the first fault in evaluation order wins exactly as in
-// eval.odin. The core text is produced by the very same format strings as before.
 
 @(private = "file")
 fseq :: proc(q: ^Q, a, b: string) -> string {
@@ -584,9 +558,16 @@ expr :: proc(q: ^Q, e: ^Expr) -> Ev {
         return unary(q, e, n, x)
     case Binary:
         return binary(q, e, n)
+    case Select_Expr:
+        cond := expr(q, n.cond)
+        yes := select_arm(q, n.on_true)
+        no := select_arm(q, n.on_false)
+        selected := bind(q, fmt.aprintf("(if (%s) %s else %s)", cond.v, yes, no))
+        return {fmt.aprintf("%s.value", selected), fseq(q, cond.f, fmt.aprintf("%s.fault", selected))}
     case Cast:
         x := expr(q, n.operand)
         src := n.operand.type
+        if e.type.kind != .Int do return x
         #partial switch src.kind {
         case .Enum:
             return {fmt.aprintf("%s(%s)", wrap_fn(q, e.type.int_kind), fmt.aprintf("%s(%s)", enum_value_fn(q, src.name), x.v)), x.f}
@@ -679,11 +660,15 @@ expr :: proc(q: ^Q, e: ^Expr) -> Ev {
         f := fseq(q, fseq(q, fseq(q, b.f, lo.f), hi.f), fcond(q, fmt.aprintf("not%s", ok), .Slice_OOB))
         return {fmt.aprintf("(if %s %s.slice(%s, %s) else [])", ok, ba, la, ha), f}
     case Len_Expr:
-        b := expr(q, n.operand)
-        ba := atom(q, b.v)
-        len_v := bind(q, fmt.aprintf("%s.length()", ba))
-        f := fseq(q, b.f, fcond(q, fmt.aprintf("%s > %s", len_v, literal(int_max(e.type.int_kind))), .Len_Overflow))
-        return {len_v, f}
+        size: Ev
+        if n.operand.type.kind == .Array {
+            size.v = literal(i128(n.operand.type.array_len))
+        } else {
+            base := expr(q, n.operand)
+            size = {bind(q, fmt.aprintf("%s.length()", atom(q, base.v))), base.f}
+        }
+        size.f = fseq(q, size.f, fcond(q, fmt.aprintf("%s > %s", size.v, literal(int_max(e.type.int_kind))), .Len_Overflow))
+        return size
     case Array_Lit:
         parts := make([dynamic]string)
         f := ""
@@ -695,6 +680,19 @@ expr :: proc(q: ^Q, e: ^Expr) -> Ev {
         return {fmt.aprintf("[%s]", strings.join(parts[:], ", ")), f}
     }
     return {"0", ""}
+}
+
+// Keep each arm's let bindings inside the branch, including in exact mode.
+@(private = "file")
+select_arm :: proc(q: ^Q, e: ^Expr) -> string {
+    outer := q.b
+    q.b = strings.builder_make()
+    value := expr(q, e)
+    fault := value.f if value.f != "" else "\"\""
+    w(q, "{{ value: %s, fault: %s }}", value.v, fault)
+    inner := strings.to_string(q.b)
+    q.b = outer
+    return fmt.aprintf("{{\n%s}}", inner)
 }
 
 @(private = "file")
@@ -876,7 +874,7 @@ place_root :: proc(q: ^Q, root: Place_Root, local: int) -> (rp: Rplace) {
     case .State:
         rp.field = "st"
         rp.value = fmt.aprintf("%s.st", q.frame)
-        rp.type = Type{kind = .Struct, name = q.p.state_type}
+        rp.type = state_value_type(q.p)
     case .Local:
         rp.type = q.p.locals[local].type
         if local < q.p.param_count && !(local in q.frame_params) {
@@ -2062,6 +2060,16 @@ quint_extraction :: proc(m: ^Module, opts: Quint_Options) -> (text: string, diag
         w(q, "type %s = {{ %s }}", q.qtype[s.name], strings.join(fields[:], ", "))
     }
     for &c in m.consts {
+        if c.aggregate != nil {
+            if !is_folded_literal(c.aggregate) {
+                q_diag(q, .E_INTERNAL, c.span, "aggregate constant '%s' is not a folded literal", c.name)
+                return "", q.diags[:], false
+            }
+            // Literal nodes emit no bindings or faults. The extraction allocator tracks refusals.
+            value := expr(q, c.aggregate)
+            w(q, "pure val %s = %s", q.qconst[c.name], value.v)
+            continue
+        }
         #partial switch c.type.kind {
         case .Bool:
             w(q, "pure val %s = %s", q.qconst[c.name], "true" if c.value != 0 else "false")
@@ -2112,6 +2120,10 @@ quint_extraction :: proc(m: ^Module, opts: Quint_Options) -> (text: string, diag
         fmt.sbprintf(&hdr, "// source-file: %s sha256=%s\n", f.name, f.sha256)
     }
     fmt.sbprintf(&hdr, "// overflow-default: %s\n", "checked" if m.default_mode == .Checked else "wrap")
+    if m.word_bits != 0 do fmt.sbprintf(&hdr, "// word-bits: %d\n", m.word_bits)
+    if m.target_os != "" || m.target_arch != "" {
+        fmt.sbprintf(&hdr, "// target: %s/%s\n", m.target_os, m.target_arch)
+    }
     if len(opts.cli_bounds) > 0 {
         parts := make([dynamic]string)
         for b in opts.cli_bounds {

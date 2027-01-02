@@ -1,4 +1,5 @@
 # The 38 negative cases of impl-plans/advanced.md section 7.3: file (without .odin) and the Diag_Code it must fail with.
+# The three platform/length slots cover uintptr and lengthless fields.
 # E_QUINT_REQUIRES_BOUND is raised by the Quint emitter, not by the frontend: the IR frontend accepts those two files
 # (decreases present, no bound) and the gate asserts exactly that shape in the IR JSON.
 neg_array_zero_len E_ARRAY_LEN

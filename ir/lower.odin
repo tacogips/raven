@@ -108,24 +108,44 @@ parse_int_literal :: proc(text: string) -> (v: i128, ok: bool) {
 }
 
 // Value of a constant IR expression, reporting a diagnostic when it is not one.
-is_const_expr :: proc(e: ^Expr) -> bool {
+is_const_expr :: proc(e: ^Expr, aggregates := true) -> bool {
     switch n in e.node {
     case Int_Lit, Bool_Lit, Enum_Lit, Const_Ref:
         return true
     case Unary:
-        return is_const_expr(n.operand)
+        return is_const_expr(n.operand, aggregates)
     case Binary:
-        return is_const_expr(n.left) && is_const_expr(n.right)
+        return is_const_expr(n.left, aggregates) && is_const_expr(n.right, aggregates)
     case Cast:
-        return is_const_expr(n.operand)
+        return is_const_expr(n.operand, aggregates)
     case Builtin_Call:
         for a in n.args {
-            if !is_const_expr(a) {
+            if !is_const_expr(a, aggregates) {
                 return false
             }
         }
         return true
-    case Local_Ref, State_Read, Field_Read, Call, Struct_Lit, Index_Read, Slice_Expr, Len_Expr, Array_Lit:
+    case Select_Expr:
+        return is_const_expr(n.cond, aggregates) && is_const_expr(n.on_true, aggregates) && is_const_expr(n.on_false, aggregates)
+    case Field_Read:
+        return aggregates && is_const_expr(n.base, aggregates)
+    case Index_Read:
+        return aggregates && is_const_expr(n.base, aggregates) && is_const_expr(n.index, aggregates)
+    case Len_Expr:
+        return is_const_expr(n.operand, aggregates)
+    case Struct_Lit:
+        if !aggregates do return false
+        for field in n.fields {
+            if !is_const_expr(field.value, aggregates) do return false
+        }
+        return true
+    case Array_Lit:
+        if !aggregates do return false
+        for elem in n.elems {
+            if !is_const_expr(elem, aggregates) do return false
+        }
+        return true
+    case Local_Ref, State_Read, Call, Slice_Expr:
         return false
     }
     return false
@@ -135,7 +155,7 @@ const_int_value :: proc(c: ^Ctx, ex: ^Expr) -> (v: i128, ok: bool) {
     if ex.type.kind == .Invalid {
         return 0, false
     }
-    if !is_const_expr(ex) {
+    if !is_const_expr(ex, c.advanced) {
         diag(c, .E_NOT_CONST, ex.span, "not a constant expression")
         return 0, false
     }
@@ -237,7 +257,7 @@ zero_value :: proc(c: ^Ctx, t: Type, span: Source_Span) -> ^Expr {
 
 state_expr :: proc(c: ^Ctx, span: Source_Span) -> ^Expr {
     pd := &c.m.procs[c.fn.pi]
-    return new_expr(c, span, Type{kind = .Struct, name = pd.state_type}, State_Read{})
+    return new_expr(c, span, state_value_type(pd), State_Read{})
 }
 
 lookup_local :: proc(fn: ^Fn, name: string) -> (id: int, found: bool) {
@@ -359,6 +379,9 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
     }
     switch n in x.derived_expr {
     case ^ast.Ident:
+        if c.advanced && hint.kind == .Bool && hint.nominal != "" && (n.name == "true" || n.name == "false") {
+            return new_expr(c, sp, hint, Bool_Lit{n.name == "true"})
+        }
         return lower_ident(c, n, sp)
     case ^ast.Basic_Lit:
         #partial switch n.tok.kind {
@@ -390,6 +413,9 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
     case ^ast.Unary_Expr:
         return lower_unary(c, n, hint, sp)
     case ^ast.Binary_Expr:
+        if c.advanced && (c.when_ctx || c.const_ctx) {
+            if selected, handled := target_comparison(c, n, sp); handled do return selected
+        }
         return lower_binary(c, n, hint, sp)
     case ^ast.Selector_Expr:
         return lower_selector(c, n, sp)
@@ -421,7 +447,7 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
             diag(c, .E_TYPE_MISMATCH, sp, "cannot infer the enum type of `.%s`", n.field.name)
             return invalid_expr(c, sp)
         }
-        return enum_member(c, hint.name, n.field.name, sp)
+        return enum_member(c, hint, n.field.name, sp)
     case ^ast.Call_Expr:
         return lower_call(c, n, hint, sp)
     case ^ast.Type_Cast:
@@ -456,7 +482,10 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
             return lower_slice_expr(c, n, sp)
         }
         diag(c, .E_SLICE, sp, "slicing is not supported")
-    case ^ast.Ternary_If_Expr, ^ast.Ternary_When_Expr:
+    case ^ast.Ternary_If_Expr:
+        if c.advanced do return lower_select(c, n, hint, sp)
+        diag(c, .E_UNSUPPORTED_SYNTAX, sp, "ternary expressions are not supported; use if/else")
+    case ^ast.Ternary_When_Expr:
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "ternary expressions are not supported; use if/else")
     case ^ast.Or_Else_Expr, ^ast.Or_Return_Expr, ^ast.Or_Branch_Expr:
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "or_else/or_return/or_break are not supported")
@@ -517,6 +546,13 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
             return new_expr(c, sp, l.type, Local_Ref{id, iname})
         }
     }
+    if c.fn != nil {
+        if projection, found := c.fn.promoted[iname]; found {
+            formal := c.m.procs[c.fn.pi].locals[projection.local]
+            base := new_expr(c, sp, formal.type, Local_Ref{formal.id, formal.name})
+            return project_fields(c, base, projection.path, sp)
+        }
+    }
     if c.subst != nil {
         if item, found := subst_find(c.subst, iname); found {
             return subst_value_expr(c, item, iname, sp)
@@ -530,6 +566,7 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
             if !resolve_entry(c, entry) {
                 return invalid_expr(c, sp)
             }
+            if entry.aggregate != nil do return new_expr(c, sp, entry.type, entry.aggregate.node)
             return new_expr(c, sp, entry.type, Const_Ref{entry.name, entry.cvalue})
         }
         diag(c, .E_UNKNOWN_IDENT, sp, "'%s' is a type or procedure, not a value", iname)
@@ -539,16 +576,16 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
     return invalid_expr(c, sp)
 }
 
-enum_member :: proc(c: ^Ctx, enum_name, member: string, sp: Source_Span) -> ^Expr {
-    ed := find_enum(c.m, enum_name)
+enum_member :: proc(c: ^Ctx, t: Type, member: string, sp: Source_Span) -> ^Expr {
+    ed := find_enum(c.m, t.name)
     if ed != nil {
         for mem in ed.members {
             if mem.name == member {
-                return new_expr(c, sp, Type{kind = .Enum, name = ed.name}, Enum_Lit{ed.name, mem.name, mem.value})
+                return new_expr(c, sp, t, Enum_Lit{ed.name, mem.name, mem.value})
             }
         }
     }
-    diag(c, .E_UNKNOWN_FIELD, sp, "enum '%s' has no member '%s'", enum_name, member)
+    diag(c, .E_UNKNOWN_FIELD, sp, "enum '%s' has no member '%s'", t.name, member)
     return invalid_expr(c, sp)
 }
 
@@ -572,10 +609,10 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
     if entry, matched := qualified_entry(c, n.expr); matched {
         if entry != nil && resolve_entry(c, entry) {
             if entry.kind == .Enum {
-                return enum_member(c, entry.name, n.field.name, sp)
+                return enum_member(c, Type{kind = .Enum, name = entry.name}, n.field.name, sp)
             }
             if entry.kind == .Alias && entry.type.kind == .Enum {
-                return enum_member(c, entry.type.name, n.field.name, sp)
+                return enum_member(c, entry.type, n.field.name, sp)
             }
             if entry.kind == .Const {
                 diag_node(c, .E_TYPE_MISMATCH, n, "a constant has no fields")
@@ -599,11 +636,14 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
         if c.fn != nil {
             _, shadowed = lookup_local(c.fn, iname)
         }
-        if entry, found := c.by_name[iname]; found && !shadowed && entry.kind == .Enum {
-            if !resolve_entry(c, entry) {
-                return invalid_expr(c, sp)
+        if entry, found := c.by_name[iname]; found && !shadowed {
+            if entry.kind == .Unknown do classify_unknown(c, entry)
+            if entry.kind == .Enum || (c.advanced && (entry.kind == .Alias || entry.kind == .Distinct)) {
+                if !resolve_entry(c, entry) do return invalid_expr(c, sp)
+                t := entry.type
+                if entry.kind == .Enum do t = Type{kind = .Enum, name = entry.name}
+                if t.kind == .Enum do return enum_member(c, t, n.field.name, sp)
             }
-            return enum_member(c, entry.name, n.field.name, sp)
         }
     }
     if is_state_ident(c, n.expr) {
@@ -621,6 +661,9 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
     sd := find_struct(c.m, base.type.name)
     idx := struct_field_index(sd, n.field.name)
     if idx < 0 {
+        if promoted, found := promoted_field(c, sd.name, n.field.name); found {
+            return project_fields(c, base, promoted, sp)
+        }
         diag_node(c, .E_UNKNOWN_FIELD, n.field, "struct '%s' has no field '%s'", sd.name, n.field.name)
         return invalid_expr(c, sp)
     }
@@ -900,7 +943,7 @@ build_shift :: proc(c: ^Ctx, op: Binary_Op, l_in, r_in: ^Expr, sp: Source_Span, 
 }
 
 lower_cast :: proc(c: ^Ctx, target: Type, operand: ^ast.Expr, sp: Source_Span) -> ^Expr {
-    if target.kind != .Int {
+    if !c.advanced && target.kind != .Int {
         diag(c, .E_TYPE_MISMATCH, sp, "only conversions to fixed-width integer types are supported")
         return invalid_expr(c, sp)
     }
@@ -918,6 +961,8 @@ lower_cast :: proc(c: ^Ctx, target: Type, operand: ^ast.Expr, sp: Source_Span) -
         if result, handled := mem_query(c, operand, target, sp); handled {
             return result
         }
+    }
+    if c.advanced && target.kind == .Int {
         if arg, is_len := len_call_arg(c, operand); is_len {
             return lower_len(c, target, arg, sp)
         }
@@ -931,6 +976,9 @@ lower_cast :: proc(c: ^Ctx, target: Type, operand: ^ast.Expr, sp: Source_Span) -
     v := lower_expr(c, operand, hint)
     if is_invalid(v) {
         return v
+    }
+    if c.advanced && target.kind != .Int {
+        return lower_value_cast(c, target, v, sp)
     }
     if is_untyped(v) {
         return coerce(c, v, target)
@@ -962,7 +1010,7 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
                 return invalid_expr(c, sp)
             }
             if entry.kind == .Proc {
-                return lower_pure_call(c, ce, entry, sp)
+                return lower_pure_call(c, ce, entry, sp, false)
             }
             classify_unknown(c, entry)
             if entry.kind == .Alias && resolve_entry(c, entry) && entry.type.kind == .Int {
@@ -1003,10 +1051,10 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
         if inst == nil {
             return invalid_expr(c, sp)
         }
-        return lower_pure_call(c, fce, inst, sp)
+        return lower_pure_call(c, fce, inst, sp, (^ast.Expr)(ce) == c.result_call)
     }
     if entry, found := c.by_name[name]; found && entry.kind == .Proc {
-        return lower_pure_call(c, ce, entry, sp)
+        return lower_pure_call(c, ce, entry, sp, (^ast.Expr)(ce) == c.result_call)
     }
     if k, is_int := int_kind_from_name(id.name); is_int {
         if len(ce.args) != 1 {
@@ -1015,19 +1063,37 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
         }
         return lower_cast(c, type_int(k), ce.args[0], sp)
     }
-    if c.advanced && id.name == "len" {
-        diag(c, .E_PLATFORM_INT, sp,
-            "`len` returns the platform-dependent `int`; write an explicit conversion such as u32(len(xs))")
-        return invalid_expr(c, sp)
+    if c.advanced {
+        if is_value_type_name(c, id.name) {
+            if len(ce.args) != 1 {
+                diag(c, .E_ARITY, sp, "a conversion takes exactly one argument")
+                return invalid_expr(c, sp)
+            }
+            target, ok := resolve_type(c, callee, .Local)
+            if !ok do return invalid_expr(c, sp)
+            return lower_cast(c, target, ce.args[0], sp)
+        }
+        if id.name == "len" {
+            if len(ce.args) != 1 {
+                diag(c, .E_ARITY, sp, "len takes exactly one argument")
+                return invalid_expr(c, sp)
+            }
+            return lower_len(c, word_type(c, "int", sp), ce.args[0], sp)
+        }
     }
     if c.advanced && (id.name == "min" || id.name == "max") && len(ce.args) == 1 {
         // `max(u32)` / `min(i16)`: the extreme value of a fixed-width integer type
         if tid, is_type_id := ast.unparen_expr(ce.args[0]).derived_expr.(^ast.Ident); is_type_id {
-            if _, shadowed := c.by_name[intern(c, tid.name)]; !shadowed {
-                if k, is_int := int_kind_from_name(tid.name); is_int {
-                    v := int_max(k) if id.name == "max" else int_min(k)
-                    return new_expr(c, sp, type_int(k), Int_Lit{v})
+            _, fixed := int_kind_from_name(tid.name)
+            if fixed || is_value_type_name(c, tid.name) {
+                t, ok := resolve_type(c, ce.args[0], .Local)
+                if !ok do return invalid_expr(c, sp)
+                if t.kind == .Int {
+                    v := int_max(t.int_kind) if id.name == "max" else int_min(t.int_kind)
+                    return new_expr(c, sp, t, Int_Lit{v})
                 }
+                diag(c, .E_TYPE_MISMATCH, sp, "min/max need an integer type")
+                return invalid_expr(c, sp)
             }
         }
     }
@@ -1050,6 +1116,10 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
 }
 
 lower_args :: proc(c: ^Ctx, args: []^ast.Expr, pd: ^Proc_Decl, call: ^ast.Node) -> (out: []^Expr, ok: bool) {
+    if c.advanced && pd.kind == .Pure && !has_mut_ptr(pd) && !has_slice_param(pd) && pd.mono.origin == "" &&
+       (has_named_args(args) || len(args) != pd.param_count) {
+        return bind_value_args(c, args, pd, call)
+    }
     if len(args) != pd.param_count {
         diag_node(c, .E_ARITY, call, "'%s' takes %d value argument(s), found %d", pd.name, pd.param_count, len(args))
         return nil, false
@@ -1083,7 +1153,7 @@ record_callee :: proc(c: ^Ctx, name: string, sp: Source_Span) {
     }
 }
 
-lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_Span) -> ^Expr {
+lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_Span, unpack: bool) -> ^Expr {
     if entry.failed || entry.proc_index < 0 {
         return invalid_expr(c, sp)
     }
@@ -1096,6 +1166,10 @@ lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_S
     if has_mut_ptr(pd) {
         diag(c, .E_STATE_CALL_POSITION, sp,
             "'%s' takes a pointer parameter and may only be called as a statement, `x := call(..)`, `x = call(..)`, `_ = call(..)`, `return call(..)` or as an `if` condition", pd.name)
+        return invalid_expr(c, sp)
+    }
+    if len(pd.result_names) > 1 && !unpack {
+        diag(c, .E_ARITY, sp, "the results of '%s' must be unpacked in a tuple", pd.name)
         return invalid_expr(c, sp)
     }
     args, ok := lower_args(c, ce.args, pd, ce)
@@ -1160,7 +1234,7 @@ lower_builtin :: proc(c: ^Ctx, ce: ^ast.Call_Expr, which: Builtin, arity: int, h
             return invalid_expr(c, sp)
         }
     }
-    if which == .Clamp && is_const_expr(vals[0]) && is_const_expr(vals[1]) && is_const_expr(vals[2]) {
+    if which == .Clamp && is_const_expr(vals[0], c.advanced) && is_const_expr(vals[1], c.advanced) && is_const_expr(vals[2], c.advanced) {
         // Odin folds an all-constant clamp as `x < lo ? lo : x > hi ? hi : x`,
         // the evaluator computes min(max(x, lo), hi): they differ when lo > hi.
         lo, lf := eval_const_expr(c.m, vals[1])
@@ -1176,7 +1250,7 @@ lower_builtin :: proc(c: ^Ctx, ce: ^ast.Call_Expr, which: Builtin, arity: int, h
 lower_comp_lit :: proc(c: ^Ctx, n: ^ast.Comp_Lit, hint: Type, sp: Source_Span) -> ^Expr {
     t := hint
     if n.type != nil {
-        rt, ok := resolve_type(c, n.type, .Local)
+        rt, ok := resolve_literal_type(c, n)
         if !ok {
             return invalid_expr(c, sp)
         }
@@ -1329,6 +1403,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
         pd.spec_span = h.measure_span
         stmts = rest
     }
+    if !init_named_results(c, pd, e.vd, &out) || !bind_param_promotions(c, e, pd) do return
     lower_stmts(c, stmts, &out)
     collection_scope_exit(c, 1)
     finish_scope(c, &out)
@@ -1451,25 +1526,7 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Assign_Stmt:
         lower_assign(c, n, out, sp)
     case ^ast.If_Stmt:
-        if n.init != nil || n.label != nil {
-            diag(c, .E_UNSUPPORTED_SYNTAX, sp, "if with an init statement or label is not supported")
-            return
-        }
-        if c.advanced && lower_if_stateful_cond(c, n, out, sp) {
-            return
-        }
-        cond := lower_expr(c, n.cond, type_bool())
-        if !is_invalid(cond) && cond.type.kind != .Bool {
-            diag(c, .E_TYPE_MISMATCH, cond.span, "an `if` condition must be bool, found %s", type_string(cond.type))
-        }
-        then_body := lower_scoped(c, n.body)
-        else_body: []^Stmt
-        if n.else_stmt != nil {
-            else_body = lower_scoped(c, n.else_stmt)
-        }
-        if !is_invalid(cond) {
-            push_stmt(c, out, sp, If_Stmt{cond, then_body, else_body})
-        }
+        lower_if(c, n, out, sp)
     case ^ast.Switch_Stmt:
         lower_switch(c, n, out, sp)
     case ^ast.Return_Stmt:
@@ -1519,7 +1576,15 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Using_Stmt:
         diag(c, .E_USING, sp, "`using` is not supported")
     case ^ast.When_Stmt:
-        diag(c, .E_WHEN, sp, "`when` is not supported")
+        if !c.advanced {
+            diag(c, .E_WHEN, sp, "`when` is not supported")
+        } else if selected := choose_when(c, n); selected != nil {
+            if block, ok := selected.derived_stmt.(^ast.Block_Stmt); ok {
+                lower_stmts(c, block.stmts, out)
+            } else {
+                lower_stmt(c, selected, out)
+            }
+        }
     case ^ast.Branch_Stmt:
         if c.advanced {
             lower_branch(c, n, out, sp)
@@ -1568,6 +1633,10 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         return
     }
     if len(n.names) != 1 || len(n.values) > 1 {
+        if c.advanced {
+            lower_grouped_decl(c, n, out, sp)
+            return
+        }
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "declare one local per statement")
         return
     }
@@ -1620,6 +1689,10 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
     if ce, entry, isup := update_call_of(c, n.values[0]); isup {
         pd := &c.m.procs[entry.proc_index]
         t := decl_t
+        if len(pd.result_names) > 1 {
+            diag(c, .E_ARITY, sp, "the results of '%s' must be unpacked in a tuple", pd.name)
+            return
+        }
         if !pd.has_result {
             diag(c, .E_TYPE_MISMATCH, sp, "'%s' has no result", pd.name)
             declare_local(c, n.names[0], name, Type{})
@@ -1651,6 +1724,8 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
     }
     if has_type {
         init = coerce(c, init, decl_t)
+    } else if is_untyped(init) && c.advanced {
+        init = coerce(c, init, word_type(c, "int", init.span))
     } else if is_untyped(init) {
         diag(c, .E_INFERRED_INT, init.span,
             "`%s := <constant>` infers the platform-dependent type `int`; write `%s: <fixed-width type> = ...`", name, name)
@@ -1712,6 +1787,10 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
         iname := intern(c, n.name)
         id, found := lookup_local(c.fn, iname)
         if !found {
+            if iname in c.fn.promoted {
+                diag(c, .E_USING, sp, "a field promoted from a value parameter is immutable")
+                return {}, false
+            }
             diag(c, .E_UNKNOWN_IDENT, sp, "unknown assignment target '%s'", iname)
             return {}, false
         }
@@ -1747,7 +1826,7 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
         return Place{root = .Local, local = id, type = l.type}, true
     case ^ast.Deref_Expr:
         if is_state_ident(c, n.expr) {
-            return Place{root = .State, type = Type{kind = .Struct, name = c.m.procs[c.fn.pi].state_type}}, true
+            return Place{root = .State, type = state_value_type(&c.m.procs[c.fn.pi])}, true
         }
         if pid, is_ptr := ptr_local_ident(c, n.expr); is_ptr {
             return Place{root = .Local, local = pid, type = c.m.procs[c.fn.pi].locals[pid].type}, true
@@ -1764,7 +1843,7 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
         }
         base: Place
         if is_state_ident(c, n.expr) {
-            base = Place{root = .State, type = Type{kind = .Struct, name = c.m.procs[c.fn.pi].state_type}}
+            base = Place{root = .State, type = state_value_type(&c.m.procs[c.fn.pi])}
         } else {
             b, bok := lower_place(c, n.expr, true)
             if !bok {
@@ -1779,6 +1858,9 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
         sd := find_struct(c.m, base.type.name)
         idx := struct_field_index(sd, n.field.name)
         if idx < 0 {
+            if promoted, found := promoted_field(c, sd.name, n.field.name); found {
+                return project_place(c, base, promoted, sp)
+            }
             diag_node(c, .E_UNKNOWN_FIELD, n.field, "struct '%s' has no field '%s'", sd.name, n.field.name)
             return {}, false
         }
@@ -1830,7 +1912,7 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
 
 lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
     if len(n.lhs) != 1 || len(n.rhs) != 1 {
-        if c.advanced && len(n.lhs) > 1 && len(n.rhs) > 1 {
+        if c.advanced {
             lower_tuple_assign(c, n, out, sp)
             return
         }
@@ -1969,6 +2051,10 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         return
     }
     pd := &c.m.procs[c.fn.pi]
+    if len(pd.result_names) > 1 || (len(pd.result_names) == 1 && len(n.results) == 0) {
+        lower_result_list(c, n, pd, out, sp)
+        return
+    }
     if len(n.results) > 1 {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "multiple return values are not supported")
         return

@@ -24,9 +24,9 @@ c_style :: proc(n: u32) -> u32 {
     return k
 }
 
-untyped_range :: proc() -> u32 {
+uintptr_range :: proc() -> u32 {
     k: u32 = 0
-    for i in 0 ..< 4 {
+    for i in uintptr(0) ..< 4 {
         k += 1
     }
     return k
@@ -79,7 +79,7 @@ bad_args :: proc(n: u32) -> u32 {
 // expect: E_LOOP_UNBOUNDED 6:5
 // expect: E_LOOP_NO_TERMINATION 13:5
 // expect: E_LOOP 21:5
-// expect: E_PLATFORM_INT 29:5
+// expect: E_PLATFORM_INT 29:14
 // expect: E_LOOP 37:5
 // expect: E_SPEC_PLACEMENT 56:5
 // expect: E_SPEC_PLACEMENT 61:9

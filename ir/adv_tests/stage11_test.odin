@@ -867,7 +867,7 @@ test_stage11_rejections_with_positions :: proc(t: ^testing.T) {
         // loop termination
         {HEAD + "f :: proc(n: u32) {\n    for {\n        break\n    }\n}\n", {"E_LOOP_UNBOUNDED 4:5"}},
         {HEAD + "f :: proc(n: u32) {\n    k := n\n    for k > 0 {\n        k -= 1\n    }\n}\n", {"E_LOOP_NO_TERMINATION 5:5"}},
-        {HEAD + "f :: proc(n: u32) {\n    for i in 0 ..< 4 {\n    }\n}\n", {"E_PLATFORM_INT 4:5"}},
+        {HEAD + "f :: proc(n: u32) {\n    for i in uintptr(0) ..< 4 {\n    }\n}\n", {"E_PLATFORM_INT 4:14"}},
         {HEAD + "f :: proc(n: u32) {\n    k := n\n    for k > 0 {\n        spec.bound(n)\n        k -= 1\n    }\n}\n", {"E_NOT_CONST 6:20"}},
         {HEAD + "f :: proc(n: u32) {\n    k := n\n    for k > 0 {\n        spec.bound(0)\n        k -= 1\n    }\n}\n", {"E_SPEC_INVALID 6:20"}},
         {HEAD + "f :: proc(n: u32) {\n    k := n\n    for k > 0 {\n        spec.decreases(k)\n        k -= 1\n        spec.invariant(k < n)\n    }\n}\n", {"E_SPEC_PLACEMENT 8:9"}},

@@ -1,7 +1,7 @@
 package neg
 
 f :: proc(xs: []u32) -> u32 {
-    n := len(xs)
+    n := uintptr(len(xs))
     return u32(n)
 }
 

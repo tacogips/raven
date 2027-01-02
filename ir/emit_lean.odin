@@ -621,7 +621,7 @@ expr :: proc(q: ^L, e: ^Expr) -> Ev {
         }
         fmt.sbprintf(&sb, " }} : %s)", q.ltype[e.type.name])
         return finish(prefix, {strings.to_string(sb), false})
-    case Index_Read, Slice_Expr, Len_Expr, Array_Lit:
+    case Select_Expr, Index_Read, Slice_Expr, Len_Expr, Array_Lit:
         // refused by backend_gate before emission; never silently approximated
         l_diag(q, .E_INTERNAL, e.span, "advanced expression reached the Lean emitter")
     }

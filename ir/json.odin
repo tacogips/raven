@@ -194,6 +194,9 @@ json_build :: proc(m: ^Module, allocator: mem.Allocator) -> strings.Builder {
     j_open(&j, '{')
     j_kv_str(&j, "format", "raven-ir/1")
     j_kv_str(&j, "package", m.package_name)
+    if m.word_bits != 0 do j_kv_int(&j, "word_bits", i128(m.word_bits))
+    if m.target_os != "" do j_kv_str(&j, "target_os", m.target_os)
+    if m.target_arch != "" do j_kv_str(&j, "target_arch", m.target_arch)
     j_kv_str(&j, "default_overflow", m.default_mode == .Checked ? "Checked" : "Wrap")
     if m.fragment == .Advanced {
         j_kv_str(&j, "fragment", "advanced") // absent for the core fragment: its snapshots are unchanged
@@ -251,7 +254,11 @@ json_build :: proc(m: ^Module, allocator: mem.Allocator) -> strings.Builder {
         j_obj_elem(&j)
         j_kv_str(&j, "name", c.name)
         j_type(&j, "type", c.type)
-        j_kv_int(&j, "value", c.value)
+        if c.aggregate != nil {
+            j_expr_in_key(&j, "aggregate", c.aggregate)
+        } else {
+            j_kv_int(&j, "value", c.value)
+        }
         j_kv_span(&j, c.span)
         j_close(&j, '}')
     }
@@ -283,7 +290,7 @@ j_proc :: proc(j: ^Json, p: ^Proc_Decl) {
     j_kv_str(j, "name", p.name)
     j_kv_str(j, "kind", p.kind == .Pure ? "Pure" : "State_Update")
     if p.kind == .State_Update {
-        j_kv_str(j, "state_type", p.state_type)
+        j_kv_str(j, "state_type", type_string(state_value_type(p)))
         j_kv_str(j, "state_param", p.state_name)
     }
     j_kv_str(j, "overflow", p.mode == .Checked ? "Checked" : "Wrap")
@@ -330,6 +337,14 @@ j_proc :: proc(j: ^Json, p: ^Proc_Decl) {
     }
     if p.has_result {
         j_type(j, "result", p.result)
+    }
+    if len(p.result_names) > 0 {
+        j_arr_in_key(j, "result_names")
+        for name in p.result_names {
+            j_elem(j)
+            j_str_raw(j, name)
+        }
+        j_close(j, ']')
     }
     if len(p.borrows) > 0 {
         j_arr_in_key(j, "borrows")
@@ -633,6 +648,11 @@ j_expr_body :: proc(j: ^Json, e: ^Expr) {
         j_guards(j, n.guards)
         j_expr_in_key(j, "left", n.left)
         j_expr_in_key(j, "right", n.right)
+    case Select_Expr:
+        j_kv_str(j, "expr", "select")
+        j_expr_in_key(j, "cond", n.cond)
+        j_expr_in_key(j, "on_true", n.on_true)
+        j_expr_in_key(j, "on_false", n.on_false)
     case Cast:
         j_kv_str(j, "expr", "cast")
         j_expr_in_key(j, "operand", n.operand)

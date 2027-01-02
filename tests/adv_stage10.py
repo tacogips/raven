@@ -96,10 +96,10 @@ def run() -> None:
             if same_bytes(src02, f"{m02}/slices.odin"):
                 fail("mutation did not apply")
             if status([ir, "check", ADV, m02], stdout=os.devnull, stderr=err) == 0:
-                fail("bare len accepted")
-            if not grep(err, r"error\[E_PLATFORM_INT\]"):
+                fail("mixed len comparison accepted")
+            if not grep(err, r"error\[E_TYPE_MISMATCH\]"):
                 sys.stderr.write(read_text(err))
-                fail("bare len diagnostic")
+                fail("mixed len comparison diagnostic")
             sed_write(src02, f"{m02}/slices.odin", "spec.decreases(n - i)", "spec.invariant(i <= n)")
             if status([ir, "check", ADV, m02], stdout=os.devnull, stderr=err) == 0:
                 fail("loop without a measure accepted")

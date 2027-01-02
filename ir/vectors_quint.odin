@@ -257,7 +257,7 @@ quint_vectors :: proc(m: ^Module, module_name: string, seed: u64, count: int, al
             sp: ^Value
             if p.kind == .State_Update {
                 made: bool
-                state, made = gen_value(m, Type{kind = .Struct, name = p.state_type}, &r, i, 3)
+                state, made = gen_value(m, state_value_type(&p), &r, i, 3)
                 if !made {
                     return "", false
                 }
@@ -277,7 +277,7 @@ quint_vectors :: proc(m: ^Module, module_name: string, seed: u64, count: int, al
             fmt.sbprintf(&call, "%s%s", quint_val_name(p.name), "" if parameterless else "(")
             n := 0
             if sp != nil {
-                q_value(&call, m, Type{kind = .Struct, name = p.state_type}, before)
+                q_value(&call, m, state_value_type(&p), before)
                 n += 1
             }
             for j in 0 ..< p.param_count {
@@ -327,7 +327,7 @@ quint_vectors :: proc(m: ^Module, module_name: string, seed: u64, count: int, al
             strings.write_string(&res, "{ ")
             if p.kind == .State_Update {
                 strings.write_string(&res, "st: ")
-                q_value(&res, m, Type{kind = .Struct, name = p.state_type}, state)
+                q_value(&res, m, state_value_type(&p), state)
                 strings.write_string(&res, ", ")
             }
             if p.has_result {

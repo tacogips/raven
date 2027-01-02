@@ -513,7 +513,7 @@ index_write_cb :: proc(s: ^Stmt, data: rawptr) {
 // What a loop body can change: locals (assigned, call destinations, slices passed to a call, scoped borrows opened in
 // the body) and the state. Conservative: a slice argument counts as written whether or not the callee writes it
 // (the mutation classification only exists after every body is lowered).
-@(private = "file")
+@(private)
 Body_Writes :: struct {
     pd:            ^Proc_Decl,
     locals:        map[int]bool,
@@ -521,7 +521,7 @@ Body_Writes :: struct {
     declared:      map[int]bool,
 }
 
-@(private = "file")
+@(private)
 bw_mark_place :: proc(bw: ^Body_Writes, p: Place) {
     if p.root == .State {
         bw.state = true
@@ -558,7 +558,7 @@ bw_mark_slice_args :: proc(bw: ^Body_Writes, args: []^Expr) {
     }
 }
 
-@(private = "file")
+@(private)
 bw_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
     bw := cast(^Body_Writes)data
     switch n in s.node {
@@ -594,7 +594,7 @@ bw_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
     }
 }
 
-@(private = "file")
+@(private)
 bw_expr_cb :: proc(e: ^Expr, data: rawptr) {
     bw := cast(^Body_Writes)data
     if call, ok := e.node.(Call); ok {
@@ -604,7 +604,7 @@ bw_expr_cb :: proc(e: ^Expr, data: rawptr) {
 
 // Does the value of `e` stay the same while `body` runs?  Odin re-evaluates the upper bound of `for i in lo ..< hi`
 // before every iteration, the IR evaluates it once: the two agree only when the body cannot change the bound.
-@(private = "file")
+@(private)
 range_bound_stable :: proc(pd: ^Proc_Decl, e: ^Expr, bw: ^Body_Writes) -> bool {
     if e == nil {
         return true
@@ -620,6 +620,9 @@ range_bound_stable :: proc(pd: ^Proc_Decl, e: ^Expr, bw: ^Body_Writes) -> bool {
         return range_bound_stable(pd, n.base, bw)
     case Unary:
         return range_bound_stable(pd, n.operand, bw)
+    case Select_Expr:
+        return range_bound_stable(pd, n.cond, bw) && range_bound_stable(pd, n.on_true, bw) &&
+               range_bound_stable(pd, n.on_false, bw)
     case Cast:
         return range_bound_stable(pd, n.operand, bw)
     case Binary:
@@ -687,6 +690,11 @@ lower_range :: proc(c: ^Ctx, n: ^ast.Range_Stmt, out: ^[dynamic]^Stmt, sp: Sourc
         diag(c, .E_LOOP, sp, "reversed and initialised range loops are not supported")
         return
     }
+    rng, is_range := ast.unparen_expr(n.expr).derived_expr.(^ast.Binary_Expr)
+    if !is_range || (rng.op.kind != .Range_Half && rng.op.kind != .Range_Full) {
+        lower_collection_range(c, n, out, sp)
+        return
+    }
     if len(n.vals) != 1 {
         diag(c, .E_LOOP, sp, "a range loop must bind exactly one index variable")
         return
@@ -694,11 +702,6 @@ lower_range :: proc(c: ^Ctx, n: ^ast.Range_Stmt, out: ^[dynamic]^Stmt, sp: Sourc
     vid, vok := n.vals[0].derived_expr.(^ast.Ident)
     if !vok || vid.name == "_" {
         diag(c, .E_LOOP, sp, "a range loop must bind a named index variable")
-        return
-    }
-    rng, is_range := ast.unparen_expr(n.expr).derived_expr.(^ast.Binary_Expr)
-    if !is_range || (rng.op.kind != .Range_Half && rng.op.kind != .Range_Full) {
-        diag(c, .E_LOOP, sp, "only `for i in lo..<hi` integer ranges are supported")
         return
     }
     if rng.op.kind == .Range_Full {
@@ -716,8 +719,7 @@ lower_range :: proc(c: ^Ctx, n: ^ast.Range_Stmt, out: ^[dynamic]^Stmt, sp: Sourc
         return
     }
     if is_untyped(lo) && is_untyped(hi) {
-        diag(c, .E_PLATFORM_INT, sp, "a range of two untyped constants makes the index the platform `int`; give one bound a fixed-width type")
-        return
+        lo = coerce(c, lo, word_type(c, "int", lo.span))
     }
     if is_untyped(lo) {
         lo = coerce(c, lo, hi.type)

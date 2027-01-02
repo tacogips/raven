@@ -12,13 +12,13 @@ must be checked explicitly or exposed as proof obligations.
 |---|---|
 | Compiler frontend | Typecheck genuine Odin packages, resolve names, lower to typed source-located IR. Reject ambiguous or unsupported constructs. |
 | Values and computations | Compare real native outputs against both generated targets on arithmetic extrema, records, enums, pure helpers and conditional paths. |
-| Mutation | Explicit state passing and returned values. Validate uniqueness of aliases and isolation of state, never silently drop effects. |
+| Mutation | Explicit state passing and ordered tuple results. Phase 1 checks writeback, ordered stores for coincident local array elements, state array swaps, and rollback after a checked fault. Validate uniqueness of aliases and isolation of state. |
 | Failures | Model overflow, division, remainder, indexing, shifts and failed guards. Test partiality and rejection separately. |
 | Quint | Typecheck generated actions and run real traces against native code. Run TLC with independent invariants and kill re-extracted mutants. No Lean dependency on this path. |
 | Lean | Check generated definitions against independent specifications, termination and preconditions. Reject sorry, extra axioms, stale files and re-extracted mutants. |
-| Advanced data | Fixed arrays and slices, checked indexing and writes, nested records and concrete generic instantiations. |
+| Advanced data | Fixed arrays and slices, checked indexing and writes, nested records and concrete generic instantiations. Phase 1 adds nominal value types, LP64 words, aggregate constants and static field promotion. |
 | Bounded procedure locals | Tagged unions, byte strings, dynamic arrays and maps with explicit capacity, and slice fields backed by frozen array owners. The collections task compares evaluator, Quint, Lean and native results and checks source refusals. Public collection types in procedure signatures and state remain open. [Design and checks](../docs/migration/raven-types-2.md) |
-| Control flow | Loop state, invariant and decreasing measure or explicit finite bound, and well-founded recursion. Demonstrate failure outside the domain. |
+| Control flow | Loop state, invariant and decreasing measure or explicit finite bound, and well-founded recursion. Phase 1 adds static `when`, scoped `if` initializers, lazy selections and read-only array or slice traversal. Demonstrate failure outside the domain. |
 | References | Read-only references, disjoint mutable updates and write-back for supported borrowed subobjects. Reject escaping or overlapping aliases. |
 | Scoped cleanup | Advanced lowering runs defer in LIFO order on block and procedure exit and on loop break or continue. It saves the return value before cleanup and preserves the first fault and caller state. The focused gate compares native calls, verifies the extracted model and rejects a source order mutant. |
 | Owned memory | Advanced lowering checks eight owner declarations per procedure and eight cells per container. The focused gate checks pointer, slice and dynamic-array operations, rollback and leak detection in the evaluator, native differential fixtures, Quint and Lean. Extracted results depend on the explicit allocator-success obligations. General aliasing, escaping owners, custom allocators and concurrency remain open. |
@@ -65,3 +65,13 @@ Darwin arm64 fixture and the exercised target-selection rows. Live Linux and
 Windows parity, cross-target selection, broader build expressions, imported
 generics, and writable dependency interfaces remain open. The vector checks
 cover their sampled inputs and the independent probes.
+
+The Odin Phase 1 evidence and remaining language coverage are recorded in the [value types migration](../docs/migration/raven-types.md).
+
+On the pinned Darwin arm64 target, `mise run --jobs 2 test:ir-types` passed
+within 120 seconds. It compared 222 vectors over 37 procedures, including
+206 native results, 15 native index traps and one
+model-only checked overflow. It checked 21 refusal fixtures and caught two
+source mutants. The Rust Quint checks cover six checked-update boundary
+combinations and two directed reachable transitions. The audited Lean proofs
+cover the extracted word successor and checked update.

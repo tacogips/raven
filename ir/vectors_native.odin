@@ -173,7 +173,7 @@ odin_arg_name :: proc(a: string) -> string {
         return a
     }
     switch a {
-    case "bool", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64":
+    case "bool", "int", "uint", "i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64":
         return a
     }
     return fmt.tprintf("p.%s", a)
@@ -181,6 +181,8 @@ odin_arg_name :: proc(a: string) -> string {
 
 @(private = "file")
 odin_type :: proc(m: ^Module, t: Type) -> string {
+    if t.nominal == "int" || t.nominal == "uint" do return t.nominal
+    if t.nominal != "" do return fmt.tprintf("p.%s", t.nominal)
     switch t.kind {
     case .Bool:
         return "bool"
@@ -216,9 +218,13 @@ odin_type :: proc(m: ^Module, t: Type) -> string {
 odin_value :: proc(sb: ^strings.Builder, m: ^Module, t: Type, v: Value) {
     switch t.kind {
     case .Bool:
-        strings.write_string(sb, "true" if v.i != 0 else "false")
+        if t.nominal == "" {
+            strings.write_string(sb, "true" if v.i != 0 else "false")
+        } else {
+            fmt.sbprintf(sb, "%s(%s)", odin_type(m, t), "true" if v.i != 0 else "false")
+        }
     case .Int:
-        fmt.sbprintf(sb, "%s(%d)", int_name(t.int_kind), v.i)
+        fmt.sbprintf(sb, "%s(%d)", odin_type(m, t), v.i)
     case .Enum:
         fmt.sbprintf(sb, "%s(%d)", odin_type(m, t), v.i)
     case .Struct:
@@ -255,7 +261,9 @@ odin_print :: proc(sb: ^strings.Builder, m: ^Module, t: Type, expr: string, dept
     case .Int:
         fmt.sbprintf(sb, "        fmt.printf(\"%%d\", %s)\n", expr)
     case .Enum:
-        fmt.sbprintf(sb, "        fmt.printf(\"%%d\", i64(%s))\n", expr)
+        decl := find_enum(m, t.name)
+        backing := "i64" if int_signed(decl.backing) else "u64"
+        fmt.sbprintf(sb, "        fmt.printf(\"%%d\", %s(%s))\n", backing, expr)
     case .Struct:
         sd := find_struct(m, t.name)
         strings.write_string(sb, "        fmt.print(\"{\")\n")
@@ -311,7 +319,7 @@ vec_native_body :: proc(m: ^Module, pd: ^Proc_Decl, state: ^Value, args: []Value
     sb: strings.Builder
     if state != nil {
         strings.write_string(&sb, "        state := ")
-        odin_value(&sb, m, Type{kind = .Struct, name = pd.state_type}, state^)
+        odin_value(&sb, m, state_value_type(pd), state^)
         strings.write_string(&sb, "\n")
     }
     callee := pd.mono.origin if pd.mono.origin != "" else pd.name
@@ -330,7 +338,13 @@ vec_native_body :: proc(m: ^Module, pd: ^Proc_Decl, state: ^Value, args: []Value
 `)
     }
     strings.write_string(&sb, "        ")
-    if pd.has_result {
+    if len(pd.result_names) > 1 {
+        for _, i in pd.result_names {
+            if i > 0 do strings.write_string(&sb, ", ")
+            fmt.sbprintf(&sb, "r%d", i)
+        }
+        strings.write_string(&sb, " := ")
+    } else if pd.has_result {
         strings.write_string(&sb, "r := ")
     }
     fmt.sbprintf(&sb, "p.%s(", callee)
@@ -408,7 +422,7 @@ native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: string, 
     exp: strings.Builder
     fmt.sbprintf(&exp, "%d", k)
     if state != nil {
-        t := Type{kind = .Struct, name = pd.state_type}
+        t := state_value_type(pd)
         strings.write_string(&printer, "        fmt.print(\" S:\")\n")
         odin_print(&printer, m, t, "state", 0)
         strings.write_string(&exp, " S:")
@@ -416,7 +430,17 @@ native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: string, 
     }
     if pd.has_result {
         strings.write_string(&printer, "        fmt.print(\" R:\")\n")
-        odin_print(&printer, m, pd.result, "r", 0)
+        if len(pd.result_names) > 1 {
+            pack := find_struct(m, pd.result.name)
+            strings.write_string(&printer, "        fmt.print(\"{\")\n")
+            for slot, i in pack.fields {
+                if i > 0 do strings.write_string(&printer, "        fmt.print(\",\")\n")
+                odin_print(&printer, m, slot.type, fmt.tprintf("r%d", i), 0)
+            }
+            strings.write_string(&printer, "        fmt.print(\"}\")\n")
+        } else {
+            odin_print(&printer, m, pd.result, "r", 0)
+        }
         strings.write_string(&exp, " R:")
         canon_value(&exp, m, pd.result, ret)
     }

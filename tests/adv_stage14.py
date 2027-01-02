@@ -88,7 +88,7 @@ REPAIRS = [
     ("neg_loop_bound_zero", "spec.bound(0)", "spec.bound(4)"),
     ("neg_alias_const_idx", "swap_u32(&s.arr[1], &s.arr[1])", "swap_u32(&s.arr[1], &s.arr[2])"),
     ("neg_rec_no_measure", "return f(n - 1)", "return 0"),
-    ("neg_loop_range_platform_int", "for i in 0 ..< 4", "for i in u32(0) ..< 4"),
+    ("neg_loop_range_platform_int", "for i in uintptr(0) ..< 4", "for i in u32(0) ..< 4"),
     ("neg_array_eq", "a == b", "a[0] == b[0]"),
 ]
 

@@ -1,31 +1,6 @@
 package ir
 
-// Lean 4 backend for the advanced fragment: arrays, slices, loops, recursion, borrows, generic instances.
-//
-// A module that uses nothing beyond the core fragment is extracted by emit_lean.odin (byte-identical to the
-// stage 7 goldens). Everything else comes here. Reference semantics: eval.odin. Translation:
-//
-//   * a fault is an `RavenFault` constructor named like the `Fault_Kind`; every procedure is total and returns
-//     `Except RavenFault R`. R is the product `State × Result × (final value of every `^T` / `[]T` parameter
-//     that the procedure writes)`, `Unit` when empty. A fault returns `.error`, so no write is ever visible
-//     (the atomic rollback of eval.odin holds by construction).
-//   * `[N]T` is `Vector T N`, `[]T` is `Array T`. Checked reads, writes and slicing go through the helpers
-//     raven_vget / raven_vset / raven_aget / raven_aset / raven_slice, which return `.error .Index_OOB` or
-//     `.error .Slice_OOB` exactly where eval.odin faults. A write through a slice or a borrowed place is the
-//     functional update of the root variable (lens); a slice handed to a callee that writes through it is
-//     spliced back (raven_splice_*) after the call.
-//   * a loop is a standalone recursive function `<proc>__loop<k>` over the explicit loop state (every outer
-//     local the loop reads, the written ones returned), with the iteration body in `<proc>__loop<k>_body`
-//     (it reports `0` normal / continue, `1` break, `2` return). Termination is proved by Lean, never assumed:
-//     `spec.bound(K)` counts a fuel `raven_rem` down from K (Bound_Exceeded at 0); a loop with only
-//     `spec.decreases` recurses behind the checked guard `m' < m` (`termination_by` the measure), so an
-//     unbounded loop needs no bound. Measures are exact integers (`<name>_measure : Except RavenFault Int`).
-//   * a recursive procedure `f` is `f__w` (worker, `termination_by` its measure) behind the entry `f`; every
-//     call inside the recursive group re-checks Measure_Negative, Measure_Not_Decreasing and, with
-//     `spec.bound(D)`, Bound_Exceeded against the nesting depth `raven_d`, as exec_proc does.
-//   * spec.invariant is evaluated for its faults; with `check_invariants` a false one is Invariant_Violation.
-//     `<loop>_inv` states the invariant as a Prop for proofs.
-//   * what is not translated is refused by lean_gate (backend_gate.odin) with a source-located diagnostic.
+// Advanced Lean extraction. See docs/migration/ir-extraction.md.
 
 import "base:runtime"
 import "core:fmt"
@@ -599,8 +574,22 @@ la_expr :: proc(q: ^LA, e: ^Expr) -> Ev {
         return la_unary(q, e, n)
     case Binary:
         return la_binary(q, e, n)
+    case Select_Expr:
+        condition := la_kid(q, n.cond)
+        saved := q.anf
+        q.anf = false
+        yes := la_expr(q, n.on_true)
+        no := la_expr(q, n.on_false)
+        q.anf = saved
+        vars, prefix, ok := la_seq(q, {condition})
+        if !ok do return {}
+        faulty := yes.f || no.f
+        yes_text := fmt.aprintf("(pure %s)", yes.c) if faulty && !yes.f else yes.c
+        no_text := fmt.aprintf("(pure %s)", no.c) if faulty && !no.f else no.c
+        return la_finish(prefix, {fmt.aprintf("(if %s then %s else %s)", vars[0], yes_text, no_text), faulty})
     case Cast:
         x := la_kid(q, n.operand)
+        if e.type.kind != .Int do return x
         vars, prefix, seq_ok := la_seq(q, {x})
         if !seq_ok {
             return {}
@@ -733,13 +722,14 @@ la_expr :: proc(q: ^LA, e: ^Expr) -> Ev {
         }
         return la_finish(prefix, {fmt.aprintf("(%s %s %s %s)", la_use(q, "raven_slice"), arr, lo_t, hi_t), true})
     case Len_Expr:
-        base := la_kid(q, n.operand)
-        vars, prefix, seq_ok := la_seq(q, {base})
-        if !seq_ok {
-            return {}
-        }
         name := fmt.aprintf("raven_len_%s", int_name(e.type.int_kind))
         q.used[name] = true
+        if n.operand.type.kind == .Array {
+            return la_xint(q, e, {fmt.aprintf("(%s %d)", name, n.operand.type.array_len), true})
+        }
+        base := la_kid(q, n.operand)
+        vars, prefix, seq_ok := la_seq(q, {base})
+        if !seq_ok do return {}
         return la_xint(q, e, la_finish(prefix, {fmt.aprintf("(%s %s.size)", name, vars[0]), true}))
     }
     return {"(0 : Int)", false}
@@ -916,7 +906,7 @@ la_place_root :: proc(q: ^LA, root: Place_Root, local: int) -> La_Place {
     switch root {
     case .State:
         rp.root = q.svar
-        rp.type = Type{kind = .Struct, name = q.p.state_type}
+        rp.type = state_value_type(q.p)
     case .Local:
         rp.root = q.lnames[local]
         rp.type = q.p.locals[local].type
@@ -2170,6 +2160,16 @@ lean_advanced_extraction :: proc(m: ^Module, opts: Lean_Options) -> (text: strin
     }
     for &c in m.consts {
         name := decl_name(q.ltype, c.name)
+        if c.aggregate != nil {
+            if !is_folded_literal(c.aggregate) {
+                la_diag(q, .E_INTERNAL, c.span, "aggregate constant '%s' is not a folded literal", c.name)
+                return "", q.diags[:], false
+            }
+            // Literal nodes emit plain values before procedure evaluation modes are set.
+            value := la_expr(q, c.aggregate)
+            w(q, "def %s : %s := %s", name, la_ty(q, c.type), value.c)
+            continue
+        }
         #partial switch c.type.kind {
         case .Bool:
             w(q, "def %s : Bool := %s", name, "true" if c.value != 0 else "false")
@@ -2242,6 +2242,10 @@ lean_advanced_extraction :: proc(m: ^Module, opts: Lean_Options) -> (text: strin
     }
     fmt.sbprintf(&hdr, "-- overflow-default: %s\n", "checked" if m.default_mode == .Checked else "wrap")
     fmt.sbprintf(&hdr, "-- fragment: advanced\n")
+    if m.word_bits != 0 do fmt.sbprintf(&hdr, "-- word-bits: %d\n", m.word_bits)
+    if m.target_os != "" || m.target_arch != "" {
+        fmt.sbprintf(&hdr, "-- target: %s/%s\n", m.target_os, m.target_arch)
+    }
     fmt.sbprintf(&hdr, "-- check-invariants: %v\n", opts.check_invariants)
     fmt.sbprintf(&hdr, "-- body-sha256: %s\n", sha256_hex(body_text))
     return strings.concatenate({strings.to_string(hdr), body_text}), q.warns[:] if len(q.warns) > 0 else nil, true

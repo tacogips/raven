@@ -91,6 +91,10 @@ walk_expr :: proc(e: ^Expr, data: rawptr, f: Walk_Fn) {
     case Binary:
         walk_expr(n.left, data, f)
         walk_expr(n.right, data, f)
+    case Select_Expr:
+        walk_expr(n.cond, data, f)
+        walk_expr(n.on_true, data, f)
+        walk_expr(n.on_false, data, f)
     case Cast:
         walk_expr(n.operand, data, f)
     case Call:
@@ -519,7 +523,7 @@ place_type :: proc(v: ^Validator, p: ^Proc_Decl, pl: Place, span: Source_Span) -
             verr(v, span, "state place in a pure procedure")
             return {}, false
         }
-        t = Type{kind = .Struct, name = p.state_type}
+        t = state_value_type(p)
     }
     for step in pl.path {
         switch step.kind {
@@ -720,7 +724,7 @@ validate_borrow_call :: proc(v: ^Validator, p: ^Proc_Decl, s: ^Stmt, n: Borrow_C
     }
     if n.has_state {
         if t, ok := place_type(v, p, n.state, s.span); ok {
-            if t.kind != .Struct || t.name != callee.state_type || !types_equal(t, n.state.type) {
+            if !types_equal(t, state_value_type(callee)) || !types_equal(t, n.state.type) {
                 verr(v, s.span, "call of '%s' borrows a %s as its state %s", n.callee, type_string(t), callee.state_type)
             }
         }
@@ -851,9 +855,18 @@ validate_expr :: proc(v: ^Validator, p: ^Proc_Decl, e: ^Expr) {
         validate_expr(v, p, n.left)
         validate_expr(v, p, n.right)
         validate_binary(v, e, n)
+    case Select_Expr:
+        validate_expr(v, p, n.cond)
+        validate_expr(v, p, n.on_true)
+        validate_expr(v, p, n.on_false)
+        if n.cond.type.kind != .Bool || !types_equal(n.on_true.type, e.type) ||
+           !types_equal(n.on_false.type, e.type) {
+            verr(v, e.span, "bad conditional expression")
+        }
     case Cast:
         validate_expr(v, p, n.operand)
-        if e.type.kind != .Int || (n.operand.type.kind != .Int && n.operand.type.kind != .Enum) {
+        if !representation_equal(e.type, n.operand.type) &&
+           (e.type.kind != .Int || (n.operand.type.kind != .Int && n.operand.type.kind != .Enum)) {
             verr(v, e.span, "bad conversion %s -> %s", type_string(n.operand.type), type_string(e.type))
         }
     case Call:

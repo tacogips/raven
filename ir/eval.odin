@@ -413,12 +413,17 @@ eval_expr :: proc(ev: ^Interp, fr: ^Frame, e: ^Expr) -> (v: Value, f: Fault) {
         }
     case Binary:
         return eval_binary(ev, fr, e, n)
+    case Select_Expr:
+        cond, fault := eval_expr(ev, fr, n.cond)
+        if fault.kind != .None do return {}, fault
+        return eval_expr(ev, fr, n.on_true if cond.i != 0 else n.on_false)
     case Cast:
         x: Value
         x, f = eval_expr(ev, fr, n.operand)
         if f.kind != .None {
             return {}, f
         }
+        if e.type.kind != .Int do return x, {}
         return value_int(wrap_to(e.type.int_kind, x.i)), {}
     case Call:
         callee := find_proc(ev.m, n.callee)
@@ -540,15 +545,18 @@ eval_expr :: proc(ev: ^Interp, fr: ^Frame, e: ^Expr) -> (v: Value, f: Fault) {
         }
         return value_slice(base.elems[int(lo):int(hi)]), {}
     case Len_Expr:
-        base: Value
-        base, f = eval_expr(ev, fr, n.operand)
-        if f.kind != .None {
-            return {}, f
+        // Odin obtains a fixed array length from the type without evaluating its operand.
+        length := n.operand.type.array_len
+        if n.operand.type.kind == .Slice {
+            base: Value
+            base, f = eval_expr(ev, fr, n.operand)
+            if f.kind != .None do return {}, f
+            length = len(base.elems)
         }
-        if i128(len(base.elems)) > int_max(e.type.int_kind) {
+        if i128(length) > int_max(e.type.int_kind) {
             return {}, fault_at(.Len_Overflow, e.span)
         }
-        return value_int(i128(len(base.elems))), {}
+        return value_int(i128(length)), {}
     }
     return {}, {}
 }
@@ -1047,7 +1055,7 @@ resolve_place :: proc(ev: ^Interp, fr: ^Frame, p: Place) -> (target: ^Value, thr
         t = fr.p.locals[p.local].type
     case .State:
         target = fr.state
-        t = Type{kind = .Struct, name = fr.p.state_type}
+        t = state_value_type(fr.p)
     }
     for step in p.path {
         switch step.kind {

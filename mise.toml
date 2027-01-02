@@ -49,7 +49,7 @@ depends = [
   "verify:packages", "verify:tidy", "build:cli", "verify:init",
   "test:adversarial", "test:examples", "test:native-helpers", "test:project-verify", "test:lean", "test:lean-audit", "test:parity",
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:store-race", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
-  "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation", "test:ir-imports", "test:ir-collections", "test:ir-memory",
+  "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation", "test:ir-imports", "test:ir-collections", "test:ir-memory", "test:ir-types",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
   "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary", "test:one-owner", "test:quint-once", "test:slow-models",
 ]
@@ -129,6 +129,11 @@ run = "python -B tests/java_free.py python -B tests/lean_audit.py --shared-units
 depends = ["test:prepare"]
 description = "Stage 5: Quint x Lean x Odin transition contract with three-way mutants"
 run = "python -B tests/java_free.py python -B tests/stage5_contract.py"
+
+[tasks."test:ir-types"]
+depends = ["test:prepare"]
+description = "Compare advanced value types in the evaluator, Quint, Lean and native Odin"
+run = "python3 -B tests/ir_types.py"
 
 [tasks."test:ir-allocation"]
 depends = ["builds:prepare"]

@@ -144,6 +144,10 @@ select_build_file :: proc(f: Source_File, target: Build_Target, suffixes: bool) 
                     header = header[:start]
                 }
             }
+            if strings.trim_space(header) == "#+feature using-stmt" {
+                i += len(header)
+                continue
+            }
             if directive.line != 0 || !strings.has_prefix(header, "#+build") ||
                len(header) <= len("#+build") || !header_space(header[len("#+build")]) {
                 return {.Refuse, line, "unsupported or repeated build directive"}

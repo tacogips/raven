@@ -284,6 +284,9 @@ cmd_ir :: proc(args: []string) -> int {
 
 	parsed, diagnostic := irargs.parse(cmd, args[1:])
 	if diagnostic != "" {fmt.eprintln(diagnostic); return EXIT_USAGE}
+	if parsed.advanced && apple_names_target(ir_collection_flags("")) {
+		return fail(EXIT_USAGE, "advanced extraction requires the native target; remove target overrides from RAVEN_ODIN_FLAGS")
+	}
 	writes := parsed.output != "" && (cmd == "extract-quint" || cmd == "extract-lean" || cmd == "quint-vectors" || cmd == "lean-vectors")
 	if writes {
 		x: Attempt

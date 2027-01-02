@@ -210,6 +210,7 @@ Type :: struct {
     kind:      Type_Kind,
     int_kind:  Int_Kind, // Int
     name:      string,   // Enum, Struct
+    nominal:   string,   // distinct declaration, int or uint
     elem:      ^Type,    // Array, Slice
     array_len: int,      // Array (> 0)
 }
@@ -242,7 +243,7 @@ type_int :: proc(k: Int_Kind) -> Type {
 }
 
 types_equal :: proc(a, b: Type) -> bool {
-    if a.kind != b.kind {
+    if a.kind != b.kind || a.nominal != b.nominal {
         return false
     }
     #partial switch a.kind {
@@ -255,6 +256,7 @@ types_equal :: proc(a, b: Type) -> bool {
 }
 
 type_string :: proc(t: Type) -> string {
+    if t.nominal != "" do return t.nominal
     switch t.kind {
     case .Invalid:      return "<invalid>"
     case .Bool:         return "bool"
@@ -339,6 +341,7 @@ Expr_Node :: union {
     Unary,
     Binary,
     Cast,
+    Select_Expr,
     Call,
     Builtin_Call,
     Struct_Lit,
@@ -395,6 +398,10 @@ Binary :: struct {
 }
 
 // Integer conversion with wrapping semantics; the target type is Expr.type.
+Select_Expr :: struct {
+    cond, on_true, on_false: ^Expr, // lifetime: the module arena owns all three expressions
+}
+
 Cast :: struct {
     operand: ^Expr,
 }
@@ -671,12 +678,14 @@ Proc_Decl :: struct {
     span:        Source_Span,
     kind:        Proc_Kind,
     state_type:  string, // State_Update
+    state_nominal: string,
     state_name:  string,
     mode:        Overflow_Mode,
     param_count: int, // locals[0:param_count] are the value parameters
     locals:      [dynamic]Local,
     has_result:  bool,
     result:      Type,
+    result_names: []string, // signature order, empty entries for unnamed results
     body:        []^Stmt,
     callees:     [dynamic]Call_Site,
     valid:       bool, // false when the signature was rejected (body not lowered)
@@ -740,6 +749,7 @@ Const_Decl :: struct {
     span:  Source_Span,
     type:  Type,
     value: i128,
+    aggregate: ^Expr, // lifetime: folded literal owned by the module arena
 }
 
 File_Info :: struct {
@@ -767,6 +777,10 @@ Module :: struct {
     has_bounded_values: bool,
     collection_call_arena: bool,
     union_span:   Source_Span,
+    value_extensions: bool, // advanced syntax that may disappear during lowering
+    word_bits:    int,
+    target_os:    string,
+    target_arch:  string,
     package_name: string,
     files:        [dynamic]File_Info,
     structs:      [dynamic]Struct_Decl, // dependency order

@@ -124,8 +124,8 @@ def run() -> None:
             sed_write(src03, dst03, "for i in u32(0) ..< N {", "for i in 0 ..< 8 {")
             if same_bytes(src03, dst03):
                 fail("mutation did not apply")
-            a.must_reject(a.p("m03"), r"error\[E_PLATFORM_INT\]",
-                          "platform int diagnostic", "platform int range accepted")
+            a.must_reject(a.p("m03"), r"error\[E_TYPE_MISMATCH\]",
+                          "mixed int and u32 diagnostic", "mixed int and u32 range accepted")
             sed_write_re(src03, dst03, r"            break$", "            break outer")
             if same_bytes(src03, dst03):
                 fail("break mutation did not apply")
