@@ -116,7 +116,7 @@ def awk_fields(line: str) -> list[str]:
 class Gate:
     def __init__(self, h: Harness) -> None:
         self.h = h
-        self.dir = h.dir
+        self.dir = Path(h.dir).resolve(strict=True)
         self.ir = RAVEN_IR
         self.total_vectors = 0
         self.total_faults = 0

@@ -82,7 +82,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 CASES = HERE / "cases"
 PARENT = ROOT / ".raven" / "adversarial_backends"
 PARENT.mkdir(parents=True, exist_ok=True)
-OUT = pathlib.Path((_scratch := Scratch(PARENT, "run.")).path)
+OUT = (_scratch := Scratch(PARENT, "run.")).path.resolve(strict=True)
 LOG = OUT / "log.txt"
 IR = OUT / "raven-ir"
 SPEC_ROOT = ROOT / "tests" / "parity_native"

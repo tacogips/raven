@@ -21,6 +21,7 @@ IR_USAGE :: `usage: raven-ir check|dump|obligations|bounds|extract-quint|check-q
   check-lean PATH FILE   fail unless FILE is the current Lean extraction of PATH
   lean-vectors PATH -o FILE   Lean #guards with the IR evaluator's results as expectations
   --native PREFIX --native-import PATH  also emit a native driver and expectations for advanced vectors
+  --workspace-root DIR   set the boundary for advanced directory imports
   --quint-bound PROC=K   give an explicit loop or recursion bound for Quint
   build-worker [--force]   (re)build .raven/raven-ir if its sources changed
 Every command accepts --fragment=core|advanced (default core). The advanced fragment imports

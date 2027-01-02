@@ -300,7 +300,7 @@ def negative(logs, workspace):
         ("absolute", 'package app\nimport "/outside"\n', {}, "E_IMPORT", "main.odin", 2, "relative"),
         ("os", 'package app\nimport "core:os"\n', {}, "E_IMPORT", "main.odin", 2, "core:os"),
         ("sys", 'package app\nimport "core:sys/posix"\n', {}, "E_IMPORT", "main.odin", 2, "core:sys/posix"),
-        ("vendor", 'package app\nimport "vendor:example"\n', {}, "E_IMPORT", "main.odin", 2, "vendor:example"),
+        ("vendor-collection", 'package app\nimport "vendor:example"\n', {}, "E_IMPORT", "main.odin", 2, "vendor:example"),
         ("foreign", 'package app\nforeign import lib "system:foo"\n', {}, "E_FOREIGN", "main.odin", 2, ""),
         ("private", 'package app\nimport "../dep"\nK :: dep.K\n',
          {"dep/main.odin": "package dep\n@(private) K :: u8(1)\n"}, "E_IMPORT", "main.odin", 3, "accessible"),
@@ -332,8 +332,8 @@ def negative(logs, workspace):
          "E_UNSUPPORTED_SYNTAX", "main.odin", 2, "alternative"),
         ("tag-empty", f"#+build {OS},\npackage app\n", {}, "E_UNSUPPORTED_SYNTAX", "main.odin", 1, "alternative"),
         ("tag-compound", f"#+build {OS} {ARCH}\npackage app\n", {}, "E_UNSUPPORTED_SYNTAX", "main.odin", 1, "alternative"),
-        ("tag-multiple", f"#+build {OS}\n#+build {ARCH}\npackage app\n", {},
-         "E_UNSUPPORTED_SYNTAX", "main.odin", 2, "repeated"),
+        ("tag-malformed-second", f"#+build {OS}\n#+build {ARCH}, unknown_tag\npackage app\n", {},
+         "E_UNSUPPORTED_SYNTAX", "main.odin", 2, "alternative"),
         ("tag-malformed-package", f"#+build {OTHER_OS}\npackage ?\n", {},
          "E_UNSUPPORTED_SYNTAX", "main.odin", 2, "header"),
         ("tag-project", "#+build-project-name example\npackage app\n", {},
@@ -342,6 +342,7 @@ def negative(logs, workspace):
     ]
     for name, app, extras, code, filename, line, message in cases:
         work = workspace / name
+        write(work / "raven.json", "{}")
         write(work / "app/main.odin", app)
         for path, text in extras.items():
             write(work / path, text)

@@ -12,6 +12,7 @@ Options :: struct {
  output, module, import_name, native_prefix, native_import: string,
  seed: u64,
  count: int,
+ workspace_root: string,
 }
 
 // Parse owns its dynamic arrays; strings borrow argv. Diagnostics are allocated.
@@ -41,7 +42,7 @@ parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
     continue arguments
    }
    append(&o.bounds, Bound{name, n})
-  case "-o", "--module", "--import", "--seed", "--count", "--native", "--native-import":
+  case "-o", "--module", "--import", "--seed", "--count", "--native", "--native-import", "--workspace-root":
    if i+1 >= len(argv) || argv[i+1] == "" || strings.has_prefix(argv[i+1], "-") {return o, fmt.aprintf("%s needs a value", a)}
    i += 1
    v := argv[i]
@@ -51,6 +52,9 @@ parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
    case "--import": o.import_name = v
    case "--native": o.native_prefix = v
    case "--native-import": o.native_import = v
+   case "--workspace-root":
+    if o.workspace_root != "" {return o, "repeated --workspace-root"}
+    o.workspace_root = v
    case "--seed":
     n, ok := strconv.parse_u64(v); if !ok {return o, fmt.aprintf("--seed needs an unsigned integer, got %s", v)}
     o.seed = n
@@ -64,6 +68,7 @@ parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
    append(&o.paths, a)
   }
  }
+ if o.workspace_root != "" && !o.advanced {return o, "--workspace-root requires --fragment=advanced"}
  if o.native_prefix != "" || o.native_import != "" {
   if (cmd != "quint-vectors" && cmd != "lean-vectors") || o.native_prefix == "" || o.native_import == "" {return o, "--native PREFIX and --native-import PATH require a vector command and both options"}
   for c in o.native_import {

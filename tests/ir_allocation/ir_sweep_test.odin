@@ -1268,7 +1268,11 @@ ir_refused_evaluation_restores_the_caller_slice :: proc(t: ^testing.T) {
 // The shared sweep excludes the core parser's fallible internal node creation.
 @(test)
 ir_refused_linked_package_requests :: proc(t: ^testing.T) {
-	dir, err := os.make_directory_temp(".raven", "ir-import-allocation-*", context.temp_allocator)
+	scratch, scratch_err := os.get_absolute_path(".raven", context.temp_allocator)
+	if !testing.expect(t, scratch_err == nil) {
+		return
+	}
+	dir, err := os.make_directory_temp(scratch, "ir-import-allocation-*", context.temp_allocator)
 	if !testing.expect(t, err == nil) {
 		return
 	}

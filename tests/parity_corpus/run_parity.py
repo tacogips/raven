@@ -72,7 +72,7 @@ finally:
 
 PARENT = ROOT / ".raven" / "parity_corpus"
 PARENT.mkdir(parents=True, exist_ok=True)
-OUT = pathlib.Path((_scratch := Scratch(PARENT, "run.")).path)
+OUT = (_scratch := Scratch(PARENT, "run.")).path.resolve(strict=True)
 LOG = OUT / "log.txt"
 IR = None
 package_log = local()

@@ -44,6 +44,7 @@ raven-ir bounds [--checked] [--fragment=advanced] PATH   loops / recursive proce
                  (default core). Both backends translate all of it. Quint needs an explicit bound for loops and
                  recursion; Lean proves termination from the measures (no bound needed), and refuses with a
                  diagnostic what it does not translate (loops inside recursive procedures, calls inside spec expressions).
+  --workspace-root DIR   set the boundary for advanced directory imports
   --quint-bound PROC=K  Quint: bound the unbounded loops (and recursion) of PROC by K; it applies to the IR, so vectors agree
   --check-invariants  Quint / Lean: a false spec.invariant is a fault (Invariant_Violation); by default invariants are only documentation
   --native PREFIX --native-import PATH  emit PREFIX.odin and PREFIX.expected for advanced vectors
@@ -67,7 +68,7 @@ main :: proc() {
         fmt.eprintln(USAGE if diagnostic == "missing IR operands" || diagnostic == "unknown IR command" else diagnostic)
         os.exit(2)
     }
-    opts := ir.Options{}
+    opts := ir.Options{workspace_root = parsed.workspace_root}
     if parsed.checked {opts.default_mode = .Checked}
     if parsed.advanced {opts.fragment = .Advanced}
     paths := parsed.paths
@@ -226,8 +227,7 @@ print_diagnostics :: proc(path: string, diags: []ir.Diagnostic) {
 
 // Extraction of PATH as Lean text; diagnostics go to stderr.
 extract_lean_text :: proc(path: string, opts: ir.Options, module_name: string) -> (string, bool) {
-    label, operand := extraction_source(path)
-    m := load(path, opts, operand)
+    m, label := load_extraction(path, opts)
     if m == nil {
         return "", false
     }
@@ -337,10 +337,21 @@ relative_source_label :: proc(path, canonical: string) -> string {
     return strings.join(parts[:], os.Path_Separator_String) if uses_link else canonical
 }
 
+// Compute an extraction label only after the advanced loader has checked the raw path.
+load_extraction :: proc(path: string, opts: ir.Options) -> (^ir.Module, string) {
+    if opts.fragment == .Advanced {
+        m := load(path, opts)
+        if m == nil do return nil, ""
+        label, _ := extraction_source(path)
+        return m, label
+    }
+    label, operand := extraction_source(path)
+    return load(path, opts, operand), label
+}
+
 // Extraction of PATH as Quint text; diagnostics go to stderr.
 extract :: proc(path: string, opts: ir.Options, module_name: string) -> (string, bool) {
-    label, operand := extraction_source(path)
-    m := load(path, opts, operand)
+    m, label := load_extraction(path, opts)
     if m == nil {
         return "", false
     }

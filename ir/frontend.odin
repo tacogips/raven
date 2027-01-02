@@ -24,6 +24,7 @@ Options :: struct {
     // .Core (default) is the stage 6-9 fragment. .Advanced includes native
     // file selection, local pure packages, arrays, slices and annotated loops.
     fragment:     Fragment,
+    workspace_root: string,
 }
 
 Source_File :: struct {
@@ -55,6 +56,7 @@ Entry :: struct {
     // lifetime: the syntax arena owns the file record and declaration AST.
     file:       ^Package_File,
     is_private: bool,
+    visibility: File_Visibility,
     kind:       Entry_Kind,
     vd:         ^ast.Value_Decl,
     state:      Resolve_State,
@@ -112,7 +114,7 @@ Ctx :: struct {
     const_ctx: bool,
     when_ctx:  bool,
     promotions: map[string]map[string][]Field_Decl, // lifetime: view of field paths owned by load scratch
-    pending_when: [dynamic]^ast.When_Stmt, // lifetime: the source AST owns the statements
+    pending_when: [dynamic]File_When, // lifetime: the syntax arena owns the statements and files
     has_threads: bool,
     has_import: bool,
     advanced:  bool, // Options.fragment == .Advanced
@@ -132,6 +134,7 @@ Ctx :: struct {
     call_cache:  map[Call_Key]Call_Inst,
     suppressed:  int, // calls dropped after an error reported elsewhere (keeps E_MISSING_RETURN from piling on)
     collections: [dynamic]Collection_Layout,
+    equality_helpers: [dynamic]Proc_Decl,
     collection_sequence: int,
     collection_slice_capacity: int,
     ptr_layouts: [dynamic]Ptr_Layout,
@@ -164,6 +167,9 @@ load_path :: proc(path: string, opts := Options{}, backing := context.allocator)
     io_error := ""
     // Every step stops at the first refusal: a shorter list of names or files is not a smaller package.
     directory := os.is_directory(path)
+    if opts.workspace_root != "" && (!directory || opts.fragment != .Advanced) {
+        return load_inputs(nil, opts, backing, false, "")
+    }
     if directory && opts.fragment == .Advanced {
         return load_inputs(nil, opts, backing, true, path)
     }
@@ -208,6 +214,9 @@ load_path :: proc(path: string, opts := Options{}, backing := context.allocator)
             }
         }
     } else {
+        if opts.fragment == .Advanced && !advanced_file_operand(path, tmp) {
+            return load_inputs(nil, opts, backing, false, "", "source operand has a symlinked or unsafe path component")
+        }
         data, err := os.read_entire_file_from_path(path, tmp)
         if err != nil {
             io_error = fmt.aprintf("cannot read %s", path, allocator = tmp)
@@ -242,7 +251,7 @@ load_files :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator)
 }
 
 @(private)
-load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator, suffixes: bool, directory: string, loc := #caller_location) -> ^Module {
+load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator, suffixes: bool, directory: string, operand_error := "", loc := #caller_location) -> ^Module {
     m, merr := new(Module, backing, loc = loc)
     if merr != nil {
         return &rejected_module
@@ -274,6 +283,7 @@ load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator
     }
     c.m = m
     c.advanced = opts.fragment == .Advanced
+    if c.advanced do m.origins = make(map[string]Package_Origin, m.alloc)
     c.target = {ODIN_OS_STRING, ODIN_ARCH_STRING}
     c.collections.allocator = ast_alloc
     c.ptr_layouts.allocator = ast_alloc
@@ -284,11 +294,15 @@ load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator
     c.struct_insts = make(map[string]^Inst)
     c.call_cache = make(map[Call_Key]Call_Inst)
 
-    if directory != "" {
-        discover_packages(c, directory, ast_alloc)
+    if operand_error != "" {
+        diag(c, .E_IMPORT, Source_Span{start_line = 1, start_col = 1}, "%s", operand_error)
+    } else if directory != "" {
+        discover_packages(c, directory, opts.workspace_root, ast_alloc)
         if !m.refused && !m.rejected {
             lower_graph(c)
         }
+    } else if opts.workspace_root != "" {
+        diag(c, .E_IMPORT, Source_Span{start_line = 1, start_col = 1}, "--workspace-root requires an advanced directory operand")
     } else {
         lower_inputs(c, inputs, suffixes, ast_alloc)
     }
@@ -304,33 +318,58 @@ lower_inputs :: proc(c: ^Ctx, inputs: []Source_File, suffixes: bool, ast_alloc: 
     m := c.m
     parsed: [dynamic]^ast.File
     parse_errors := 0
+    // lifetime: the syntax arena owns the direct-input package and file records.
+    pkg: ^Package_Node
+    if c.advanced {
+        err: mem.Allocator_Error
+        pkg, err = new(Package_Node, ast_alloc)
+        if err != nil do return
+        pkg.files.allocator = ast_alloc
+        pkg.by_name = c.by_name
+    }
     for in_file in inputs {
         if m.refused {
             break
         }
-        if c.advanced && !include_source(c, in_file, suffixes) {
-            continue
+        selected: Build_Selection
+        if c.advanced {
+            selected = include_source(c, in_file, suffixes)
+            if selected.choice != .Include do continue
         }
         hash_source(c, in_file)
         if m.refused {
             break
         }
         before := len(m.diags)
-        if !c.advanced && !include_source(c, in_file, suffixes) {
+        if !c.advanced && include_source(c, in_file, suffixes).choice != .Include {
             parse_errors += 1
             continue
         }
         f := parse_one(c, in_file, ast_alloc)
         if len(m.diags) > before || f == nil {
             parse_errors += 1
+        } else if c.advanced {
+            if pkg.name != "" && pkg.name != f.pkg_name {
+                diag(c, .E_PARSE, Source_Span{file = file_label(c, f.fullpath), start_line = 1, start_col = 1},
+                    "package '%s' differs from '%s'", f.pkg_name, pkg.name)
+                return
+            }
+            pkg.name = f.pkg_name
+            if append_package_file(c, pkg, f, selected.visibility) == nil do return
         } else {
             append(&parsed, f)
         }
     }
-    if c.advanced && len(parsed) == 0 && !m.rejected && !m.refused {
-        diag(c, .E_IO, {}, "no selected .odin files")
-    }
-    if parse_errors == 0 && !m.refused && (!c.advanced || !m.rejected) {
+    if c.advanced {
+        if len(pkg.files) == 0 && !m.rejected && !m.refused {
+            diag(c, .E_IO, {}, "no selected .odin files")
+        }
+        if parse_errors == 0 && module_ok(m) {
+            m.package_name = intern(c, pkg.name)
+            collect_package_decls(c, pkg)
+            lower_entries(c, pkg)
+        }
+    } else if parse_errors == 0 && !m.refused {
         lower_files(c, parsed[:])
     }
 }
@@ -551,11 +590,19 @@ lower_files :: proc(c: ^Ctx, files: []^ast.File) {
 }
 
 @(private)
-lower_entries :: proc(c: ^Ctx) {
+// lifetime: entry_package, when present, belongs to the syntax arena.
+lower_entries :: proc(c: ^Ctx, entry_package: ^Package_Node = nil) {
     m := c.m
     if c.advanced {
-        for w in c.pending_when do collect_static_branch(c, choose_when(c, w))
+        for item in c.pending_when {
+            if m.refused do return
+            prior := activate_package_file(c, item.file)
+            collect_static_branch(c, choose_when(c, item.stmt))
+            restore_package_scope(c, prior)
+            refresh_file_views(c, item.file.pkg)
+        }
     }
+    if entry_package != nil do c.by_name = entry_package.by_name
     // A lost declaration or name would change what the rest of the package means.
     if m.refused || (m.linked && m.rejected) {
         return
@@ -610,6 +657,10 @@ lower_entries :: proc(c: ^Ctx) {
             return
         }
         ptr_validate_layouts(c)
+        if count, err := append(&m.procs, ..c.equality_helpers[:]); err != nil || count != len(c.equality_helpers) {
+            m.refused = true
+            return
+        }
         check_uninstantiated(c)
         check_recursion_advanced(c)
         if module_ok(m) {
@@ -651,7 +702,7 @@ collect_decl :: proc(c: ^Ctx, d: ^ast.Stmt, defer_when: bool) {
         collect_value_decl(c, n)
     case ^ast.Import_Decl:
         c.has_import = true
-        if !c.m.linked {
+        if c.graph == nil {
             collect_import(c, n)
         }
     case ^ast.Foreign_Import_Decl:
@@ -662,7 +713,7 @@ collect_decl :: proc(c: ^Ctx, d: ^ast.Stmt, defer_when: bool) {
         if !c.advanced {
             diag_node(c, .E_WHEN, n, "`when` is not supported")
         } else if defer_when {
-            if _, err := append(&c.pending_when, n); err != nil do c.m.rejected = true
+            if _, err := append(&c.pending_when, File_When{n, c.active_file}); err != nil do c.m.rejected = true
         } else {
             collect_static_branch(c, choose_when(c, n))
         }
@@ -691,6 +742,7 @@ collect_import :: proc(c: ^Ctx, n: ^ast.Import_Decl) {
         return
     }
     c.spec_name = "spec"
+    if c.active_file != nil do c.active_file.spec = true
 }
 
 collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
@@ -725,6 +777,10 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
     entry.name = name
     entry.vd = vd
     entry.file = c.active_file
+    if entry.file != nil {
+        entry.visibility = entry.file.visibility
+        entry.is_private = entry.visibility != .Public
+    }
     entry.proc_index = -1
 
     value := ast.unparen_expr(vd.values[0])
@@ -800,8 +856,17 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
         diag_node(c, .E_UNSUPPORTED_SYNTAX, value, "unsupported declaration")
         return
     }
-    if prev, dup := c.by_name[name]; dup {
-        _ = prev
+    names := &c.by_name // lifetime: Ctx owns the active lookup header.
+    if entry.file != nil {
+        if entry.visibility == .File {
+            init_file_names(c, entry.file)
+            if c.m.refused do return
+            names = &entry.file.names
+        } else {
+            names = &entry.file.pkg.by_name
+        }
+    }
+    if name in names^ {
         diag_node(c, .E_DUPLICATE_DECL, name_ident, "'%s' is already declared", name)
         return
     }
@@ -810,14 +875,20 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
             diag_node(c, .E_GENERIC_SPEC, vd, "generic declarations are unsupported in linked packages")
             return
         }
-        if !add_package_origin(c, entry, name) {
-            return
-        }
     }
-    c.by_name[name] = entry
-    if c.by_name[name] != entry {
+    if entry.file != nil && !add_package_origin(c, entry, name) do return
+    names^[name] = entry
+    if names^[name] != entry {
         c.m.refused = true
         return
+    }
+    if entry.file != nil && len(entry.file.names) != 0 {
+        visible := entry.file.names[name] if name in entry.file.names else entry
+        entry.file.lookup[name] = visible
+        c.by_name = entry.file.lookup
+        if c.by_name[name] != visible do c.m.refused = true
+    } else {
+        c.by_name = names^
     }
     if count, err := append(&c.entries, entry); err != nil || count != 1 {
         c.m.refused = true
@@ -865,11 +936,19 @@ check_attributes :: proc(c: ^Ctx, vd: ^ast.Value_Decl, entry: ^Entry, is_proc: b
                 entry.thread = true
             case name == "private":
                 entry.is_private = true
-                if c.m.linked && has_value {
+                if entry.visibility != .Public {
+                    diag_node(c, .E_ATTRIBUTE, elem, "private attribute cannot be combined with file visibility")
+                }
+                if c.advanced && has_value {
                     field := elem.derived_expr.(^ast.Field_Value)
                     literal, is_literal := ast.unparen_expr(field.value).derived_expr.(^ast.Basic_Lit)
-                    if !is_literal || (literal.tok.text != "\"package\"" && literal.tok.text != "`package`") {
-                        diag_node(c, .E_ATTRIBUTE, elem, "only package-private visibility is supported in linked packages")
+                    if is_literal && (literal.tok.text == "\"package\"" || literal.tok.text == "`package`") {
+                        continue
+                    }
+                    if !c.m.linked && is_literal && (literal.tok.text == "\"file\"" || literal.tok.text == "`file`") {
+                        entry.visibility = .File
+                    } else {
+                        diag_node(c, .E_ATTRIBUTE, elem, "unsupported private attribute value")
                     }
                 }
             case is_proc && (name == "raven_checked" || name == "raven_wrap") && has_value:

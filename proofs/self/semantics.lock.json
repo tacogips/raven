@@ -7,7 +7,7 @@
   "ir/kernel_bridge.odin": "7debb400213aa7ab9e92afd0ac7c281fb0766c71bed8d6e986340853a08a45cf",
   "ir/eval.odin": "bebdf259242ee11c73ce92e1d319428ec75fad5ec45168d32513808ff2f53f0b",
   "ir/types.odin": "86b4cada1014e4779a80467100af33b573c9dda77fa5fc5d91cef7b47384dc14",
-  "ir/lower.odin": "afac05b338cf012936b2477802cb335e161c12e9564929750cefdbef1f1d77bc",
+  "ir/lower.odin": "e40f4dbf03a152c05d1a1ff55968a43064ad282d1a1a69c08ab25768dd894762",
   "ir/emit_lean.odin": "6e4615f42db04f30ac309ab394110bb661f3018b28a07ba680acd5194cbcb57e",
   "ir/emit_quint.odin": "08768fc2038638c00809e61bce34ee1cb0830b158518aaab170b212522640f9b",
   "proofs/self/IrKernelExtracted.lean": "402950e9a15ac86a39d70e6d039e9b22193176676fd42087cedcc74811c2a52c",

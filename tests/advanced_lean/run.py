@@ -53,7 +53,7 @@ finally:
 
 OUTPUT_PARENT = ROOT / ".raven" / "advanced_lean"
 OUTPUT_PARENT.mkdir(parents=True, exist_ok=True)
-OUT = pathlib.Path((_scratch := Scratch(OUTPUT_PARENT, "run.")).path)
+OUT = (_scratch := Scratch(OUTPUT_PARENT, "run.")).path.resolve(strict=True)
 LOG = OUT / "log.txt"
 IR = OUT / "raven-ir"
 PK = ROOT / "tests" / "parity_native" / "packages"

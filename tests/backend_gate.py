@@ -246,7 +246,7 @@ def gate() -> None:
 
         # -- 3 ----------------------------------------------------------------------------------
         say("== combined constructs, recursion, bounds and measures ==")
-        cdir = d / "c"
+        cdir = Path(h.dir).resolve(strict=True) / "c"
         cdir.mkdir()
         (cdir / "constructs.odin").write_text(CONSTRUCTS)
         odin_err = d / "odin.err"

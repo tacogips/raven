@@ -1,6 +1,6 @@
 package corpus
 
-f :: proc(xs: []u8, a: [3]u8, b: [3]u8, flag: bool) -> u32 {
+f :: proc(xs: []u8, a: [3]u8, b: [2]u8, flag: bool) -> u32 {
     n := uintptr(len(xs))
     m := u32(len(7))
     if a == b {

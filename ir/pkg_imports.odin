@@ -36,6 +36,11 @@ Package_File :: struct {
     pkg:     ^Package_Node,
     imports: map[string]^Package_Node,
     spec:    bool,
+    visibility: File_Visibility,
+    ordinal: int,
+    names:   map[string]^Entry, // file declarations only
+    lookup:  map[string]^Entry, // overlays names on the package view
+
 }
 
 @(private = "file")
@@ -134,12 +139,101 @@ package_relative :: proc(root, target: string, a: mem.Allocator) -> (string, boo
     return strings.trim_suffix(strings.to_string(sb), "/"), true
 }
 
+@(private = "file")
+package_parent :: proc(path: string) -> string {
+    parent := path[:strings.last_index_byte(path, '/') + 1]
+    return parent if parent == "/" || strings.has_suffix(parent, ":/") else strings.trim_suffix(parent, "/")
+}
+
+// Inspect the raw spelling before normalizing away detours.
+@(private = "file")
+checked_directory :: proc(raw, cwd: string, a: mem.Allocator) -> (string, bool) {
+    rest := raw
+    when ODIN_OS == .Windows {
+        normalized, err := os.replace_path_separators(rest, '/', a)
+        if err != nil do return "", false
+        rest = normalized
+    }
+    path := cwd
+    if os.is_absolute_path(rest) {
+        start := strings.index_byte(rest, '/')
+        if start < 0 do return "", false
+        path, rest = rest[:start + 1], rest[start + 1:]
+    }
+    if path == "" || strings.contains(rest, "\x00") do return "", false
+    prefix := path
+    for part in strings.split_iterator(&prefix, "/") {
+        if strings.equal_fold(part, "vendor") do return "", false
+    }
+    for {
+        part, remaining, more := split_component(rest, '/')
+        switch part {
+        case "", ".":
+        case "..":
+            path = package_parent(path)
+        case:
+            if strings.equal_fold(part, "vendor") ||
+               (ODIN_OS == .Windows && (strings.contains(part, ":") || strings.has_suffix(part, ".") || strings.has_suffix(part, " "))) {
+                return "", false
+            }
+            joined: bool
+            path, joined = package_join(path, part, a)
+            if !joined do return "", false
+            info, err := os.lstat(path, a)
+            if err != nil || info.type != .Directory do return "", false
+        }
+        if !more do break
+        rest = remaining
+    }
+    return path, true
+}
+
 @(private)
-discover_packages :: proc(c: ^Ctx, directory: string, a: mem.Allocator) {
-    root, err := package_canonical(directory, a)
+advanced_file_operand :: proc(path: string, a: mem.Allocator) -> bool {
+    dir, _ := os.split_path(path)
+    cwd, err := package_canonical(".", a)
+    if err != nil do return false
+    _, ok := checked_directory(dir, cwd, a)
+    if !ok do return false
+    info, stat_err := os.lstat(path, a)
+    return stat_err != nil || info.type != .Symlink
+}
+
+@(private = "file")
+workspace_boundary :: proc(root, cwd, override: string, a: mem.Allocator) -> (string, bool) {
+    if override != "" {
+        path, ok := checked_directory(override, cwd, a)
+        return path, ok && path_contains(path, root)
+    }
+    for dir := root; ; dir = package_parent(dir) {
+        marked := false
+        for marker in ([2]string{"raven.json", ".git"}) {
+            path, joined := package_join(dir, marker, a)
+            if !joined do return "", false
+            info, err := os.lstat(path, a)
+            if err == .Not_Exist do continue
+            if err != nil || (info.type != .Regular && !(marker == ".git" && info.type == .Directory)) {
+                return "", false
+            }
+            marked = true
+        }
+        if marked do return dir, true
+        if package_parent(dir) == dir do break
+    }
+    return (cwd if path_contains(cwd, root) else root), true
+}
+
+@(private)
+discover_packages :: proc(c: ^Ctx, directory, override: string, a: mem.Allocator) {
     cwd, cwd_err := package_canonical(".", a)
-    if err != nil || cwd_err != nil {
-        diag(c, .E_IO, package_span(c, directory), "cannot canonicalize package directory or working directory")
+    root, valid := checked_directory(directory, cwd, a)
+    if cwd_err != nil || !valid {
+        diag(c, .E_IMPORT, package_span(c, directory), "package path has a missing, symlinked or unsafe directory component")
+        return
+    }
+    boundary, bounded := workspace_boundary(root, cwd, override, a)
+    if !bounded {
+        diag(c, .E_IMPORT, package_span(c, directory), "workspace marker or override is unsafe, unreadable or outside the entry's ancestors")
         return
     }
     info, stat_err := os.lstat(root, a)
@@ -154,7 +248,7 @@ discover_packages :: proc(c: ^Ctx, directory: string, a: mem.Allocator) {
         return
     }
     graph.allocator = a
-    graph.boundary = cwd if path_contains(cwd, root) else root
+    graph.boundary = boundary
     graph.root = root
     graph.seen = make(map[string]^Package_Node, a)
     graph.visiting.allocator = a
@@ -298,7 +392,7 @@ read_package_file :: proc(c: ^Ctx, pkg: ^Package_Node, name: string) -> bool {
     if stat_err != nil || info.type != .Regular {
         // Never open a non-regular source. A nonmatching suffix is enough
         // to skip it without following a link or waiting on a device or pipe.
-        if stat_err == nil && build_suffix_for_unreadable(name, c.target) {
+        if stat_err == nil && info.type != .Symlink && build_suffix_for_unreadable(name, c.target) {
             return true
         }
         diag(c, .E_IO, package_span(c, label), "source must be a readable regular file without symlinks")
@@ -321,7 +415,8 @@ read_package_file :: proc(c: ^Ctx, pkg: ^Package_Node, name: string) -> bool {
         return false
     }
     input := Source_File{label, string(data)}
-    if !include_source(c, input, true) {
+    selected := include_source(c, input, true)
+    if selected.choice != .Include {
         return !c.m.rejected && !c.m.refused
     }
     parsed := parse_one(c, input, a)
@@ -333,18 +428,26 @@ read_package_file :: proc(c: ^Ctx, pkg: ^Package_Node, name: string) -> bool {
         return false
     }
     pkg.name = parsed.pkg_name
-    // lifetime: the syntax arena owns this file record and its AST and buffer.
+    return append_package_file(c, pkg, parsed, selected.visibility) != nil
+}
+
+// lifetime: the syntax arena owns the returned file and its lookup tables.
+@(private)
+append_package_file :: proc(c: ^Ctx, pkg: ^Package_Node, parsed: ^ast.File, visibility: File_Visibility) -> ^Package_File {
+    a := c.entries.allocator
     file, alloc_err := new(Package_File, a)
     if alloc_err != nil {
         c.m.refused = true
-        return false
+        return nil
     }
     file.syntax, file.pkg = parsed, pkg
+    file.visibility, file.ordinal = visibility, len(pkg.files)
     file.imports = make(map[string]^Package_Node, a)
     if count, err := append(&pkg.files, file); err != nil || count != 1 {
         c.m.refused = true
+        return nil
     }
-    return !c.m.refused
+    return file
 }
 
 @(private = "file")
@@ -406,10 +509,7 @@ resolve_package_path :: proc(c: ^Ctx, dir: string, imp: ^ast.Import_Decl) -> (st
                 diag_node(c, .E_IMPORT, imp, "import %s escapes the workspace", literal)
                 return "", {}, false
             }
-            path = path[:strings.last_index_byte(path, '/') + 1]
-            if path != "/" && !strings.has_suffix(path, ":/") {
-                path = strings.trim_suffix(path, "/")
-            }
+            path = package_parent(path)
         case:
             if !package_component(part) || strings.equal_fold(part, "vendor") ||
                (ODIN_OS == .Windows && strings.has_suffix(part, ".")) {
@@ -454,30 +554,9 @@ lower_graph :: proc(c: ^Ctx) {
         return
     }
     c.m.linked = len(nodes) > 1
-    if c.m.linked {
-        c.m.origins = make(map[string]Package_Origin, c.m.alloc)
-    }
     c.m.package_name = intern(c, nodes[len(nodes) - 1].name)
     for node in nodes {
-        c.by_name = node.by_name
-        for file in node.files {
-            if c.m.refused {
-                return
-            }
-            f := file.syntax
-            hash_source(c, {f.fullpath, f.src})
-            if c.m.refused {
-                return
-            }
-            if c.m.linked {
-                prior := activate_package_file(c, file)
-                collect_decls(c, f)
-                node.by_name = c.by_name // map growth can replace the header
-                restore_package_scope(c, prior)
-            } else {
-                collect_decls(c, f)
-            }
-        }
+        collect_package_decls(c, node)
     }
-    lower_entries(c)
+    lower_entries(c, nodes[len(nodes) - 1])
 }

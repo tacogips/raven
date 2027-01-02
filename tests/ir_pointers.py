@@ -422,7 +422,7 @@ def main():
         require("--pinned" not in sys.argv, "mise did not select Python 3.13")
         os.execvp("mise", ["mise", "exec", "--", "python3", "-B", __file__, "--pinned"])
     started = time.monotonic()
-    directory = Path(tempfile.mkdtemp(prefix="ir-pointers-", dir=ROOT / ".raven"))
+    directory = Path(tempfile.mkdtemp(prefix="ir-pointers-", dir=ROOT / ".raven")).resolve(strict=True)
     print(f"pointer verification logs: {directory}", flush=True)
     _, distribution = run(directory, "lean-toolchain", ["mise", "where", "github:leanprover/lean4"])
     pin_lean_path(os.environ, distribution, ROOT)

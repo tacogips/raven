@@ -429,7 +429,7 @@ def main():
     global RUN
     started = time.monotonic()
     RUN.mkdir(parents=True, exist_ok=True)
-    RUN = RUN / str(time.time_ns())
+    RUN = RUN.resolve(strict=True) / str(time.time_ns())
     RUN.mkdir()
     for case in WORKERS:
         (RUN / case).mkdir()

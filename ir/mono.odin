@@ -341,6 +341,8 @@ parse_compile_time_param :: proc(c: ^Ctx, f: ^ast.Field, out: ^[dynamic]Gparam, 
 
 validate_generics :: proc(c: ^Ctx) {
     for e in c.entries {
+        prior := activate_package_file(c, e.file)
+        defer restore_package_scope(c, prior)
         #partial switch e.kind {
         case .Generic_Struct: validate_generic_struct(c, e)
         case .Generic_Proc:   validate_generic_proc(c, e)
@@ -741,6 +743,7 @@ create_proc_instance :: proc(c: ^Ctx, ge: ^Entry, sub: ^Subst, sp: Source_Span) 
     ie.name = name
     ie.kind = .Proc
     ie.vd = ge.vd
+    ie.file = ge.file
     ie.state = .Done
     ie.checked = ge.checked
     ie.proc_index = -1
@@ -761,6 +764,10 @@ create_proc_instance :: proc(c: ^Ctx, ge: ^Entry, sub: ^Subst, sp: Source_Span) 
     if ie.failed {
         inst.failed = true
         return nil
+    }
+    if ge.is_private {
+        c.m.origins[name] = c.m.origins[ge.name]
+        if name not_in c.m.origins do c.m.refused = true
     }
     c.m.procs[ie.proc_index].mono = mono_info_of(c, ge.name, sub, args, sp)
     append(&c.pending, ie)
@@ -927,6 +934,7 @@ create_struct_instance :: proc(c: ^Ctx, ge: ^Entry, args: []Mono_Arg, sp: Source
     ie.name = name
     ie.kind = .Struct
     ie.vd = ge.vd
+    ie.file = ge.file
     ie.state = .Resolving
     ie.proc_index = -1
     ie.subst = sub
@@ -939,7 +947,9 @@ create_struct_instance :: proc(c: ^Ctx, ge: ^Entry, args: []Mono_Arg, sp: Source
     }
     saved_sub, saved_inst := c.subst, c.cur_inst
     c.subst, c.cur_inst = sub, inst
+    prior := activate_package_file(c, ie.file)
     lowered := lower_struct(c, ie)
+    restore_package_scope(c, prior)
     c.subst, c.cur_inst = saved_sub, saved_inst
     pop(&c.struct_chain)
     ie.state = .Done

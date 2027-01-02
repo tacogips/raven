@@ -12,7 +12,7 @@ dyn :: proc() -> u8 {
 }
 
 compare :: proc(a: [2]u8, b: [2]u8) -> bool {
-    return a != b
+    return a + b != b
 }
 
 designated :: proc() -> u8 {

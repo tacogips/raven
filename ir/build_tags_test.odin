@@ -42,13 +42,13 @@ test_advanced_build_selection :: proc(t: ^testing.T) {
         {Windows, "a.odin", "#+build !windows\npackage source\n", .Skip, 1},
         {Linux, "a.odin", "// #+build invalid\n#+build !windows\npackage source\n", .Include, 2},
         {Darwin, "a.odin", "#+build darwin, false_tag\npackage source\n", .Refuse, 1},
-        {Darwin, "a.odin", "#+build darwin\n#+build arm64\npackage source\n", .Refuse, 2},
+        {Darwin, "a.odin", "#+build darwin\n#+build arm64\npackage source\n", .Include, 2},
         {Darwin, "a.odin", "#+build darwin,,arm64\npackage source\n", .Refuse, 1},
         {Darwin, "a.odin", "#+build\npackage source\n", .Refuse, 1},
         {Darwin, "a.odin", "#+build arm64 darwin\npackage source\n", .Refuse, 1},
         {Darwin, "a.odin", "#+build unix\npackage source\n", .Refuse, 1},
         {Darwin, "a.odin", "/* package fake\n", .Refuse, 2},
-        {Darwin, "a.odin", "#+ignore\npackage source\n", .Refuse, 1},
+        {Darwin, "a.odin", "#+ignore\npackage source\n", .Skip, 1},
     }
     for item in cases {
         selected := select_build_file({item.filename, item.header}, item.target, true)

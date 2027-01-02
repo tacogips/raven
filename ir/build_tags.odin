@@ -14,10 +14,14 @@ Build_Target :: struct {
 Build_Choice :: enum { Refuse, Include, Skip }
 
 @(private)
+File_Visibility :: enum { Public, Package, File }
+
+@(private)
 Build_Selection :: struct {
     choice: Build_Choice,
     line:   int,
     reason: string,
+    visibility: File_Visibility,
 }
 
 @(private = "file")
@@ -53,11 +57,11 @@ build_suffix :: proc(stem: string, target: Build_Target) -> Build_Selection {
             break
         }
         if axis == .Unsupported || (after != .Ordinary && !(axis == .OS && after == .Arch)) {
-            return {.Refuse, 1, "unsupported or ambiguous build suffix"}
+            return {.Refuse, 1, "unsupported or ambiguous build suffix", .Public}
         }
         if word == "unix" {
             if target.os != "darwin" && target.os != "linux" {
-                return {.Refuse, 1, "'_unix' suffix has unverified compiler parity on this target"}
+                return {.Refuse, 1, "'_unix' suffix has unverified compiler parity on this target", .Public}
             }
         } else {
             matches = matches && word == (target.os if axis == .OS else target.arch)
@@ -65,7 +69,7 @@ build_suffix :: proc(stem: string, target: Build_Target) -> Build_Selection {
         after = axis
         rest = rest[:i]
     }
-    return {(.Include if matches else .Skip), 1, ""}
+    return {(.Include if matches else .Skip), 1, "", .Public}
 }
 
 @(private = "file")
@@ -81,7 +85,7 @@ build_alternatives :: proc(rest: string, target: Build_Target, line: int) -> Bui
         }
         axis := build_axis(term)
         if (axis != .OS && axis != .Arch) || term == "unix" {
-            return {.Refuse, line, "unsupported or malformed '#+build' alternative"}
+            return {.Refuse, line, "unsupported or malformed '#+build' alternative", .Public}
         }
         matches = matches || ((term == (target.os if axis == .OS else target.arch)) != negate)
         if !comma {
@@ -89,7 +93,7 @@ build_alternatives :: proc(rest: string, target: Build_Target, line: int) -> Bui
         }
         rest = more
     }
-    return {(.Include if matches else .Skip), line, ""}
+    return {(.Include if matches else .Skip), line, "", .Public}
 }
 
 @(private = "file")
@@ -99,7 +103,7 @@ header_space :: proc(b: byte) -> bool {
 
 @(private)
 select_build_file :: proc(f: Source_File, target: Build_Target, suffixes: bool) -> Build_Selection {
-    suffix := Build_Selection{.Include, 1, ""}
+    suffix := Build_Selection{.Include, 1, "", .Public}
     if suffixes {
         _, base := os.split_path(f.name)
         suffix = build_suffix(strings.trim_suffix(base, ".odin"), target)
@@ -110,8 +114,10 @@ select_build_file :: proc(f: Source_File, target: Build_Target, suffixes: bool) 
     src := strings.trim_prefix(f.src, "\xef\xbb\xbf")
     line, comment_depth := 1, 0
     saw_package := false
-    directive := Build_Selection{.Include, 0, ""}
-    for i := 0; i < len(src); {
+    selection := Build_Selection{.Include, 0, "", .Public}
+    ignored := false
+    i := 0
+    for i < len(src) {
         tail := src[i:]
         if strings.has_prefix(tail, "/*") {
             comment_depth += 1
@@ -132,7 +138,7 @@ select_build_file :: proc(f: Source_File, target: Build_Target, suffixes: bool) 
             i += len(tail) if nl < 0 else nl
         } else if saw_package {
             if valid_header_name(tail) {
-                return suffix if suffix.choice == .Skip else directive
+                break
             }
             break
         } else if strings.has_prefix(tail, "#+") {
@@ -144,17 +150,25 @@ select_build_file :: proc(f: Source_File, target: Build_Target, suffixes: bool) 
                     header = header[:start]
                 }
             }
-            if strings.trim_space(header) == "#+feature using-stmt" {
-                i += len(header)
-                continue
-            }
-            if directive.line != 0 || !strings.has_prefix(header, "#+build") ||
-               len(header) <= len("#+build") || !header_space(header[len("#+build")]) {
-                return {.Refuse, line, "unsupported or repeated build directive"}
-            }
-            directive = build_alternatives(header[len("#+build"):], target, line)
-            if directive.choice == .Refuse {
-                return directive
+            text := strings.trim_space(header)
+            switch {
+            case text == "#+feature using-stmt", directive_token(text, "#+vet"):
+            case text == "#+ignore":
+                ignored = true
+                selection.choice, selection.line = .Skip, line
+            case text == "#+private file" || text == "#+private package":
+                if selection.visibility != .Public {
+                    return {.Refuse, line, "repeated '#+private' directive", .Public}
+                }
+                selection.visibility = .File if strings.has_suffix(text, "file") else .Package
+            case directive_token(text, "#+build") && len(text) > len("#+build"):
+                predicate := build_alternatives(text[len("#+build"):], target, line)
+                if predicate.choice == .Refuse do return predicate
+                if selection.choice != .Skip {
+                    selection.choice, selection.line = predicate.choice, line
+                }
+            case:
+                return {.Refuse, line, "unsupported or malformed file directive", .Public}
             }
             i += len(header)
         } else if strings.has_prefix(tail, "package") && len(tail) > len("package") &&
@@ -165,7 +179,19 @@ select_build_file :: proc(f: Source_File, target: Build_Target, suffixes: bool) 
             break
         }
     }
-    return {.Refuse, line, "malformed package header"}
+    if ignored do return selection
+    if !saw_package || !valid_header_name(src[i:]) {
+        return {.Refuse, line, "malformed package header", .Public}
+    }
+    if suffix.choice == .Skip {
+        selection.choice, selection.line = suffix.choice, suffix.line
+    }
+    return selection
+}
+
+@(private = "file")
+directive_token :: proc(text, token: string) -> bool {
+    return text == token || (len(text) > len(token) && strings.has_prefix(text, token) && header_space(text[len(token)]))
 }
 
 @(private = "file")
@@ -191,20 +217,20 @@ valid_header_name :: proc(tail: string) -> bool {
 }
 
 @(private)
-include_source :: proc(c: ^Ctx, f: Source_File, suffixes: bool) -> bool {
+include_source :: proc(c: ^Ctx, f: Source_File, suffixes: bool) -> Build_Selection {
     if !c.advanced {
         if reason := build_selection_reason(f); reason != "" {
             diag(c, .E_UNSUPPORTED_SYNTAX, Source_Span{intern(c, f.name), 1, 1, 1, 1}, "%s", reason)
-            return false
+            return {.Refuse, 1, reason, .Public}
         }
-        return true
+        return {.Include, 0, "", .Public}
     }
     selected := select_build_file(f, c.target, suffixes)
     if selected.choice == .Refuse {
         diag(c, .E_UNSUPPORTED_SYNTAX,
             Source_Span{intern(c, f.name), selected.line, 1, selected.line, 1}, "%s", selected.reason)
     }
-    return selected.choice == .Include
+    return selected
 }
 
 // A file that Odin omits by name does not need to be opened to check its type.

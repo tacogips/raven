@@ -49,7 +49,7 @@ depends = [
   "verify:packages", "verify:tidy", "build:cli", "verify:init",
   "test:adversarial", "test:examples", "test:native-helpers", "test:project-verify", "test:lean", "test:lean-audit", "test:parity",
   "test:veil", "test:veil-cache", "test:veil-partial", "test:build-reuse", "test:store-race", "test:verify-reuse", "test:verify-budget", "test:reuse-inputs", "test:direct-output", "test:cli",
-  "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation", "test:ir-imports", "test:ir-collections", "test:ir-memory", "test:ir-types", "test:ir-concurrency", "test:ir-pointers",
+  "test:advanced-quint", "test:self", "test:extract", "test:extract-lean", "test:ir", "test:ir-allocation", "test:ir-imports", "test:ir-realworld", "test:ir-collections", "test:ir-memory", "test:ir-types", "test:ir-concurrency", "test:ir-pointers",
   "test:helpers", "test:contract", "test:advanced-lean", "test:advanced", "test:quint", "test:starter", "test:harness",
   "test:backends", "test:native", "test:itf", "test:negative", "test:build-paths", "test:shared-passes", "test:sdk-once", "test:shared-binary", "test:one-owner", "test:quint-once", "test:slow-models",
 ]
@@ -154,6 +154,11 @@ run = ["python tests/ir_arguments.py", "python -B tests/ir_extraction_io.py", "p
 description = "Check bounded SC schedules across Odin, Raven IR, Quint, Veil and Lean"
 depends = ["test:prepare"]
 run = "python -B tests/ir_concurrency.py"
+
+[tasks."test:ir-realworld"]
+depends = ["test:prepare"]
+description = "Check advanced workspace imports, file directives, equality and switches across four executions"
+run = "mise exec -- python3 -B tests/ir_realworld.py"
 
 [tasks."test:ir-imports"]
 description = "Check native file selection and pure local imports across IR, Quint, Lean and Odin"

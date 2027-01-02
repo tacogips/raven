@@ -384,7 +384,7 @@ def main():
         require("--pinned-python" not in sys.argv, "mise did not select Python 3.13")
         os.execvp(command[0], command)
     start = time.monotonic()
-    directory = Path(tempfile.mkdtemp(prefix="ir-memory-", dir=ROOT / ".raven"))
+    directory = Path(tempfile.mkdtemp(prefix="ir-memory-", dir=ROOT / ".raven")).resolve(strict=True)
     print(f"memory verification logs: {directory}", flush=True)
     _, distribution = run(directory, "lean-toolchain", ["mise", "where", "github:leanprover/lean4"])
     pin_lean_path(os.environ, distribution, ROOT)

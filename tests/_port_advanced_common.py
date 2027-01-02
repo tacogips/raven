@@ -186,7 +186,7 @@ def python_ref(*args: str, stdout: str | Path) -> None:
 class Adv:
     def __init__(self, h: Harness) -> None:
         self.h = h
-        self.d = h.dir
+        self.d = Path(h.dir).resolve(strict=True)
         self._ir: str | None = None
 
     # `odin build ir/cmd -out:.raven/raven-ir -o:minimal ATTR`, per run instead of a shared path
@@ -198,7 +198,7 @@ class Adv:
         return self._ir
 
     def p(self, name: str) -> str:
-        return self.h.path(name)
+        return str(self.d / name)
 
     def unit_tests(self, out_name: str, runtime_checks: bool) -> None:
         if not Path("ir/adv_tests").is_dir():

@@ -783,6 +783,11 @@ lower_binary :: proc(c: ^Ctx, n: ^ast.Binary_Expr, hint: Type, sp: Source_Span) 
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported binary operator `%s`", n.op.text)
         return invalid_expr(c, sp)
     }
+    if c.advanced && (op == .Eq || op == .Ne) &&
+       (is_bounded_equality_operand(c, n.left) || is_bounded_equality_operand(c, n.right)) {
+        diag(c, .E_TYPE_MISMATCH, sp, "bounded storage does not support value equality")
+        return invalid_expr(c, sp)
+    }
     if collection_direct(c) && op == .Add {
         if joined := collection_concat(c, n, sp); joined != nil {
             return joined
@@ -954,6 +959,9 @@ build_binary :: proc(c: ^Ctx, op: Binary_Op, l_in, r_in: ^Expr, sp: Source_Span,
         }
         return new_expr(c, sp, type_bool(), Binary{op = op, left = l, right = r})
     case .Eq, .Ne:
+        if c.advanced && (t.kind == .Array || t.kind == .Struct) {
+            return lower_value_equality(c, op, l, r, sp)
+        }
         if t.kind == .Array || t.kind == .Slice {
             diag(c, .E_TYPE_MISMATCH, sp, "array and slice comparison is not supported; compare elements")
             return invalid_expr(c, sp)
@@ -1215,7 +1223,9 @@ lower_args :: proc(c: ^Ctx, args: []^ast.Expr, pd: ^Proc_Decl, call: ^ast.Node) 
 
 record_callee :: proc(c: ^Ctx, name: string, sp: Source_Span) {
     if c.fn != nil {
-        append(&c.m.procs[c.fn.pi].callees, Call_Site{name, sp})
+        if count, err := append(&c.m.procs[c.fn.pi].callees, Call_Site{name, sp}); count != 1 || err != nil {
+            c.m.refused = true
+        }
     }
 }
 
@@ -2220,6 +2230,16 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
 }
 
 lower_switch :: proc(c: ^Ctx, n: ^ast.Switch_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
+    if c.advanced && n.label == nil {
+        if n.init != nil {
+            lower_switch_init(c, n, out, sp)
+            return
+        }
+        if n.cond == nil {
+            lower_tagless_switch(c, n, out, sp)
+            return
+        }
+    }
     if n.init != nil || n.label != nil || n.cond == nil {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "switch needs a subject and cannot have an init statement or label")
         return

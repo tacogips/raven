@@ -324,7 +324,7 @@ def run_evaluator(commands):
 
 
 def main():
-    path = Path(tempfile.mkdtemp(prefix="ir-collections-", dir=ROOT / ".raven"))
+    path = Path(tempfile.mkdtemp(prefix="ir-collections-", dir=ROOT / ".raven")).resolve(strict=True)
     print(f"Collections evidence: {path}", flush=True)
     source_text = (SOURCE / WITNESS_SOURCE).read_text()
     for name, (before, _, _, _, _) in MUTANTS.items():

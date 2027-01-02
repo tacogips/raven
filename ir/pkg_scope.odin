@@ -17,7 +17,7 @@ activate_package_file :: proc(c: ^Ctx, file: ^Package_File) -> Package_Scope {
     prior := Package_Scope{c.active_file, c.by_name, c.spec_name}
     if file != nil {
         c.active_file = file
-        c.by_name = file.pkg.by_name
+        c.by_name = file.lookup if len(file.names) != 0 else file.pkg.by_name
         c.spec_name = "spec" if file.spec else ""
     }
     return prior
@@ -29,16 +29,60 @@ restore_package_scope :: proc(c: ^Ctx, prior: Package_Scope) {
 }
 
 @(private)
+File_When :: struct {
+    // lifetime: the syntax arena owns the statement and its file.
+    stmt: ^ast.When_Stmt,
+    file: ^Package_File,
+}
+
+@(private)
+collect_package_decls :: proc(c: ^Ctx, pkg: ^Package_Node) {
+    for file in pkg.files {
+        if c.m.refused do return
+        f := file.syntax
+        if c.graph != nil do hash_source(c, {f.fullpath, f.src})
+        prior := activate_package_file(c, file)
+        collect_decls(c, f)
+        restore_package_scope(c, prior)
+    }
+    refresh_file_views(c, pkg)
+}
+
+@(private)
+init_file_names :: proc(c: ^Ctx, file: ^Package_File) {
+    if len(file.names) != 0 do return
+    a := c.entries.allocator
+    file.names = make(map[string]^Entry, a)
+    file.lookup = make(map[string]^Entry, a)
+}
+
+@(private)
+refresh_file_views :: proc(c: ^Ctx, pkg: ^Package_Node) {
+    for file in pkg.files {
+        if c.m.refused do return
+        if len(file.names) == 0 do continue
+        for key, entry in pkg.by_name {
+            file.lookup[key] = entry
+        }
+        for key, entry in file.names {
+            file.lookup[key] = entry
+        }
+    }
+}
+
+@(private)
 graph_reserved :: proc(c: ^Ctx, name: string) -> bool {
     return is_reserved_name(name) || (c.m.linked && strings.has_prefix(name, "RvnDep")) ||
-           (c.advanced && strings.has_prefix(name, PTR_PREFIX))
+           (c.advanced && (strings.has_prefix(name, PTR_PREFIX) || strings.has_prefix(name, "RvnFile") || strings.has_prefix(name, "RvnValueEq")))
 }
 
 @(private)
 add_package_origin :: proc(c: ^Ctx, e: ^Entry, source_name: string) -> bool {
     pkg := e.file.pkg
-    if pkg.index != 0 {
-        e.name = fmt.aprintf("RvnDep%d_%s", pkg.index, source_name, allocator = c.m.alloc)
+    if e.visibility == .File {
+        e.name = intern(c, fmt.aprintf("RvnFile%d_%d_%s", pkg.index, e.file.ordinal, source_name, allocator = c.m.alloc))
+    } else if pkg.index != 0 {
+        e.name = intern(c, fmt.aprintf("RvnDep%d_%s", pkg.index, source_name, allocator = c.m.alloc))
     }
     if c.m.refused {
         return false
@@ -121,9 +165,8 @@ reject_dependency_effects :: proc(c: ^Ctx, slices: bool) {
 
 @(private)
 is_vector_proc :: proc(m: ^Module, p: ^Proc_Decl) -> bool {
-    if !m.linked {
-        return true
-    }
+    if m.fragment == .Advanced && strings.has_prefix(p.name, "RvnValueEq") do return false
     origin, found := m.origins[p.name]
-    return found && origin.index == 0 && origin.visible
+    if !found do return !m.linked
+    return origin.index == 0 && origin.visible
 }
