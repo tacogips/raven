@@ -99,6 +99,11 @@ collection_make :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: S
     shape_ok := false
     #partial switch t in ast.unparen_expr(ce.args[0]).derived_expr {
     case ^ast.Dynamic_Array_Type:
+        if len(ce.args) == 2 {
+            if lit, is_lit := collection_literal_int(ce.args[1]); !(is_lit && lit == 0) {
+                return false
+            }
+        }
         kind = .Dynamic
         elem_node = t.elem
         if len(ce.args) == 3 && t.tag == nil {

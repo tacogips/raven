@@ -128,7 +128,7 @@ visit_stmts :: proc(stmts: []^Stmt, data: rawptr, f: Stmt_Visit_Fn) {
     for s in stmts {
         f(s, data)
         switch n in s.node {
-        case Local_Decl, Assign, Return_Stmt, Update_Call, Call_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
+        case Local_Decl, Assign, Return_Stmt, Update_Call, Call_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback, Memory_Check:
         case If_Stmt:
             visit_stmts(n.then_body, data, f)
             visit_stmts(n.else_body, data, f)
@@ -149,6 +149,8 @@ walk_stmts :: proc(stmts: []^Stmt, data: rawptr, f: Walk_Fn) {
     for s in stmts {
         switch n in s.node {
         case Break_Stmt, Continue_Stmt:
+        case Memory_Check:
+            walk_expr(n.condition, data, f)
         case Local_Decl:
             walk_expr(n.init, data, f)
         case Assign:
@@ -224,6 +226,12 @@ Obligation_Kind :: enum u8 {
     Len_In_Range,    // len fits the target integer type
     Tag_Matches,
     Capacity_Available,
+    Allocator_Succeeds,
+    Within_Capacity,
+    Non_Null,
+    Live_Access,
+    Live_Release,
+    No_Leak,
 }
 
 Obligation :: struct {
@@ -285,6 +293,12 @@ collect_cb :: proc(e: ^Expr, data: rawptr) {
 @(private = "file")
 collect_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
     c := cast(^Collect)data
+    if n, ok := s.node.(Memory_Check); ok {
+        append(c.out, Obligation{c.name, n.obligation, s.span, type_bool()})
+        if n.obligation == .Within_Capacity || n.obligation == .Live_Release {
+            append(c.out, Obligation{c.name, .Allocator_Succeeds, s.span, type_bool()})
+        }
+    }
     if a, ok := s.node.(Assign); ok {
         for step in a.target.path {
             if step.kind == .Index {
@@ -543,6 +557,11 @@ place_type :: proc(v: ^Validator, p: ^Proc_Decl, pl: Place, span: Source_Span) -
 @(private = "file")
 validate_stmt :: proc(v: ^Validator, p: ^Proc_Decl, s: ^Stmt) {
     switch n in s.node {
+    case Memory_Check:
+        validate_expr(v, p, n.condition)
+        if v.m.fragment != .Advanced || n.condition.type.kind != .Bool || n.owner < 0 || n.owner >= len(p.locals) || n.fault == .None {
+            verr(v, s.span, "invalid owned-memory check")
+        }
     case Local_Decl:
         validate_expr(v, p, n.init)
         if n.local < 0 || n.local >= len(p.locals) {

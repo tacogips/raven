@@ -481,12 +481,14 @@ lower_branch :: proc(c: ^Ctx, n: ^ast.Branch_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         } else if !c.fn.breakables[len(c.fn.breakables) - 1] {
             diag(c, .E_BRANCH, sp, "`break` inside a switch case leaves the switch, not the loop; restructure the loop exit")
         } else {
+            emit_loop_cleanup(c, out)
             push_stmt(c, out, sp, Break_Stmt{})
         }
     case "continue":
         if !in_loop {
             diag(c, .E_BRANCH, sp, "`continue` outside a loop")
         } else {
+            emit_loop_cleanup(c, out)
             push_stmt(c, out, sp, Continue_Stmt{})
         }
     case:
@@ -588,7 +590,7 @@ bw_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
         bw_mark_slice_args(bw, n.args)
     case Local_Decl:
         bw.declared[n.local] = true
-    case If_Stmt, Switch_Stmt, Return_Stmt, Block, For_Loop_Stmt, Break_Stmt, Continue_Stmt:
+    case If_Stmt, Switch_Stmt, Return_Stmt, Block, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Memory_Check:
     }
 }
 

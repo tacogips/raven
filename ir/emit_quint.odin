@@ -1202,6 +1202,8 @@ assign_to :: proc(q: ^Q, target: Place, rp: Rplace, r: Ev, span: Source_Span) ->
 @(private = "file")
 stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
     switch n in s.node {
+    case Memory_Check:
+        return quint_memory_check(q, n)
     case Local_Decl:
         r := expr(q, n.init)
         cur := q.frame
@@ -2121,6 +2123,9 @@ quint_extraction :: proc(m: ^Module, opts: Quint_Options) -> (text: string, diag
         fmt.sbprintf(&hdr, "// explicit-bounds: %s\n", strings.join(q.bound_notes[:], " "))
     }
     if q.adv {
+        if module_has_memory(m) {
+            fmt.sbprintf(&hdr, "// %s\n", MEM_ASSUMPTION)
+        }
         fmt.sbprintf(&hdr, "// faults: str (Fault_Kind name, \"\" = none); invariants: %s\n", "checked" if q.check_inv else "not checked")
     }
     fmt.sbprintf(&hdr, "// body-sha256: %s\n", sha256_hex(body_text))
@@ -2260,4 +2265,14 @@ quint_type_name :: proc(name: string) -> string {
 
 quint_literal :: proc(v: i128) -> string {
     return literal(v)
+}
+
+@(private = "file")
+quint_memory_check :: proc(q: ^Q, n: Memory_Check) -> string {
+    condition := expr(q, n.condition)
+    fault := fseq(q, condition.f, fcond(q, fmt.aprintf("not(%s)", condition.v), n.fault))
+    q.exits = true
+    out := fresh(q, "f")
+    w(q, "val %s = %s", out, fault_ite(q, fault, q.frame, q.frame))
+    return out
 }

@@ -84,6 +84,9 @@ Fn :: struct {
     ptrs:       map[int]bool,
     collection_protected: map[int]Collection_Kind,
     collection_owners: [dynamic]Collection_Owner,
+    cleanup:    [dynamic]Cleanup_Scope,
+    owners: [8]Mem_Owner,
+    owner_count: int,
 }
 
 STATE_SLOT :: -1
@@ -586,7 +589,8 @@ lower_entries :: proc(c: ^Ctx) {
             }
             finalize_param_modes(c)
             reject_dependency_effects(c, true)
-            if !m.linked || module_ok(m) {
+            check_cleanup_effects(c)
+            if module_ok(m) {
                 check_borrows(c)
             }
         }

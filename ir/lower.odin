@@ -252,7 +252,14 @@ lookup_local :: proc(fn: ^Fn, name: string) -> (id: int, found: bool) {
 // False: an allocation was refused, the module is rejected and the caller must neither lower into
 // the scope nor pop it. Only a successful push is paired with pop_scope.
 push_scope :: proc(c: ^Ctx) -> bool {
+    if c.advanced {
+        if _, err := append(&c.fn.cleanup, Cleanup_Scope{}); err != nil {
+            c.m.rejected = true
+            return false
+        }
+    }
     if _, err := append(&c.fn.scopes, make(map[string]int)); err != nil {
+        if c.advanced { pop(&c.fn.cleanup) }
         c.m.rejected = true
         return false
     }
@@ -262,6 +269,7 @@ push_scope :: proc(c: ^Ctx) -> bool {
 pop_scope :: proc(c: ^Ctx) {
     collection_scope_exit(c, len(c.fn.scopes))
     pop(&c.fn.scopes)
+    if c.advanced { pop(&c.fn.cleanup) }
 }
 
 // The same contract as push_scope, for the stack of breakable statements.
@@ -283,7 +291,9 @@ lower_breakable :: proc(c: ^Ctx, stmts: []^ast.Stmt, out: ^[dynamic]^Stmt, loop:
         return false
     }
     defer pop(&c.fn.breakables)
+    if c.advanced { c.fn.cleanup[len(c.fn.cleanup)-1].loop = loop }
     lower_stmts(c, stmts, out)
+    finish_scope(c, out)
     return true
 }
 
@@ -487,6 +497,10 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
             if id == STATE_SLOT {
                 diag(c, .E_STATE_ALIAS, sp,
                     "the state pointer '%s' may only appear as `%s.field`, `%s^` or as the state argument of a state-update call", iname, iname, iname)
+                return invalid_expr(c, sp)
+            }
+            if _, owned := mem_owner_id(c.fn, id); owned {
+                diag(c, .E_BORROW_ESCAPE, sp, "owned local '%s' cannot be copied, aliased or passed as a value", iname)
                 return invalid_expr(c, sp)
             }
             if c.fn.ptrs[id] {
@@ -901,6 +915,9 @@ lower_cast :: proc(c: ^Ctx, target: Type, operand: ^ast.Expr, sp: Source_Span) -
         }
     }
     if c.advanced {
+        if result, handled := mem_query(c, operand, target, sp); handled {
+            return result
+        }
         if arg, is_len := len_call_arg(c, operand); is_len {
             return lower_len(c, target, arg, sp)
         }
@@ -1266,10 +1283,9 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     fn.pi = e.proc_index
     fn.mode = pd.mode
     fn.state_name = pd.state_name
-    if _, err := append(&fn.scopes, make(map[string]int)); err != nil {
-        c.m.rejected = true
-        return
-    }
+    c.fn = fn
+    defer c.fn = nil
+    if !push_scope(c) { return }
     fn.ptrs = make(map[int]bool)
     // A lost name or pointer mark would change how the body resolves: check each insertion.
     for i in 0 ..< pd.param_count {
@@ -1296,9 +1312,6 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
             return
         }
     }
-    c.fn = fn
-    defer c.fn = nil
-
     body_block, is_block := pl.body.derived_stmt.(^ast.Block_Stmt)
     if !is_block {
         diag_node(c, .E_UNSUPPORTED_SYNTAX, pl.body, "unsupported procedure body")
@@ -1318,6 +1331,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     }
     lower_stmts(c, stmts, &out)
     collection_scope_exit(c, 1)
+    finish_scope(c, &out)
     pd.body = out[:]
     // after another error in the body a statement may be missing; do not pile on
     if pd.has_result && len(c.m.diags) == errors_before && c.suppressed == suppressed_before && !stmts_always_return(pd.body) {
@@ -1342,6 +1356,7 @@ lower_scoped :: proc(c: ^Ctx, s: ^ast.Stmt) -> []^Stmt {
     } else {
         lower_stmt(c, s, &out)
     }
+    finish_scope(c, &out)
     return out[:]
 }
 
@@ -1463,6 +1478,9 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
         if _, handled := collection_mutation(c, n.expr, out, false); handled {
             return
         }
+        if lower_mem_call(c, n.expr, out, sp) {
+            return
+        }
         if ce, entry, isup := update_call_of(c, n.expr); isup {
             lower_update_call(c, ce, entry, -1, out)
             return
@@ -1493,6 +1511,10 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Unroll_Range_Stmt:
         diag(c, .E_LOOP, sp, "loops are not supported (no unbounded iteration in the verified fragment)")
     case ^ast.Defer_Stmt:
+        if c.advanced {
+            lower_defer(c, n, sp)
+            return
+        }
         diag(c, .E_DEFER, sp, "`defer` is not supported")
     case ^ast.Using_Stmt:
         diag(c, .E_USING, sp, "`using` is not supported")
@@ -1558,6 +1580,9 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         return
     }
     name := intern(c, id.name)
+    if lower_mem_decl(c, n, name, out, sp) {
+        return
+    }
     decl_t := Type{}
     has_type := n.type != nil
     if has_type {
@@ -1615,7 +1640,15 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         }
         return
     }
-    init := collection_union_rhs(c, decl_t, n.values[0], out, sp, true)
+    init: ^Expr
+    if c.advanced {
+        if place, matched, ok := mem_access(c, n.values[0], out); matched {
+            init = place_read(c, place, sp) if ok else invalid_expr(c, sp)
+        }
+    }
+    if init == nil {
+        init = collection_union_rhs(c, decl_t, n.values[0], out, sp, true)
+    }
     if has_type {
         init = coerce(c, init, decl_t)
     } else if is_untyped(init) {
@@ -1688,6 +1721,10 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
         }
         if id == COLLECTION_HIDDEN_BINDING {
             diag(c, .E_UNION, sp, "nil and default union cases have no payload binding")
+            return {}, false
+        }
+        if _, owned := mem_owner_id(c.fn, id); owned {
+            diag(c, .E_BORROW_ESCAPE, sp, "owned local '%s' cannot be rebound or borrowed", iname)
             return {}, false
         }
         l := c.m.procs[c.fn.pi].locals[id]
@@ -1803,6 +1840,9 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
     if collection_index_assign(c, n, out, sp) {
         return
     }
+    if lower_mem_write(c, n, out, sp) {
+        return
+    }
     if _, is_ptr := ptr_local_ident(c, n.lhs[0]); is_ptr {
         diag(c, .E_BORROW_REBIND, sp, "a pointer cannot be reassigned or advanced; assign through it (`p^ = ...`)")
         return
@@ -1846,10 +1886,19 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
             return
         }
         prelude: [dynamic]^Stmt
-        v := coerce(c, collection_union_rhs(c, place.type, n.rhs[0], &prelude, sp), place.type)
+        rhs: ^Expr
+        if c.advanced {
+            if src_place, matched, mem_ok := mem_access(c, n.rhs[0], &prelude); matched {
+                rhs = place_read(c, src_place, node_span(c, n.rhs[0])) if mem_ok else invalid_expr(c, node_span(c, n.rhs[0]))
+            }
+        }
+        if rhs == nil {
+            rhs = collection_union_rhs(c, place.type, n.rhs[0], &prelude, sp)
+        }
+        v := coerce(c, rhs, place.type)
         if !is_invalid(v) {
             if len(prelude) != 0 && !place_fields_only(place) {
-                diag(c, .E_UNSUPPORTED_SYNTAX, sp, "an indexed target cannot be combined with a bounded collection prelude")
+                diag(c, .E_UNSUPPORTED_SYNTAX, sp, "an indexed target cannot be combined with a bounded collection or owned-read prelude")
                 return
             }
             if len(prelude) != 0 {
@@ -1929,7 +1978,7 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
             diag(c, .E_ARITY, sp, "'%s' has no result", pd.name)
             return
         }
-        push_stmt(c, out, sp, Return_Stmt{nil})
+        cleanup_return(c, out, sp, nil)
         return
     }
     if len(n.results) == 0 {
@@ -1964,12 +2013,21 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
             return
         }
         ref := new_expr(c, sp, pd.result, Local_Ref{tmp, "_ret"})
-        push_stmt(c, out, sp, Return_Stmt{ref})
+        cleanup_return(c, out, sp, ref, true)
         return
     }
-    v := coerce(c, collection_operand(c, n.results[0], pd.result, out), pd.result)
+    ret_val: ^Expr
+    if c.advanced {
+        if place, matched, ok := mem_access(c, n.results[0], out); matched {
+            ret_val = place_read(c, place, node_span(c, n.results[0])) if ok else invalid_expr(c, node_span(c, n.results[0]))
+        }
+    }
+    if ret_val == nil {
+        ret_val = collection_operand(c, n.results[0], pd.result, out)
+    }
+    v := coerce(c, ret_val, pd.result)
     if !is_invalid(v) {
-        push_stmt(c, out, sp, Return_Stmt{v})
+        cleanup_return(c, out, sp, v)
     }
 }
 
@@ -2107,7 +2165,7 @@ stmt_always_returns :: proc(s: ^Stmt) -> bool {
         return true
     case Block:
         return stmts_always_return(n.body)
-    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
+    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback, Memory_Check:
         return false
     }
     return false

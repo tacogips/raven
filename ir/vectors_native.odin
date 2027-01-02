@@ -390,7 +390,7 @@ native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: string, 
     k := n.k
     n.k += 1
     if f.kind != .None {
-        mode := "trap" if vec_native_traps(f.kind) else "model"
+        mode := "trap" if vec_native_traps(f.kind) && !mem_model_only(pd, f) else "model"
         fmt.sbprintf(&n.expected, "%d F:%v %s\n", k, f.kind, mode)
         if mode == "trap" {
             append(&n.traps, k)

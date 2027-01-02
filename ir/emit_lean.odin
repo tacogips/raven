@@ -794,7 +794,7 @@ stmt_returns :: proc(q: ^L, s: ^Stmt) -> bool {
         return arms > 0
     case Block:
         return list_returns(q, n.body)
-    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
+    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback, Memory_Check:
     }
     return false
 }
@@ -932,7 +932,7 @@ stmt :: proc(q: ^L, s: ^Stmt) {
         }
     case Block:
         stmts(q, n.body)
-    case Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback:
+    case Call_Stmt, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Borrow_Call, Borrow_Writeback, Memory_Check:
         l_diag(q, .E_INTERNAL, s.span, "advanced statement reached the Lean emitter")
     }
 }

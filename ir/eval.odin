@@ -47,6 +47,10 @@ Fault_Kind :: enum u8 {
     Invariant_Violation, // a spec.invariant was false (only with Eval_Options.check_invariants)
     Type_Assertion,
     Capacity_Exceeded,
+    Null_Deref,
+    Use_After_Free,
+    Double_Free,
+    Memory_Leak,
 }
 
 Fault :: struct {
@@ -128,7 +132,7 @@ value_enum :: proc(i: i128) -> Value {
 // return the zero Value (kind .Invalid) and ok = false.
 value_struct :: proc(fields: []Value, allocator := context.allocator) -> (v: Value, ok: bool) #optional_ok {
     f, err := make([]Value, len(fields), allocator)
-    if err != nil {
+    if err != nil || len(f) != len(fields) {
         return {}, false
     }
     copy(f, fields)
@@ -153,7 +157,7 @@ values_equal :: proc(a, b: Value) -> bool {
 }
 
 // Release the storage a Value owns. A slice is a view and owns nothing.
-@(private = "file")
+@(private)
 release_value :: proc(v: Value, allocator: mem.Allocator) {
     #partial switch v.kind {
     case .Struct:
@@ -174,7 +178,7 @@ clone_value :: proc(v: Value, allocator: mem.Allocator) -> (out: Value, ok: bool
     #partial switch v.kind {
     case .Struct:
         fields, err := make([]Value, len(v.fields), allocator)
-        if err != nil {
+        if err != nil || len(fields) != len(v.fields) {
             return {}, false
         }
         out = Value{kind = .Struct, fields = fields}
@@ -188,7 +192,7 @@ clone_value :: proc(v: Value, allocator: mem.Allocator) -> (out: Value, ok: bool
         return out, true
     case .Array:
         elems, err := make([]Value, len(v.elems), allocator)
-        if err != nil {
+        if err != nil || len(elems) != len(v.elems) {
             return {}, false
         }
         out = Value{kind = .Array, elems = elems}
@@ -220,7 +224,7 @@ zero_value_of :: proc(m: ^Module, t: Type, allocator := context.allocator) -> (v
     case .Struct:
         sd := find_struct(m, t.name)
         fields, err := make([]Value, len(sd.fields), allocator)
-        if err != nil {
+        if err != nil || len(fields) != len(sd.fields) {
             return {}, false
         }
         v = Value{kind = .Struct, fields = fields}
@@ -234,7 +238,7 @@ zero_value_of :: proc(m: ^Module, t: Type, allocator := context.allocator) -> (v
         return v, true
     case .Array:
         elems, err := make([]Value, t.array_len, allocator)
-        if err != nil {
+        if err != nil || len(elems) != t.array_len {
             return {}, false
         }
         v = Value{kind = .Array, elems = elems}
@@ -277,7 +281,7 @@ ev_clone :: proc(ev: ^Interp, v: Value, site: Source_Span) -> (out: Value, f: Fa
 @(private = "file")
 ev_values :: proc(ev: ^Interp, n: int, site: Source_Span) -> (out: []Value, f: Fault) {
     values, err := make([]Value, n, ev.alloc)
-    if err != nil {
+    if err != nil || len(values) != n {
         return nil, refuse(ev, site)
     }
     return values, {}
@@ -625,7 +629,7 @@ eval_binary :: proc(ev: ^Interp, fr: ^Frame, e: ^Expr, n: Binary) -> (v: Value, 
     return {}, {}
 }
 
-@(private = "file")
+@(private)
 exec_proc :: proc(ev: ^Interp, pd: ^Proc_Decl, state: ^Value, args: []Value, caller: ^Frame, site: Source_Span, outs: ^[]Value = nil) -> (ret: Value, f: Fault) {
     if ev.budget != nil {
         if ev.budget.steps <= 0 || ev.budget.depth >= 128 {
@@ -699,6 +703,9 @@ exec_stmts :: proc(ev: ^Interp, fr: ^Frame, stmts: []^Stmt) -> (flow: Flow, ret:
 @(private = "file")
 exec_stmt :: proc(ev: ^Interp, fr: ^Frame, s: ^Stmt) -> (flow: Flow, ret: Value, f: Fault) {
     switch n in s.node {
+    case Memory_Check:
+        f = eval_memory_check(ev, fr, n, s.span)
+        return
     case Local_Decl:
         v: Value
         v, f = eval_expr(ev, fr, n.init)
@@ -831,12 +838,12 @@ exec_stmt :: proc(ev: ^Interp, fr: ^Frame, s: ^Stmt) -> (flow: Flow, ret: Value,
             return
         }
         targets, targets_err := make([]^Value, len(n.args), ev.alloc)
-        if targets_err != nil {
+        if targets_err != nil || len(targets) != len(n.args) {
             f = refuse(ev, s.span)
             return
         }
         through, through_err := make([]bool, len(n.args), ev.alloc)
-        if through_err != nil {
+        if through_err != nil || len(through) != len(n.args) {
             f = refuse(ev, s.span)
             return
         }
@@ -1085,6 +1092,10 @@ call_proc_borrows :: proc(m: ^Module, name: string, state: ^Value, args: []Value
     if pd == nil || len(args) != pd.param_count || (pd.kind == .State_Update) != (state != nil) {
         return {}, nil, {}, false
     }
+    if pd.calls_cleanup_effect {
+        ret, f, ok = eval_cleanup_call(m, pd, state, args, opts, allocator, budget, &outs)
+        return
+    }
     ev := Interp{m = m, alloc = allocator, opts = opts}
     ev.budget = budget
     work: Value
@@ -1117,6 +1128,9 @@ call_proc_with :: proc(m: ^Module, name: string, state: ^Value, args: []Value, o
     pd := find_proc(m, name)
     if pd == nil || len(args) != pd.param_count || (pd.kind == .State_Update) != (state != nil) {
         return {}, {}, false
+    }
+    if pd.calls_cleanup_effect {
+        return eval_cleanup_call(m, pd, state, args, opts, allocator, nil, nil)
     }
     ev := Interp{m = m, alloc = allocator, opts = opts}
     if pd.kind == .State_Update {

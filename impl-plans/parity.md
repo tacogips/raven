@@ -20,6 +20,8 @@ must be checked explicitly or exposed as proof obligations.
 | Bounded procedure locals | Tagged unions, byte strings, dynamic arrays and maps with explicit capacity, and slice fields backed by frozen array owners. The collections task compares evaluator, Quint, Lean and native results and checks source refusals. Public collection types in procedure signatures and state remain open. [Design and checks](../docs/migration/raven-types-2.md) |
 | Control flow | Loop state, invariant and decreasing measure or explicit finite bound, and well-founded recursion. Demonstrate failure outside the domain. |
 | References | Read-only references, disjoint mutable updates and write-back for supported borrowed subobjects. Reject escaping or overlapping aliases. |
+| Scoped cleanup | Advanced lowering runs defer in LIFO order on block and procedure exit and on loop break or continue. It saves the return value before cleanup and preserves the first fault and caller state. The focused gate compares native calls, verifies the extracted model and rejects a source order mutant. |
+| Owned memory | Advanced lowering checks eight owner declarations per procedure and eight cells per container. The focused gate checks pointer, slice and dynamic-array operations, rollback and leak detection in the evaluator, native differential fixtures, Quint and Lean. Extracted results depend on the explicit allocator-success obligations. General aliasing, escaping owners, custom allocators and concurrency remain open. |
 | Usability | Source-oriented CLI, reusable proof support, actionable diagnostics, documented assumptions and independent adversarial regression tests. |
 | Model simulation diagnostics | Raven checks terminal and guard-local Quint retry products before random simulations, reports slow runs using processor time, and stops over-limit model process groups. See [measurements and remaining gaps](raven-slow-models.md). |
 | Project checks | Shared Odin test programs and read-only formal coverage requirements are available through the native CLI. Compatible Quint simulations and refutations share launches and retain per-part reuse keys. The launch-count tests and the Quint 0.35.1 compatibility work are described in the [Quint migration](../docs/migration/raven-quint-once.md). See the [one-owner migration](../docs/migration/raven-one-owner.md) for configuration, adoption, macOS measurements, and the open Linux runtime checks. |
@@ -27,6 +29,20 @@ must be checked explicitly or exposed as proof obligations.
 The prepared collections task ran in 26.93 seconds on macOS with 138 rows
 per backend. The native drivers ran 90 successful rows and 36 trap rows each.
 The 12 capacity rows used independent native capacity and growth checks.
+
+The focused memory gate checks 33 native successes and 39 checked fault vectors
+per backend at seed 17, including two isolated native bounds traps. Veil checked
+21 states and 45 transitions from one initial state over two steps. Lean audited
+five named theorems. Swapping two deferred calls changed 321 to 312, and omitting
+a deferred free left one tracked native allocation live. The corresponding
+Veil invariants and Lean theorems rejected both source controls.
+
+The focused task took 61.73 seconds including preparation on the repair run,
+down from 143.84 seconds in the earlier gate run. It checks the full fixture
+with the evaluator, Rust Quint vectors, Lean and native replay. Veil uses a
+separate, freshness-checked extraction of the six canonical fixture
+procedures reached by its independent spec. The measurement used the existing
+Veil cache after an earlier attempt had completed two of those checks.
 
 Stages 6–9 establish the initial fragment. The advanced cases extend it with
 positive and negative corpora after the initial fail-closed checks. Keep the

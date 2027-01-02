@@ -466,6 +466,7 @@ Stmt_Node :: union {
     For_Loop_Stmt,
     Break_Stmt,
     Continue_Stmt,
+    Memory_Check,
     Borrow_Call,
     Borrow_Writeback,
 }
@@ -691,6 +692,9 @@ Proc_Decl :: struct {
     mono:         Mono_Info,
     // Stage 13 (advanced fragment)
     param_modes:  [dynamic]Param_Mode, // parallel to locals[0:param_count]
+    has_cleanup: bool,
+    has_memory:  bool,
+    calls_cleanup_effect: bool,
     borrows:      [dynamic]Borrow_Info, // scoped `p := &place` borrows, in order of creation
 }
 

@@ -492,6 +492,12 @@ j_stmt :: proc(j: ^Json, s: ^Stmt) {
             j_close(j, '}')
         }
         j_close(j, ']')
+    case Memory_Check:
+        j_kv_str(j, "stmt", "memory_check")
+        j_kv_str(j, "fault", fmt.tprintf("%v", n.fault))
+        j_kv_str(j, "obligation", fmt.tprintf("%v", n.obligation))
+        j_kv_int(j, "owner", i128(n.owner))
+        j_expr_in_key(j, "condition", n.condition)
     case Borrow_Writeback:
         j_kv_str(j, "stmt", "borrow_writeback")
         j_kv_int(j, "local", i128(n.local))

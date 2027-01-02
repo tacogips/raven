@@ -41,6 +41,13 @@ gate_alloc_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment:
         }
     }
     out, err := g.inner.procedure(g.inner.data, mode, size, alignment, old_memory, old_size, loc)
+    #partial switch mode {
+    case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+        // An allocator can return no storage without an error, as nil_allocator does.
+        if err == nil && len(out) < size {
+            err = .Out_Of_Memory
+        }
+    }
     if err == .Out_Of_Memory {
         g.refused^ = true
     }

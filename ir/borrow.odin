@@ -562,6 +562,8 @@ collect_dest_path :: proc(bc: ^Bctx, dest: int, out: ^[dynamic]Bpath) {
 @(private = "file")
 collect_stmt_paths :: proc(bc: ^Bctx, s: ^Stmt, out: ^[dynamic]Bpath) {
     switch n in s.node {
+    case Memory_Check:
+        collect_expr_paths(bc, n.condition, out)
     case Local_Decl:
         collect_expr_paths(bc, n.init, out)
     case Assign:
@@ -664,7 +666,7 @@ use_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
         if n.local == us.local || place_root_is(n.target, us.local) {
             us.found = true
         }
-    case Local_Decl, If_Stmt, Switch_Stmt, Return_Stmt, Call_Stmt, Block, For_Loop_Stmt, Break_Stmt, Continue_Stmt:
+    case Local_Decl, If_Stmt, Switch_Stmt, Return_Stmt, Call_Stmt, Block, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Memory_Check:
     }
 }
 
@@ -868,6 +870,8 @@ check_place_calls :: proc(bc: ^Bctx, p: Place) {
 @(private = "file")
 check_stmt_calls :: proc(bc: ^Bctx, s: ^Stmt) {
     switch n in s.node {
+    case Memory_Check:
+        check_expr_calls(bc, n.condition)
     case Local_Decl:
         check_expr_calls(bc, n.init)
     case Assign:
@@ -1059,7 +1063,7 @@ process_stmt :: proc(bc: ^Bctx, s: ^Stmt, out: ^[dynamic]^Stmt) {
                 append(&bc.active, ab)
             }
         }
-    case Assign, Update_Call, Call_Stmt, Borrow_Call, Borrow_Writeback:
+    case Assign, Update_Call, Call_Stmt, Borrow_Call, Borrow_Writeback, Memory_Check:
         keep_stmt(bc, out, s)
     case If_Stmt:
         facts_mark := len(bc.facts)
@@ -1197,7 +1201,7 @@ write_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
         }
     case Call_Stmt:
         mark_slice_writes(bc, n.callee, n.args)
-    case Local_Decl, If_Stmt, Switch_Stmt, Return_Stmt, Block, For_Loop_Stmt, Break_Stmt, Continue_Stmt:
+    case Local_Decl, If_Stmt, Switch_Stmt, Return_Stmt, Block, For_Loop_Stmt, Break_Stmt, Continue_Stmt, Memory_Check:
     }
     // a call that passes a mutable slice of a local writes that local
     #partial switch n in s.node {
@@ -1279,7 +1283,7 @@ mark_slice_borrows :: proc(p: ^Proc_Decl) {
             case For_Loop_Stmt:
                 scan(p, n.body)
                 scan(p, n.post)
-            case Local_Decl, Assign, Return_Stmt, Update_Call, Call_Stmt, Break_Stmt, Continue_Stmt, Borrow_Writeback:
+            case Local_Decl, Assign, Return_Stmt, Update_Call, Call_Stmt, Break_Stmt, Continue_Stmt, Borrow_Writeback, Memory_Check:
             }
         }
     }

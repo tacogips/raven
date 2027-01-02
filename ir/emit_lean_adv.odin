@@ -1209,7 +1209,7 @@ la_stmt_exits :: proc(s: ^Stmt) -> bool {
         return len(n.cases) > 0
     case Block:
         return la_list_exits(n.body)
-    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Borrow_Call, Borrow_Writeback:
+    case Local_Decl, Assign, Update_Call, Call_Stmt, For_Loop_Stmt, Borrow_Call, Borrow_Writeback, Memory_Check:
     }
     return false
 }
@@ -1276,6 +1276,9 @@ la_dest :: proc(q: ^LA, dest: int, value: string) {
 @(private = "file")
 la_stmt :: proc(q: ^LA, s: ^Stmt) {
     switch n in s.node {
+    case Memory_Check:
+        condition := la_bound(q, la_eval(q, n.condition))
+        w(q, "if !(%s) then throw RavenFault.%v", condition, n.fault)
     case Local_Decl:
         loc := q.p.locals[n.local]
         init := la_eval(q, n.init)
@@ -2248,14 +2251,22 @@ lean_advanced_extraction :: proc(m: ^Module, opts: Lean_Options) -> (text: strin
 
 @(private = "file")
 la_emit_helpers :: proc(q: ^LA) {
+    memory := module_has_memory(q.m)
+    if memory {
+        w(q, "-- %s", MEM_ASSUMPTION)
+    }
     w(q, "inductive RavenFault where")
     for k in Fault_Kind {
-        if (k == .Type_Assertion || k == .Capacity_Exceeded) && !q.used[fmt.aprintf("fault_%v", k)] {
+        if k == .None {
             continue
         }
-        if k != .None {
-            w(q, "  | %v", k)
+        if (k == .Type_Assertion || k == .Capacity_Exceeded) && !memory && !q.used[fmt.aprintf("fault_%v", k)] {
+            continue
         }
+        if k >= .Null_Deref && !memory {
+            continue
+        }
+        w(q, "  | %v", k)
     }
     w(q, "  deriving Repr, DecidableEq, Inhabited")
     w(q, "")

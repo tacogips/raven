@@ -56,6 +56,11 @@ probe_advanced :: proc(m: ^Module) -> (advanced, ok: bool) {
     if m.linked {
         return true, true
     }
+    for &p in m.procs {
+        if p.has_cleanup || p.has_memory {
+            return true, true
+        }
+    }
     found := advanced_constructs(m, "probe", context.temp_allocator)
     if len(found) == 1 && found[0].code == .E_INTERNAL {
         return false, false
@@ -185,6 +190,8 @@ gate_stmt_cb :: proc(s: ^Stmt, data: rawptr) {
         gate_diag(g, .E_UNSUPPORTED_SYNTAX, s.span, "continue in '%s'", g.proc_name)
     case Borrow_Call:
         gate_diag(g, .E_UNSUPPORTED_SYNTAX, s.span, "call of '%s' with a mutable borrow in '%s'", n.callee, g.proc_name)
+    case Memory_Check:
+        gate_diag(g, .E_UNSUPPORTED_SYNTAX, s.span, "owned memory check in '%s'", g.proc_name)
     case Borrow_Writeback:
         gate_diag(g, .E_UNSUPPORTED_SYNTAX, s.span, "borrow write-back in '%s'", g.proc_name)
     }

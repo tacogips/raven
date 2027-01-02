@@ -226,7 +226,7 @@ scan_loop_stmts :: proc(sc: ^Loop_Scan, stmts: []^Stmt, nested: bool) {
             }
         case Borrow_Writeback:
             note_place_write(sc, n.target)
-        case Call_Stmt, Continue_Stmt:
+        case Call_Stmt, Continue_Stmt, Memory_Check:
         case If_Stmt:
             scan_loop_stmts(sc, n.then_body, nested)
             scan_loop_stmts(sc, n.else_body, nested)
