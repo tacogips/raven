@@ -1060,3 +1060,61 @@ ir_types_checked_rollback :: proc(t: ^testing.T) {
 	testing.expect(t, bound_ran && bound_success.kind == .None)
 	testing.expect_value(t, bound.i, i128(8))
 }
+
+@(test)
+ir_refused_stdlib_allocations_reject_the_module :: proc(t: ^testing.T) {
+    source := `package t
+import "core:mem"
+import "core:strings"
+round_up :: proc(x: uint) -> uint { return mem.align_forward_uint(x, 8) }
+prefix :: proc() -> bool {
+    text := "abcdefghijklmnopqrstuvwxyz012345"
+    return strings.has_suffix(text, "abcdefghijklmnopqrstuvwxyz012345")
+}
+`
+    procedures := [?]string{
+        "bind_stdlib_import", "record_stdlib_selector", "new_expr", "stdlib_affix_helper", "stdlib_affix_tree",
+    }
+    for name in procedures {
+        refusals := 0
+        for nth in 1 ..= 250 {
+            m, fired := load_denied(source, {procs = {name}, nth = nth})
+            accepted := ir.module_ok(m)
+            if fired != 0 {
+                _, _, called := ir.call_proc(m, "prefix", nil, {}, context.temp_allocator)
+                testing.expect(t, !called)
+            }
+            ir.destroy_module(m)
+            if !testing.expectf(t, accepted == (fired == 0), "%s allocation %d", name, nth) {return}
+            if fired == 0 {break}
+            refusals += 1
+        }
+        testing.expectf(t, refusals > 0 && refusals < 250, "%s: %d refusals", name, refusals)
+    }
+}
+
+@(test)
+ir_stdlib_fault_preserves_caller :: proc(t: ^testing.T) {
+    source := `package t
+import "core:math"
+State :: struct { n: u8 }
+update :: proc(s: ^State) {
+    s.n = 99
+    x: u8 = 7
+    zero: u8 = 0
+    s.n = math.floor_mod(x, zero)
+}
+`
+    m := ir.load_source("stdlib_fault.odin", source, ir.Options{fragment = .Advanced})
+    defer ir.destroy_module(m)
+    if !testing.expect(t, ir.module_ok(m)) {return}
+    original := [1]ir.Value{ir.value_int(7)}
+    // lifetime: this test owns original through the evaluator call and assertions.
+    state := ir.Value{kind = .Struct, fields = original[:]}
+    _, fault, called := ir.call_proc(m, "update", &state, nil, context.temp_allocator)
+    testing.expect(t, called && fault.kind == .Div_By_Zero)
+    testing.expect_value(t, fault.span.file, "stdlib_fault.odin")
+    testing.expect_value(t, fault.span.start_line, 8)
+    testing.expect_value(t, fault.span.start_col, 11)
+    testing.expect(t, len(state.fields) == 1 && state.fields[0].i == 7)
+}

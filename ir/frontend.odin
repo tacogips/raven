@@ -122,6 +122,7 @@ Ctx :: struct {
     // lifetime: graph records and their AST nodes belong to the syntax arena.
     graph: ^Package_Graph,
     active_file: ^Package_File,
+    stdlib_selectors: map[^ast.Selector_Expr]bool, // lifetime: keys and map belong to the syntax arena.
     spec_name: string, // local name of `import "raven:spec"`, "" when not imported
     // stage 12 (monomorphization, see mono.odin)
     subst:       ^Subst, // active substitution while an instance is lowered
@@ -661,7 +662,18 @@ lower_entries :: proc(c: ^Ctx, entry_package: ^Package_Node = nil) {
             m.refused = true
             return
         }
-        check_uninstantiated(c)
+        before_import_audit := len(m.diags)
+        if module_ok(m) {
+            if c.graph != nil {
+                for pkg in c.graph.ordered {
+                    if !module_ok(m) do break
+                    audit_stdlib_imports(c, pkg)
+                }
+            } else if entry_package != nil {
+                audit_stdlib_imports(c, entry_package)
+            }
+        }
+        if len(m.diags) == before_import_audit do check_uninstantiated(c)
         check_recursion_advanced(c)
         if module_ok(m) {
             classify_borrow_slices(c) // before the fixed point: `f(&xs[i])` writes through xs
@@ -702,7 +714,9 @@ collect_decl :: proc(c: ^Ctx, d: ^ast.Stmt, defer_when: bool) {
         collect_value_decl(c, n)
     case ^ast.Import_Decl:
         c.has_import = true
-        if c.graph == nil {
+        if !defer_when {
+            diag_node(c, .E_IMPORT, n, "nested import %s is unsupported", n.relpath.text)
+        } else if c.graph == nil {
             collect_import(c, n)
         }
     case ^ast.Foreign_Import_Decl:
@@ -724,21 +738,19 @@ collect_decl :: proc(c: ^Ctx, d: ^ast.Stmt, defer_when: bool) {
     }
 }
 
-// The only import of the advanced fragment is the zero-effect annotation
-// package `import "raven:spec"` (no alias, no `using`, no attributes).
 collect_import :: proc(c: ^Ctx, n: ^ast.Import_Decl) {
+    if handled, _ := bind_stdlib_import(c, c.active_file, n); handled do return
     path := strings.trim(n.relpath.text, "\"`")
     if !c.advanced || path != "raven:spec" {
-        diag_node(c, .E_IMPORT, n, "imports are not part of the verified fragment (no IO, OS or FFI)%s",
-            " (the advanced fragment allows only import \"raven:spec\")" if c.advanced else "")
+        diag_node(c, .E_IMPORT, n, "import %s is outside the verified fragment (no IO, OS or FFI)", n.relpath.text)
         return
     }
     if n.name.text != "" || n.is_using || len(n.attributes) > 0 {
         diag_node(c, .E_IMPORT, n, "import \"raven:spec\" must be imported without an alias, `using` or attributes")
         return
     }
-    if c.spec_name != "" {
-        diag_node(c, .E_IMPORT, n, "\"raven:spec\" is imported twice")
+    if c.spec_name != "" || (c.active_file != nil && "spec" in c.active_file.imports) {
+        diag_node(c, .E_IMPORT, n, "duplicate binding 'spec' for import %s", n.relpath.text)
         return
     }
     c.spec_name = "spec"

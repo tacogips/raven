@@ -24,6 +24,9 @@ Package_Node :: struct {
     identity:         os.File_Info,
     index:            int, // zero for entry, one-based postorder for dependencies
     done:             bool,
+    stdlib:           Stdlib_Package,
+    stdlib_used:      bool,
+    stdlib_import:    ^ast.Import_Decl, // lifetime: the syntax arena owns the declaration.
     // lifetime: the syntax arena owns the file records and their import bindings.
     files:            [dynamic]^Package_File,
     by_name:          map[string]^Entry,
@@ -467,6 +470,7 @@ bind_package_import :: proc(c: ^Ctx, file: ^Package_File, imp: ^ast.Import_Decl)
         diag_node(c, .E_IMPORT, imp, "invalid binding for local import %s", literal)
         return false
     }
+    if handled, ok := bind_stdlib_import(c, file, imp); handled do return ok
     path, identity, ok := resolve_package_path(c, file.pkg.path, imp)
     if !ok {
         return false

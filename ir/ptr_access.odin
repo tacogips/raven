@@ -163,6 +163,7 @@ ptr_write_base :: proc(c: ^Ctx, e: ^ast.Expr, path: ^[dynamic]Place_Step) -> ^as
             operand = ptr_write_base(c, n.expr, path)
         }
         if operand != nil {
+            unshadowed_package_alias(c, n) // records a proven local shadow for the import audit
             if _, err := append(path, Place_Step{kind = .Field, field = intern(c, n.field.name), span = node_span(c, n)}); err != nil {
                 c.m.refused = true
                 return nil

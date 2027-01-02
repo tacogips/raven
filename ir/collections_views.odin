@@ -151,6 +151,7 @@ collection_field_source :: proc(c: ^Ctx, source: ^ast.Expr) -> (value: ^Expr, ki
     if collection_layout(c, l.type).kind != .View_Record {
         return nil, .None
     }
+    unshadowed_package_alias(c, sel) // records a proven local shadow for the import audit
     sp := node_span(c, source)
     // lifetime: the module owns the snapshot record field table.
     sd := find_struct(c.m, l.type.name)

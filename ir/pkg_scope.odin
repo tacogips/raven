@@ -101,24 +101,28 @@ add_package_origin :: proc(c: ^Ctx, e: ^Entry, source_name: string) -> bool {
 
 @(private)
 unshadowed_package_alias :: proc(c: ^Ctx, selector: ^ast.Selector_Expr) -> ^Package_Node {
-    if c.active_file == nil || selector.op.kind != .Period || selector.expr == nil {
+    if c.active_file == nil || selector.op.kind != .Period {
         return nil
     }
-    id, ok := ast.unparen_expr(selector.expr).derived_expr.(^ast.Ident)
+    id, ok := selector_alias(selector)
     if !ok {
         return nil
     }
+    pkg := c.active_file.imports[id.name]
+    if pkg == nil do return nil
     if c.fn != nil {
         if _, local := lookup_local(c.fn, id.name); local {
+            if pkg.stdlib != .Invalid do record_stdlib_selector(c, selector)
             return nil
         }
     }
     if c.subst != nil {
         if _, bound := subst_find(c.subst, id.name); bound {
+            if pkg.stdlib != .Invalid do record_stdlib_selector(c, selector)
             return nil
         }
     }
-    return c.active_file.imports[id.name]
+    return pkg
 }
 
 // matched distinguishes a bad reference through an import from a field selector.
@@ -135,6 +139,10 @@ qualified_entry :: proc(c: ^Ctx, expr: ^ast.Expr) -> (entry: ^Entry, matched: bo
     pkg := unshadowed_package_alias(c, selector)
     if pkg == nil {
         return nil, false
+    }
+    if pkg.stdlib != .Invalid {
+        diag_node(c, .E_IMPORT, selector, "standard library member '%s.%s' requires a modelled value call", pkg.name, selector.field.name)
+        return nil, true
     }
     e, found := pkg.by_name[selector.field.name]
     if !found || e.is_private {

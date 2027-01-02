@@ -1071,6 +1071,11 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
     callee := ast.unparen_expr(ce.expr)
     id, is_id := callee.derived_expr.(^ast.Ident)
     if !is_id {
+        if selector, selected := callee.derived_expr.(^ast.Selector_Expr); selected {
+            if pkg := unshadowed_package_alias(c, selector); pkg != nil && pkg.stdlib != .Invalid {
+                return lower_stdlib_call(c, pkg, selector, ce, sp)
+            }
+        }
         if entry, matched := qualified_entry(c, callee); matched {
             if entry == nil {
                 return invalid_expr(c, sp)
@@ -1936,6 +1941,10 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
     case ^ast.Selector_Expr:
         if n.op.kind != .Period {
             diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported selector")
+            return {}, false
+        }
+        if pkg := unshadowed_package_alias(c, n); pkg != nil && pkg.stdlib != .Invalid {
+            diag_node(c, .E_IMPORT, n, "standard library member '%s.%s' cannot be assigned or borrowed", pkg.name, n.field.name)
             return {}, false
         }
         base: Place

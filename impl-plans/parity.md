@@ -66,6 +66,24 @@ Windows parity, cross-target selection, broader build expressions, imported
 generics, and writable dependency interfaces remain open. The vector checks
 cover their sampled inputs and the independent probes.
 
+### Curated standard library calls
+
+| Capability | Evidence on the pinned Darwin arm64 toolchain |
+|---|---|
+| Advanced import and call boundary | Seven exact collection paths support the curated calls. The suite rejected 64 cases during check, both extractions, and both vector commands. It covers core mode, skipped and nested uses in selected files, file-local aliases, and a live array borrow. |
+| Concrete behavior | The evaluator, Quint Rust, Lean, and native Odin agreed on 1,008 rows across 84 wrappers. Python independently checked the fixed edge witnesses. The fault-only package checked zero divisors, short-circuit behavior, and rollback. |
+| Contracts and controls | Lean proves quotient and remainder at divisor 3 for every `UInt8` input against Nat arithmetic. Veil reached three states in the one-step harness. Each source mutant changed its evaluator and native row, made both saved extractions stale, and violated the named Quint test, Veil invariant, and Lean theorem. |
+| Allocation refusal | The targeted Odin tests passed with bad-memory tracking enabled. They exercised import binding, selector tracking, expression and long-affix helper allocation, and preservation of caller state on a remainder fault. |
+
+`mise run --jobs 2 test:ir-stdlib` passed in 26.31 seconds with prepared
+tools and Veil cache entries. The driver took 26.03 seconds. Quint executes
+the directory's vector assertions in source partitions that preserve the
+same vector bodies. The results cover the sampled native cases, the emitted
+Lean definitions, and the finite Veil harness. Allocator and location types,
+mutable memory and slices, atomics, hashing, and the other helper signatures
+listed in the [Phase 8 design](../docs/migration/raven-types-8.md) remain open.
+Cross-host parity and post-implementation corpus coverage remain unmeasured.
+
 The Odin Phase 1 evidence and remaining language coverage are recorded in the [value types migration](../docs/migration/raven-types.md).
 
 On the pinned Darwin arm64 target, `mise run --jobs 2 test:ir-types` passed
