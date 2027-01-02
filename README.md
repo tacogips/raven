@@ -1032,6 +1032,7 @@ duplicate package names and incompatible packages in `apart` with a reason.
 ```sh
 raven builds tests --list
 raven builds tests
+raven builds tests --run
 raven builds odin test tests/layout -vet -o:none -- -tests:layout.wraps
 ```
 
@@ -1040,6 +1041,12 @@ request builds the small package if its shared program is missing or stale.
 Use `RAVEN_SHARED_TESTS=off` to force small programs or `require` to diagnose a
 missing shared program for a matching request. In an opted-in project,
 macOS and Linux runners also check that the selected tests finished.
+
+`raven builds tests --run [NAME...]` prepares each program and runs all its
+packages in one process. It is faster than one request per package when the
+tests themselves are short. Packages it leaves out are named on stderr. Tests
+of different packages run at the same time in that process, so list a package
+that changes process-wide state in `apart`.
 
 Use `raven formal places --json` to populate `outside` in `raven.json`.
 Give each counted key a `reason` of `tamper`, `coverage`, `control` or

@@ -31,7 +31,7 @@ raven builds prepare    set up the output directory for this checkout
 raven builds migrate    move existing output to the destination (stop writers first)
 raven builds run -- PROGRAM [ARG...]   run one program with a private RAVEN_RUN_DIR
 raven builds odin build|test PACKAGE   share compiled Odin programs
-raven builds tests [--list] [NAME...]   prepare shared test programs
+raven builds tests [--list | --run] [NAME...]   prepare, or run whole, shared test programs
 raven home|builds path|prepare|migrate|unlink --project DIR   act on the checkout in DIR
 raven lean audit-file|bindings-file ...   run one audit or binding generation on given files
 raven builds --help     explain the builds actions and run lifecycle
@@ -47,7 +47,7 @@ raven builds unlink                     remove managed links and keep output
 raven builds run -- PROGRAM [ARG...]    run PROGRAM with a private RAVEN_RUN_DIR
 raven builds odin build|test PACKAGE    share compiled Odin programs
 raven builds keep-self KEY             publish this Raven for the bootstrap script
-raven builds tests [--list] [NAME...]   prepare shared test programs
+raven builds tests [--list | --run] [NAME...]   prepare, or run whole, shared test programs
 raven builds --help | help              print this help
 
 raven home --create creates the active output directory if needed.

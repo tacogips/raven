@@ -8,7 +8,7 @@ import "../formal"
 import "../reuse"
 import rule "../reuse/rule"
 
-BUILDS_TESTS_USAGE :: "raven builds tests [--list] [NAME...]"
+BUILDS_TESTS_USAGE :: "raven builds tests [--list | --run] [NAME...] [-- -threads:N -seed:N]"
 
 Shared_Test_Setting :: enum {Normal, Off, Require}
 
@@ -175,15 +175,87 @@ shared_program_open :: proc(s: reuse.Program_Store, out: Output, cwd: string, re
 	return {}, nil, 0
 }
 
+@(private = "file")
+shared_selected :: proc(names: []string, program: formal.Test_Program) -> bool {
+	return len(names) == 0 || slice.contains(names, program.name)
+}
+
+// Runs every test of each selected program in one process. Packages that no selected
+// program holds are named, because their tests do not run here.
+@(private = "file")
+run_shared_tests :: proc(s: reuse.Program_Store, out: Output, cwd, compiler: string, config: formal.Tests_Config, packages: []formal.Test_Package, names, arguments: []string) -> int {
+	for item in packages {
+		reason := formal.test_package_apart(config, item.path)
+		if reason == "" {
+			held := false
+			for program in config.programs {
+				if shared_selected(names, program) && formal.test_program_holds(program, item) {held = true; break}
+			}
+			if held {continue}
+			reason = "no selected program includes this package"
+		}
+		fmt.eprintfln("raven: not run: %s: %s", item.path, reason)
+	}
+	result := 0
+	for program in config.programs {
+		if !shared_selected(names, program) {continue}
+		// A program also compiles the tests of packages that its members import. Name the
+		// members, so that a package kept apart does not run here after all.
+		selection := strings.builder_make()
+		strings.write_string(&selection, "-tests:")
+		count := 0
+		for item in packages {
+			if !formal.test_program_holds(program, item) || formal.test_package_apart(config, item.path) != "" {continue}
+			if count > 0 {strings.write_string(&selection, ",")}
+			strings.write_string(&selection, item.name)
+			strings.write_string(&selection, ".*")
+			count += 1
+		}
+		run_arguments := make([dynamic]string, 0, len(arguments)+1)
+		if _, err := append(&run_arguments, strings.to_string(selection)); err != nil {out_of_memory()}
+		if _, err := append(&run_arguments, ..arguments); err != nil {out_of_memory()}
+		code := 0
+		if count == 0 {
+			code = fail(1, "shared %s has no test packages", program.name)
+		} else {
+			code = run_shared_program(s, out, cwd, compiler, config, packages, program, run_arguments[:])
+		}
+		fmt.eprintfln("raven: shared %s: %d packages, %s", program.name, count, "passed" if code == 0 else fmt.tprintf("failed (exit %d)", code))
+		if result == 0 {result = code}
+	}
+	return result
+}
+
+@(private = "file")
+run_shared_program :: proc(s: reuse.Program_Store, out: Output, cwd, compiler: string, config: formal.Tests_Config, packages: []formal.Test_Package, program: formal.Test_Program, arguments: []string) -> int {
+	opts, problem := shared_options(out, cwd, config, packages, program)
+	if problem != "" {return fail(1, "shared %s: %s", program.name, problem)}
+	if code := odin_build_slots(&opts); code != 0 {return code}
+	inputs := prepare_odin_inputs(opts, cwd)
+	binary, _, code := acquire_odin_program(s, opts, odin_program_name(opts), compiler, &inputs)
+	if code != 0 {return code}
+	defer reuse.program_close(&binary)
+	return supervise(binary.path, arguments, binary)
+}
+
 cmd_builds_tests :: proc(args: []string) -> int {
 	when ODIN_OS == .Windows {return fail(1, "raven builds tests needs POSIX")}
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "help") {fmt.println(BUILDS_TESTS_USAGE); return 0}
-	list := false
+	list, run := false, false
 	names := make([dynamic]string)
-	for arg in args {
+	arguments: []string
+	for arg, i in args {
 		if arg == "--list" {list = true; continue}
+		if arg == "--run" {run = true; continue}
+		if arg == "--" {arguments = args[i+1:]; break}
 		if strings.has_prefix(arg, "-") {return fail(2, "%s", BUILDS_TESTS_USAGE)}
 		if _, err := append(&names, arg); err != nil {out_of_memory()}
+	}
+	if list && run || len(arguments) > 0 && !run {return fail(2, "%s", BUILDS_TESTS_USAGE)}
+	for arg in arguments {
+		if !strings.has_prefix(arg, "-threads:") && !strings.has_prefix(arg, "-seed:") {
+			return fail(2, "--run takes only -threads:N and -seed:N after --; select tests with raven builds odin test")
+		}
 	}
 	setting, issue := shared_test_setting()
 	if issue != "" {return fail(2, "%s", issue)}
@@ -213,9 +285,13 @@ cmd_builds_tests :: proc(args: []string) -> int {
 		}
 		return 0
 	}
-	if setting == .Off {return 0}
+	if setting == .Off {
+		if run {return fail(2, "--run needs shared test programs, but RAVEN_SHARED_TESTS is off")}
+		return 0
+	}
 	s, out, cwd, compiler, code := odin_build_context()
 	if code != 0 {return code}
+	if run {return run_shared_tests(s, out, cwd, compiler, config, packages, names[:], arguments)}
 	for program in config.programs {
 		if len(names) > 0 && !slice.contains(names[:], program.name) {continue}
 		opts, option_problem := shared_options(out, cwd, config, packages, program)

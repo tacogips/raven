@@ -179,6 +179,44 @@ def t6(directory, binary):
     require(all(Path(path).name == "pa" for path in small_operands), f"expected only small pa builds: {small_operands}")
 
 
+def t11(directory, binary):
+    p = Shared(directory, binary)
+    def run(*args, env=None, code=0):
+        return p.call([p.binary, "builds", "tests", "--run", *args], env, code)
+    before = p.count()
+    result = run("threaded", "--", "-threads:2")
+    require(p.count() - before == 1, "expected one compilation for the whole run")
+    require(finished(result)[1] == ["6"], f"expected all six tests in one process\n{shown(result)}")
+    for name in ("pa", "pb", "pc"):
+        require(f"selected {name} original" in result.stdout, shown(result))
+    before = p.count()
+    run("threaded")
+    require(p.count() == before, "expected the whole run to reuse its program")
+    p.run("pb", args=None)
+    require(p.count() == before, "expected a package request to reuse the same program")
+    run("threaded", "--", "-tests:pa.good", code=2)
+    run("--list", code=2)
+    run("unknown", code=2)
+    off = run("threaded", env={"RAVEN_SHARED_TESTS": "off"}, code=2)
+    require("RAVEN_SHARED_TESTS is off" in off.stderr, shown(off))
+    bad = p.project / "odin/pb/bad.odin"
+    write(bad, 'package pb\nimport "core:testing"\n@(test) wrong :: proc(t: ^testing.T) {testing.expect(t, false, "deliberate test failure")}\n')
+    result = run(code=None)
+    require(result.returncode != 0, f"whole run hid a failed test\n{shown(result)}")
+    require("shared threaded: 3 packages, failed" in result.stderr and "shared inline: 3 packages, failed" in result.stderr,
+            f"expected both programs to run\n{shown(result)}")
+    write(bad, 'package pb\nimport "core:os"\nimport "core:testing"\n@(test) wrong :: proc(t: ^testing.T) {os.exit(0)}\n')
+    result = run("threaded", code=None)
+    require(result.returncode != 0 and DONE in result.stderr, f"whole run accepted an early exit\n{shown(result)}")
+    # pc imports pb, so the program still compiles the tests of pb.
+    write(p.project / "odin/pc/uses.odin", 'package pc\n@(require) import "../pb"\n')
+    p.config["tests"]["apart"] = {"odin/pb": "ends its process"}
+    p.save()
+    result = run("threaded")
+    require(finished(result)[1] == ["4"] and "not run: odin/pb: ends its process" in result.stderr,
+            f"expected pb to be named and left out\n{shown(result)}")
+
+
 def process_gone(pid):
     result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True,
                             text=True, timeout=TIMEOUT)
@@ -462,10 +500,14 @@ MUTATIONS = {
                    '"refute", "typecheck"', "T9", "unexpected inventory"),
     "M10": Mutation("formal/places.odin", "if bound != .None {\n\t\t\t\tnext :=",
                     "if bound != .None && false {\n\t\t\t\tnext :=", "T9", "unexpected inventory"),
+    "M11": Mutation("cli/builds_tests.odin", "if result == 0 {result = code}", "_ = code",
+                    "T11", "whole run hid a failed test"),
+    "M12": Mutation("cli/builds_tests.odin", 'append(&run_arguments, strings.to_string(selection))',
+                    'append(&run_arguments, "-threads:1")', "T11", "the test program ended before"),
 }
 
 
-CASES = {"T5": t5, "T6": t6, "T7": t7, "T8": t8, "T9": t9, "T10": t10}
+CASES = {"T5": t5, "T6": t6, "T7": t7, "T8": t8, "T9": t9, "T10": t10, "T11": t11}
 
 
 def mutate(directory, name):
@@ -497,7 +539,7 @@ def mutate(directory, name):
 
 def main(args):
     selected = args or list(CASES)
-    require(all(name in CASES for name in selected), "select T5, T6, T7, T8, T9 or T10")
+    require(all(name in CASES for name in selected), "select T5, T6, T7, T8, T9, T10 or T11")
     output = ROOT / ".raven"
     root = Path(tempfile.mkdtemp(prefix="one-owner-", dir=output)).resolve()
     print(f"one-owner logs {root}", flush=True)

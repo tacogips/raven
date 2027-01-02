@@ -93,3 +93,11 @@ tests. A missing or stale shared program falls back to the small build.
 `RAVEN_SHARED_TESTS=off` forces small builds. `require` reports a missing
 shared program for an eligible request. Test commands in an opted-in
 project require the runner to report completion of the selected tests.
+
+To check everything at once, use `raven builds tests --run [NAME...]`. It
+prepares each program and runs all its packages in one process, which avoids
+one start per package. It names packages it does not run (`apart`, or a `main`
+package of no selected program); run those with `raven builds odin test`. Tests
+of different packages then share one process and run at the same time, so put a
+package that changes process-wide state in `tests.apart`. Only `-threads:N` and
+`-seed:N` may follow `--`.
