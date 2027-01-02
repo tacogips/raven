@@ -51,6 +51,7 @@ Fault_Kind :: enum u8 {
     Use_After_Free,
     Double_Free,
     Memory_Leak,
+    Contract_Precondition,
 }
 
 Fault :: struct {
@@ -463,7 +464,7 @@ eval_expr :: proc(ev: ^Interp, fr: ^Frame, e: ^Expr) -> (v: Value, f: Fault) {
         case .Min:   return value_int(min(vals[0], vals[1])), {}
         case .Max:   return value_int(max(vals[0], vals[1])), {}
         case .Clamp: return value_int(min(max(vals[0], vals[1]), vals[2])), {}
-        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice, .RequireContract:
             return {}, Fault{.Type_Assertion, e.span}
         }
     case Struct_Lit:

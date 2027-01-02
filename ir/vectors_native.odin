@@ -182,7 +182,7 @@ odin_arg_name :: proc(a: string) -> string {
 @(private = "file")
 odin_type :: proc(m: ^Module, t: Type) -> string {
     if t.nominal == "int" || t.nominal == "uint" do return t.nominal
-    if t.nominal != "" do return fmt.tprintf("p.%s", t.nominal)
+    if t.nominal != "" do return odin_named_type(m, t.nominal)
     switch t.kind {
     case .Bool:
         return "bool"
@@ -384,6 +384,7 @@ vec_native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: stri
 
 @(private = "file")
 native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: string, state: ^Value, ret: Value, outs: []Value, f: Fault) -> bool {
+    if m.contract_manifest_hash != "" do return false
     if m.linked {
         if _, ok := native_local_path(n.import_path, ""); !ok {
             return false

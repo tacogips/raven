@@ -44,6 +44,9 @@ raven-ir bounds [--checked] [--fragment=advanced] PATH   loops / recursive proce
                  (default core). Both backends translate all of it. Quint needs an explicit bound for loops and
                  recursion; Lean proves termination from the measures (no bound needed), and refuses with a
                  diagnostic what it does not translate (loops inside recursive procedures, calls inside spec expressions).
+  --allow-odin NAME=DIR  authorize a pure source collection (repeatable)
+  --contract-root NAME=DIR  authorize exact contracted imports (repeatable)
+  --contracts FILE  declare advanced library contracts
   --workspace-root DIR   set the boundary for advanced directory imports
   --quint-bound PROC=K  Quint: bound the unbounded loops (and recursion) of PROC by K; it applies to the IR, so vectors agree
   --check-invariants  Quint / Lean: a false spec.invariant is a fault (Invariant_Violation); by default invariants are only documentation
@@ -68,10 +71,20 @@ main :: proc() {
         fmt.eprintln(USAGE if diagnostic == "missing IR operands" || diagnostic == "unknown IR command" else diagnostic)
         os.exit(2)
     }
-    opts := ir.Options{workspace_root = parsed.workspace_root}
+    opts := ir.Options{workspace_root = parsed.workspace_root, allow_odin = parsed.allow_odin[:],
+        contract_roots = parsed.contract_roots[:], contracts = parsed.contracts}
     if parsed.checked {opts.default_mode = .Checked}
     if parsed.advanced {opts.fragment = .Advanced}
     paths := parsed.paths
+    if len(parsed.allow_odin) != 0 || len(parsed.contract_roots) != 0 {
+        operands := paths[:len(paths) - 1] if cmd == "check-quint" || cmd == "check-lean" else paths[:]
+        for operand in operands {
+            if !os.is_directory(operand) {
+                fmt.eprintln("library policy requires an advanced directory operand")
+                os.exit(2)
+            }
+        }
+    }
     out_file, module_name, import_name := parsed.output, parsed.module, parsed.import_name
     seed, count := parsed.seed, parsed.count
     check_invariants = parsed.invariants
@@ -91,6 +104,12 @@ main :: proc() {
         write_stdout(ir.module_to_json(m))
     case "obligations":
         m := must_load(paths[0], opts)
+        for row in m.contract_assumptions {
+            subject := row.path if row.procedure == "" else fmt.tprintf("%s.%s", row.path, row.procedure)
+            choice := "" if row.choice < 0 else fmt.tprintf(" choice=%d", row.choice)
+            write_stdout(fmt.tprintfln("%s: assumes %s sha256=%s%s", ir.fmt_span(row.span), subject, m.contract_manifest_hash, choice))
+            if row.requires do write_stdout(fmt.tprintfln("%s: Requires %s", ir.fmt_span(row.span), subject))
+        }
         obligations, err := ir.collect_obligations(m)
         if err != nil {
             fmt.eprintln("cannot allocate obligation list")
@@ -569,6 +588,10 @@ check_one :: proc(path: string, opts: ir.Options) -> bool {
 native_begin :: proc(m: ^ir.Module) -> ^ir.Vec_Native {
     if native_prefix == "" {
         return nil
+    }
+    if m.contract_manifest_hash != "" {
+        fmt.eprintln("--native cannot sample a contract graph")
+        os.exit(2)
     }
     if !ir.module_is_advanced(m) {
         fmt.eprintln("--native requires a module using advanced constructs")

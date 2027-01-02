@@ -1247,6 +1247,7 @@ lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_S
     if entry.failed || entry.proc_index < 0 {
         return invalid_expr(c, sp)
     }
+    if !contract_internal_call(c, entry, sp) do return invalid_expr(c, sp)
     pd := &c.m.procs[entry.proc_index]
     if pd.kind == .State_Update {
         diag(c, .E_STATE_CALL_POSITION, sp,
@@ -1262,7 +1263,7 @@ lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_S
         diag(c, .E_ARITY, sp, "the results of '%s' must be unpacked in a tuple", pd.name)
         return invalid_expr(c, sp)
     }
-    args, ok := lower_args(c, ce.args, pd, ce)
+    args, ok := contract_args(c, ce, entry, pd, sp)
     if !ok {
         return invalid_expr(c, sp)
     }
@@ -1299,7 +1300,7 @@ lower_builtin :: proc(c: ^Ctx, ce: ^ast.Call_Expr, which: Builtin, arity: int, h
         switch which {
         case .Min:   return make_untyped(c, sp, min(a, b))
         case .Max:   return make_untyped(c, sp, max(a, b))
-        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice, .RequireContract:
             return invalid_expr(c, sp)
         case .Clamp:
             // Odin folds a constant clamp as `x < lo ? lo : x > hi ? hi : x`
@@ -1445,6 +1446,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     }
     fn.collection_owners.allocator = context.temp_allocator
     fn.pi = e.proc_index
+    fn.contract_entry = e
     fn.pointer.active = e.ptr_shared
     fn.pointer.releases.allocator = context.temp_allocator
     fn.mode = pd.mode
@@ -1459,7 +1461,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     // A lost name or pointer mark would change how the body resolves: check each insertion.
     for i in 0 ..< pd.param_count - pd.oracle_arity {
         l := pd.locals[i]
-        if l.name != "_" {
+        if l.name != "_" && (e.contract != nil || i < pd.param_count - e.contract_slots) {
             fn.scopes[0][l.name] = l.id
             if l.name not_in fn.scopes[0] {
                 c.m.rejected = true
@@ -1498,8 +1500,12 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
         pd.spec_span = h.measure_span
         stmts = rest
     }
+    contract_check_requires(c, e, pd, &out)
     if !init_named_results(c, pd, e.vd, &out) || !bind_param_promotions(c, e, pd) do return
     lower_stmts(c, stmts, &out)
+    if e.contract == nil && fn.contract_next != e.contract_slots && !c.m.rejected && !c.m.refused {
+        diag(c, .E_CONTRACT, pd.span, "declared %d choice slots but lowered %d choice calls", e.contract_slots, fn.contract_next)
+    }
     collection_scope_exit(c, 1)
     finish_scope(c, &out)
     pd.body = ptr_finish_root(c, out) if fn.pointer.active && !c.m.refused else out[:]
@@ -1614,6 +1620,12 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
         return
     }
     sp := node_span(c, s)
+    blocked := c.fn.contract_blocked
+    #partial switch _ in s.derived_stmt {
+    case ^ast.For_Stmt, ^ast.Range_Stmt, ^ast.Defer_Stmt:
+        c.fn.contract_blocked = true
+    }
+    defer c.fn.contract_blocked = blocked
     if ptr_active(c) {
         #partial switch _ in s.derived_stmt {
         case ^ast.For_Stmt, ^ast.Range_Stmt, ^ast.Switch_Stmt, ^ast.Type_Switch_Stmt:

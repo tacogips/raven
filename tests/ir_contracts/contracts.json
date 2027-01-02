@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "packages": [{
+    "path": "ioext:reader",
+    "name": "reader",
+    "types": [{"name": "Result", "fields": [["value", "u8"], ["ok", "bool"]]}],
+    "procs": [
+      {"name": "fetch", "params": [["x", "u8"]], "returns": "Result", "requires": [["x", "!=", 0]],
+       "outcome": "try_identity", "reads": [], "writes": []},
+      {"name": "echo", "params": [["x", "u8"]], "returns": "u8", "outcome": "identity", "reads": [], "writes": []},
+      {"name": "ready", "params": [], "returns": "bool", "outcome": "any_bool", "reads": [], "writes": []}
+    ]
+  }],
+  "choices": {"apply": 1, "requires_probe": 1, "operand_probe": 1, "independent": 2}
+}

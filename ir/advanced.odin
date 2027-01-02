@@ -267,6 +267,7 @@ lower_call_stmt :: proc(c: ^Ctx, e: ^ast.Expr, out: ^[dynamic]^Stmt, sp: Source_
     if pd.kind != .Pure || pd.has_result {
         return false
     }
+    if !contract_internal_call(c, entry, sp) do return true
     args, ok := lower_args(c, call.args, pd, call)
     if ok {
         record_callee(c, pd.name, sp)
@@ -332,6 +333,10 @@ spec_expr_ok :: proc(c: ^Ctx, e: ^Expr, what: string) -> bool {
 // Consume the leading `spec.*` calls of a loop body (or, with
 // allow_invariant == false, of a recursive procedure body).
 parse_loop_header :: proc(c: ^Ctx, stmts: []^ast.Stmt, allow_decreases: bool, allow_invariant := true) -> (rest: []^ast.Stmt, h: Loop_Header) {
+    contract_spec := c.fn.contract_spec
+    c.fn.contract_spec = true
+    defer c.fn.contract_spec = contract_spec
+
     i := 0
     for i < len(stmts) {
         es, is_es := stmts[i].derived_stmt.(^ast.Expr_Stmt)

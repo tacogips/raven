@@ -596,7 +596,7 @@ expr :: proc(q: ^L, e: ^Expr) -> Ev {
             q.used["raven_min"] = true
             q.used["raven_max"] = true
             return finish(prefix, {fmt.aprintf("(raven_min (raven_max %s %s) %s)", vars[0], vars[1], vars[2]), false})
-        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice, .RequireContract:
             return {}
         }
     case Struct_Lit:

@@ -21,6 +21,9 @@ IR_USAGE :: `usage: raven-ir check|dump|obligations|bounds|extract-quint|check-q
   check-lean PATH FILE   fail unless FILE is the current Lean extraction of PATH
   lean-vectors PATH -o FILE   Lean #guards with the IR evaluator's results as expectations
   --native PREFIX --native-import PATH  also emit a native driver and expectations for advanced vectors
+  --allow-odin NAME=DIR  authorize a pure source collection (repeatable)
+  --contract-root NAME=DIR  authorize exact contracted imports (repeatable)
+  --contracts FILE  declare advanced library contracts
   --workspace-root DIR   set the boundary for advanced directory imports
   --quint-bound PROC=K   give an explicit loop or recursion bound for Quint
   build-worker [--force]   (re)build .raven/raven-ir if its sources changed
@@ -285,6 +288,11 @@ cmd_ir :: proc(args: []string) -> int {
 
 	parsed, diagnostic := irargs.parse(cmd, args[1:])
 	if diagnostic != "" {fmt.eprintln(diagnostic); return EXIT_USAGE}
+	policy_flags, policy_code := ir_policy_flags(cmd, parsed)
+	if policy_code != 0 {return policy_code}
+	if parsed.contracts != "" && parsed.native_prefix != "" {
+		return fail(EXIT_USAGE, "--native cannot sample a contract graph")
+	}
 	if parsed.advanced && apple_names_target(ir_collection_flags("")) {
 		return fail(EXIT_USAGE, "advanced extraction requires the native target; remove target overrides from RAVEN_ODIN_FLAGS")
 	}
@@ -325,6 +333,7 @@ cmd_ir :: proc(args: []string) -> int {
 			}
 			append(&argv, "-no-entry-point")
 			append(&argv, ..extra)
+			append(&argv, ..policy_flags[:])
 			append(&argv, IR_ATTRIBUTE + ",raven_thread" if parsed.advanced else IR_ATTRIBUTE)
 			if code := run(argv[:]); code != 0 {
 				return code

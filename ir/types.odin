@@ -112,6 +112,7 @@ Diag_Code :: enum u8 {
     E_BORROW_ESCAPE,
     E_INTERNAL, // a violated IR invariant found by validate_module
     W_ALWAYS_FAULTS, // warning: a fault site whose literal operand makes it fault every time it is reached
+    E_CONTRACT,
 }
 
 Diagnostic :: struct {
@@ -322,6 +323,7 @@ Builtin :: enum u8 {
     RequireCapacity,
     RequireIndex,
     RequireSlice,
+    RequireContract,
 }
 
 Expr :: struct {
@@ -772,6 +774,8 @@ Package_Origin :: struct {
 }
 
 Module :: struct {
+    contract_assumptions: [dynamic]Contract_Assumption,
+    contract_manifest_hash: string,
     schedule:     Schedule,
     origins:      map[string]Package_Origin,
     linked:       bool,

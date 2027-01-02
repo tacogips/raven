@@ -245,6 +245,7 @@ Obligation_Kind :: enum u8 {
     Json_Marshal_Arbitrary_Bytes,
     Json_Arena_Reclaimed,
     Json_Opaque_Released,
+    Requires,
 }
 
 Obligation :: struct {
@@ -289,6 +290,7 @@ collect_cb :: proc(e: ^Expr, data: rawptr) {
         }
     case Builtin_Call:
         #partial switch n.builtin {
+        case .RequireContract: append(c.out, Obligation{c.name, .Requires, e.span, e.type})
         case .RequireTag: append(c.out, Obligation{c.name, .Tag_Matches, e.span, e.type})
         case .RequireCapacity: append(c.out, Obligation{c.name, .Capacity_Available, e.span, e.type})
         case .RequireIndex: append(c.out, Obligation{c.name, .Index_In_Bounds, e.span, e.type})

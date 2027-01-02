@@ -323,6 +323,7 @@ Call_Prep :: struct {
 // (`x := call(s, x)` reads the old x).
 lower_update_args :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry) -> (prep: Call_Prep, ok: bool) {
     sp := node_span(c, ce)
+    if !contract_internal_call(c, entry, sp) do return {}, false
     pd := &c.m.procs[entry.proc_index]
     if pd.oracle_arity != 0 {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "JSON oracle entry '%s' cannot be called by translated code", pd.name)

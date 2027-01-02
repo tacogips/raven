@@ -74,6 +74,7 @@ raven_source_files :: proc() -> []support.File {
 		{"cli/init_posix.odin", #load("init_posix.odin")},
 		{"cli/init_windows.odin", #load("init_windows.odin")},
 		{"cli/ir.odin", #load("ir.odin")},
+		{"cli/ir_contracts.odin", #load("ir_contracts.odin")},
 		{"cli/ir_link_posix.odin", #load("ir_link_posix.odin")},
 		{"cli/lean.odin", #load("lean.odin")},
 		{"cli/lean_once_test.odin", #load("lean_once_test.odin")},

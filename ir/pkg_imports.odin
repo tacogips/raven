@@ -12,6 +12,7 @@ Package_Graph :: struct {
     allocator: mem.Allocator,
     boundary:  string,
     root:      string,
+    policy:    Contract_Policy,
     // lifetime: package and file records are individually allocated in the syntax arena.
     visiting:  [dynamic]^Package_Node,
     ordered:   [dynamic]^Package_Node,
@@ -27,6 +28,8 @@ Package_Node :: struct {
     stdlib:           Stdlib_Package,
     stdlib_used:      bool,
     stdlib_import:    ^ast.Import_Decl, // lifetime: the syntax arena owns the declaration.
+    collection:       string,
+    contract:         ^Contract_Package, // lifetime: the syntax arena owns the validated manifest
     // lifetime: the syntax arena owns the file records and their import bindings.
     files:            [dynamic]^Package_File,
     by_name:          map[string]^Entry,
@@ -47,7 +50,7 @@ Package_File :: struct {
 
 }
 
-@(private = "file")
+@(private)
 package_span :: proc(c: ^Ctx, path: string) -> Source_Span {
     return {intern(c, path), 1, 1, 1, 1}
 }
@@ -69,7 +72,7 @@ package_component :: proc(part: string) -> bool {
 
 // Split rather than compare path prefixes: a sibling with a shared spelling
 // is never inside the boundary. All canonical paths use slash separators.
-@(private = "file")
+@(private)
 path_contains :: proc(parent, child: string) -> bool {
     parent, child := parent, child
     for {
@@ -91,7 +94,7 @@ path_contains :: proc(parent, child: string) -> bool {
     }
 }
 
-@(private = "file")
+@(private)
 package_canonical :: proc(path: string, a: mem.Allocator) -> (string, os.Error) {
     full, err := os.get_absolute_path(path, a)
     if err != nil {
@@ -104,7 +107,7 @@ package_canonical :: proc(path: string, a: mem.Allocator) -> (string, os.Error) 
     }
 }
 
-@(private = "file")
+@(private)
 package_join :: proc(dir, child: string, a: mem.Allocator) -> (string, bool) {
     // Leave the root slash intact and avoid a duplicate separator.
     base := strings.trim_suffix(dir, "/")
@@ -143,7 +146,7 @@ package_relative :: proc(root, target: string, a: mem.Allocator) -> (string, boo
     return strings.trim_suffix(strings.to_string(sb), "/"), true
 }
 
-@(private = "file")
+@(private)
 package_parent :: proc(path: string) -> string {
     parent := path[:strings.last_index_byte(path, '/') + 1]
     return parent if parent == "/" || strings.has_suffix(parent, ":/") else strings.trim_suffix(parent, "/")
@@ -228,14 +231,14 @@ workspace_boundary :: proc(root, cwd, override: string, a: mem.Allocator) -> (st
 }
 
 @(private)
-discover_packages :: proc(c: ^Ctx, directory, override: string, a: mem.Allocator) {
+discover_packages :: proc(c: ^Ctx, directory: string, opts: Options, a: mem.Allocator) {
     cwd, cwd_err := package_canonical(".", a)
     root, valid := checked_directory(directory, cwd, a)
     if cwd_err != nil || !valid {
         diag(c, .E_IMPORT, package_span(c, directory), "package path has a missing, symlinked or unsafe directory component")
         return
     }
-    boundary, bounded := workspace_boundary(root, cwd, override, a)
+    boundary, bounded := workspace_boundary(root, cwd, opts.workspace_root, a)
     if !bounded {
         diag(c, .E_IMPORT, package_span(c, directory), "workspace marker or override is unsafe, unreadable or outside the entry's ancestors")
         return
@@ -258,11 +261,15 @@ discover_packages :: proc(c: ^Ctx, directory, override: string, a: mem.Allocator
     graph.visiting.allocator = a
     graph.ordered.allocator = a
     c.graph = graph
+    if !contract_load_policy(c, cwd, opts) {
+        c.m.rejected = true
+        return
+    }
     visit_package(c, root, info, nil)
 }
 
-@(private = "file")
-visit_package :: proc(c: ^Ctx, path: string, identity: os.File_Info, edge: ^ast.Import_Decl) -> ^Package_Node {
+@(private)
+visit_package :: proc(c: ^Ctx, path: string, identity: os.File_Info, edge: ^ast.Import_Decl, collection := "", logical := "", contract: ^Contract_Package = nil) -> ^Package_Node {
     g := c.graph
     if c.m.refused || c.m.rejected {
         return nil
@@ -302,7 +309,8 @@ visit_package :: proc(c: ^Ctx, path: string, identity: os.File_Info, edge: ^ast.
         c.m.refused = true
         return nil
     }
-    pkg.label = label
+    pkg.label = logical if collection != "" else label
+    pkg.collection, pkg.contract = collection, contract
     pkg.files.allocator = g.allocator
     pkg.by_name = make(map[string]^Entry, g.allocator)
     g.seen[path] = pkg
@@ -315,7 +323,14 @@ visit_package :: proc(c: ^Ctx, path: string, identity: os.File_Info, edge: ^ast.
         return nil
     }
     defer pop(&g.visiting)
-    read_package(c, pkg)
+    if pkg.contract != nil {
+        if !contract_read_stub(c, pkg) {
+            c.m.rejected = true
+            return nil
+        }
+    } else {
+        read_package(c, pkg)
+    }
     if c.m.refused || c.m.rejected {
         return nil
     }
@@ -423,6 +438,7 @@ read_package_file :: proc(c: ^Ctx, pkg: ^Package_Node, name: string) -> bool {
     if selected.choice != .Include {
         return !c.m.rejected && !c.m.refused
     }
+    if c.graph.policy.active && !contract_source_names(c, input) do return false
     parsed := parse_one(c, input, a)
     if parsed == nil || c.m.refused {
         return false
@@ -473,16 +489,12 @@ bind_package_import :: proc(c: ^Ctx, file: ^Package_File, imp: ^ast.Import_Decl)
         return false
     }
     if handled, ok := bind_stdlib_import(c, file, imp); handled do return ok
-    path, identity, ok := resolve_package_path(c, file.pkg.path, imp)
-    if !ok {
-        return false
-    }
-    target := visit_package(c, path, identity, imp)
+    target := contract_import(c, file.pkg, imp)
     if target == nil {
         return false
     }
     if binding == "" {
-        binding = target.name
+        binding = os.base(target.path) if target.collection != "" else target.name
     }
     if binding == "" || binding == "_" || binding in file.imports || binding in file.oracle_aliases || (binding == "spec" && file.spec) {
         diag_node(c, .E_IMPORT, imp, "duplicate or invalid binding '%s' for import %s", binding, literal)
@@ -495,8 +507,8 @@ bind_package_import :: proc(c: ^Ctx, file: ^Package_File, imp: ^ast.Import_Decl)
     return !c.m.refused
 }
 
-@(private = "file")
-resolve_package_path :: proc(c: ^Ctx, dir: string, imp: ^ast.Import_Decl) -> (string, os.File_Info, bool) {
+@(private)
+resolve_package_path :: proc(c: ^Ctx, dir, boundary, collection: string, imp: ^ast.Import_Decl) -> (string, os.File_Info, bool) {
     g := c.graph
     literal := imp.relpath.text
     if len(literal) < 3 || literal[0] != '"' || literal[len(literal) - 1] != '"' || literal[1] == '/' {
@@ -511,7 +523,7 @@ resolve_package_path :: proc(c: ^Ctx, dir: string, imp: ^ast.Import_Decl) -> (st
         switch part {
         case ".":
         case "..":
-            if path == g.boundary {
+            if path == boundary {
                 diag_node(c, .E_IMPORT, imp, "import %s escapes the workspace", literal)
                 return "", {}, false
             }
@@ -529,10 +541,11 @@ resolve_package_path :: proc(c: ^Ctx, dir: string, imp: ^ast.Import_Decl) -> (st
                 return "", {}, false
             }
         }
-        if !path_contains(g.boundary, path) {
+        if !path_contains(boundary, path) {
             diag_node(c, .E_IMPORT, imp, "import %s escapes the workspace", literal)
             return "", {}, false
         }
+        if !contract_relative_allowed(c, path, collection, imp) do return "", {}, false
         err: os.Error
         identity, err = os.lstat(path, g.allocator)
         if err != nil || identity.type != .Directory || identity.inode == 0 {

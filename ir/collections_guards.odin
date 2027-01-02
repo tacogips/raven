@@ -3,6 +3,7 @@ package ir
 @(private)
 collection_guard_fault :: proc(builtin: Builtin) -> Fault_Kind {
     switch builtin {
+    case .RequireContract: return .Contract_Precondition
     case .RequireTag:      return .Type_Assertion
     case .RequireCapacity: return .Capacity_Exceeded
     case .RequireIndex:    return .Index_OOB

@@ -25,6 +25,8 @@ Options :: struct {
     // file selection, local pure packages, arrays, slices and annotated loops.
     fragment:     Fragment,
     workspace_root: string,
+    allow_odin, contract_roots: []string,
+    contracts: string,
 }
 
 Source_File :: struct {
@@ -66,6 +68,8 @@ Entry :: struct {
     cvalue:     i128,
     aggregate:  ^Expr, // lifetime: folded literal owned by the module arena
     proc_index: int,
+    contract: ^Contract_Proc, // lifetime: the syntax arena owns the stub declaration
+    contract_slots: int,
     using_params: [dynamic]int,
     defaults:   [dynamic]^Expr, // lifetime: signature lowering keeps the expressions in the module arena
     thread:     bool,
@@ -84,6 +88,9 @@ Entry :: struct {
 }
 
 Fn :: struct {
+    contract_entry: ^Entry, // lifetime: the syntax arena owns the active entry
+    contract_next: int,
+    contract_blocked, contract_spec: bool,
     pi:         int,
     scopes:     [dynamic]map[string]int, // name -> local id, STATE_SLOT for the state parameter
     state_name: string,
@@ -172,7 +179,7 @@ load_path :: proc(path: string, opts := Options{}, backing := context.allocator)
     io_error := ""
     // Every step stops at the first refusal: a shorter list of names or files is not a smaller package.
     directory := os.is_directory(path)
-    if opts.workspace_root != "" && (!directory || opts.fragment != .Advanced) {
+    if (opts.workspace_root != "" || contract_policy_present(opts)) && (!directory || opts.fragment != .Advanced) {
         return load_inputs(nil, opts, backing, false, "")
     }
     if directory && opts.fragment == .Advanced {
@@ -302,10 +309,12 @@ load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator
     if operand_error != "" {
         diag(c, .E_IMPORT, Source_Span{start_line = 1, start_col = 1}, "%s", operand_error)
     } else if directory != "" {
-        discover_packages(c, directory, opts.workspace_root, ast_alloc)
+        discover_packages(c, directory, opts, ast_alloc)
         if !m.refused && !m.rejected {
             lower_graph(c)
         }
+    } else if contract_policy_present(opts) {
+        diag(c, .E_IMPORT, Source_Span{start_line = 1, start_col = 1}, "library policy requires an advanced directory operand")
     } else if opts.workspace_root != "" {
         diag(c, .E_IMPORT, Source_Span{start_line = 1, start_col = 1}, "--workspace-root requires an advanced directory operand")
     } else {
@@ -700,6 +709,9 @@ lower_entries :: proc(c: ^Ctx, entry_package: ^Package_Node = nil) {
         check_recursion(c)
     }
     lower_schedule(c)
+    if module_ok(m) && c.graph != nil {
+        contract_validate(c, entry_package)
+    }
     if module_ok(m) {
         for msg in validate_module(m) {
             diag(c, .E_INTERNAL, Source_Span{}, "%s", msg)
@@ -1867,6 +1879,7 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
             }
         }
     }
+    if ok do ok = contract_signature(c, e, &pd)
     pd.param_count = len(pd.locals)
 
     if len(e.defaults) != 0 && (pd.kind == .State_Update || has_mut_ptr(&pd) || has_slice_param(&pd)) {

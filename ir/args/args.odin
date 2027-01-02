@@ -13,6 +13,8 @@ Options :: struct {
  seed: u64,
  count: int,
  workspace_root: string,
+ allow_odin, contract_roots: [dynamic]string,
+ contracts: string,
 }
 
 // Parse owns its dynamic arrays; strings borrow argv. Diagnostics are allocated.
@@ -26,6 +28,16 @@ parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
   case "--fragment=advanced": o.advanced = true
   case "--fragment=core": o.advanced = false
   case "--check-invariants": o.invariants = true
+  case "--allow-odin", "--contract-root", "--contracts":
+   if i+1 >= len(argv) || argv[i+1] == "" || strings.has_prefix(argv[i+1], "-") {return o, fmt.aprintf("%s needs a value", a)}
+   i += 1
+   if a == "--contracts" {
+    if o.contracts != "" {return o, "repeated --contracts"}
+    o.contracts = argv[i]
+   } else {
+    dest := &o.allow_odin if a == "--allow-odin" else &o.contract_roots
+    if count, err := append(dest, argv[i]); err != nil || count != 1 {return o, "cannot retain library policy"}
+   }
   case "--quint-bound":
    if i+1 >= len(argv) {return o, "--quint-bound needs PROC=K"}
    i += 1
@@ -68,6 +80,7 @@ parse :: proc(cmd: string, argv: []string) -> (o: Options, diagnostic: string) {
    append(&o.paths, a)
   }
  }
+ if err := policy_error(o.advanced, o.allow_odin[:], o.contract_roots[:], o.contracts); err != "" {return o, err}
  if o.workspace_root != "" && !o.advanced {return o, "--workspace-root requires --fragment=advanced"}
  if o.native_prefix != "" || o.native_import != "" {
   if (cmd != "quint-vectors" && cmd != "lean-vectors") || o.native_prefix == "" || o.native_import == "" {return o, "--native PREFIX and --native-import PATH require a vector command and both options"}

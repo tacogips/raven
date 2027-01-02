@@ -15,8 +15,15 @@ odin_named_type :: proc(m: ^Module, name: string) -> string {
 // root package as the worker, using the relative path supplied by the caller.
 @(private)
 native_local_path :: proc(base, dependency: string) -> (string, bool) {
+    collection := ""
+    relative_base := base
+    if strings.contains(base, ":") {
+        valid: bool
+        collection, relative_base, valid = contract_path_parts(base)
+        if !valid do return "", false
+    }
     parts: [dynamic]string
-    for path in ([2]string{base, dependency}) {
+    for path in ([2]string{relative_base, dependency}) {
         if path == "" {
             if len(parts) == 0 && base == "" {
                 return "", false
@@ -45,8 +52,11 @@ native_local_path :: proc(base, dependency: string) -> (string, bool) {
             rest = tail
         }
     }
+    if collection != "" && len(parts) > 0 && parts[0] == ".." do return "", false
     if len(parts) == 0 {
-        return ".", true
+        if collection == "" do return ".", true
+        label, err := strings.concatenate({collection, ":."})
+        return label, err == nil
     }
     length := len(parts) - 1
     for part in parts {
@@ -56,11 +66,18 @@ native_local_path :: proc(base, dependency: string) -> (string, bool) {
         length += len(part)
     }
     joined, err := strings.join(parts[:], "/")
+    if err != nil do return "", false
+    if collection != "" {
+        joined, err = strings.concatenate({collection, ":", joined})
+    }
     return joined, err == nil
 }
 
 @(private)
 native_register_type :: proc(n: ^Vec_Native, m: ^Module, t: Type) -> bool {
+    if origin, found := m.origins[t.nominal]; found {
+        if !origin.visible || (origin.index > 0 && !native_register_import(n, origin)) do return false
+    }
     #partial switch t.kind {
     case .Array, .Slice:
         return native_register_type(n, m, t.elem^)
@@ -91,7 +108,10 @@ native_register_import :: proc(n: ^Vec_Native, origin: Package_Origin) -> bool {
             return true
         }
     }
-    path, ok := native_local_path(n.import_path, origin.directory)
+    path, ok := origin.directory, true
+    if !strings.contains(path, ":") {
+        path, ok = native_local_path(n.import_path, path)
+    }
     if !ok {
         return false
     }
