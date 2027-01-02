@@ -12,6 +12,9 @@ Cleanup_Scope :: struct {
 @(private)
 lower_defer :: proc(c: ^Ctx, n: ^ast.Defer_Stmt, sp: Source_Span) {
     c.m.procs[c.fn.pi].has_cleanup = true
+    was_deferred := c.fn.pointer.deferred
+    c.fn.pointer.deferred = true
+    defer c.fn.pointer.deferred = was_deferred
     body: [dynamic]^Stmt
     if block, ok := n.stmt.derived_stmt.(^ast.Block_Stmt); ok {
         for s in block.stmts {
@@ -37,6 +40,7 @@ lower_cleanup_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
             return
         }
     case ^ast.Expr_Stmt:
+        if ptr_active(c) && ptr_release(c, n.expr, out, sp) { return }
         if lower_mem_call(c, n.expr, out, sp) {
             return
         }

@@ -382,6 +382,9 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         if c.advanced && hint.kind == .Bool && hint.nominal != "" && (n.name == "true" || n.name == "false") {
             return new_expr(c, sp, hint, Bool_Lit{n.name == "true"})
         }
+        if ptr_active(c) && n.name == "nil" && ptr_pointee(c, hint).kind != .Invalid {
+            return ptr_handle(c, sp, hint, -1)
+        }
         return lower_ident(c, n, sp)
     case ^ast.Basic_Lit:
         #partial switch n.tok.kind {
@@ -420,6 +423,10 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
     case ^ast.Selector_Expr:
         return lower_selector(c, n, sp)
     case ^ast.Deref_Expr:
+        if ptr_active(c) && ptr_pointee(c, ptr_expr_type(c, n.expr)).kind != .Invalid {
+            h := lower_expr(c, n.expr, {})
+            return h if is_invalid(h) else ptr_read(c, h, sp)
+        }
         if is_state_ident(c, n.expr) {
             return state_expr(c, sp)
         }
@@ -449,10 +456,22 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         }
         return enum_member(c, hint, n.field.name, sp)
     case ^ast.Call_Expr:
+        if init := ptr_new(c, x, sp); init != nil { return init }
+        if ptr_active(c) {
+            out := c.fn.pointer.out if c.fn.pointer.top == x else nil
+            if result := ptr_call_expr(c, x, out, false); result != nil { return result }
+        }
+        if ptr_active(c) {
+            before := c.fn.pointer.effects
+            value := lower_call(c, n, hint, sp)
+            if ptr_reject_prelude(c, before, sp) { return invalid_expr(c, sp) }
+            return value
+        }
         return lower_call(c, n, hint, sp)
     case ^ast.Type_Cast:
         if n.tok.kind != .Cast {
-            diag(c, .E_UNSUPPORTED_SYNTAX, sp, "`%s` is not supported", n.tok.text)
+            code := Diag_Code.E_RAW_POINTER if ptr_active(c) else Diag_Code.E_UNSUPPORTED_SYNTAX
+            diag(c, code, sp, "`%s` is not supported", n.tok.text)
             return invalid_expr(c, sp)
         }
         t, ok := resolve_type(c, n.type, .Local)
@@ -461,6 +480,12 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         }
         return lower_cast(c, t, n.expr, sp)
     case ^ast.Comp_Lit:
+        if ptr_active(c) {
+            before := c.fn.pointer.effects
+            value := lower_comp_lit(c, n, hint, sp)
+            if ptr_reject_prelude(c, before, sp) { return invalid_expr(c, sp) }
+            return value
+        }
         return lower_comp_lit(c, n, hint, sp)
     case ^ast.Implicit:
         if n.tok.kind == .Context {
@@ -472,12 +497,22 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         diag(c, .E_PROC_VALUE, sp, "procedure literals are not supported")
     case ^ast.Index_Expr:
         if c.advanced {
+            if ptr_active(c) {
+                before := c.fn.pointer.effects
+                value := lower_index(c, n, sp)
+                if ptr_reject_prelude(c, before, sp) { return invalid_expr(c, sp) }
+                return value
+            }
             return lower_index(c, n, sp)
         }
         diag(c, .E_ARRAY, sp, "indexing is not supported")
     case ^ast.Matrix_Index_Expr:
         diag(c, .E_ARRAY, sp, "indexing is not supported")
     case ^ast.Slice_Expr:
+        if ptr_active(c) {
+            diag(c, .E_BORROW_ESCAPE, sp, "shared pointer bodies cannot create slice borrows")
+            return invalid_expr(c, sp)
+        }
         if c.advanced {
             return lower_slice_expr(c, n, sp)
         }
@@ -654,6 +689,10 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
     if is_invalid(base) {
         return base
     }
+    if ptr_active(c) && ptr_pointee(c, base.type).kind != .Invalid {
+        base = ptr_read(c, base, sp)
+        if is_invalid(base) { return base }
+    }
     if base.type.kind != .Struct || collection_layout(c, base.type).kind == .Union {
         diag(c, .E_TYPE_MISMATCH, sp, "%s has no fields", type_string(base.type))
         return invalid_expr(c, sp)
@@ -671,6 +710,7 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
 }
 
 lower_unary :: proc(c: ^Ctx, n: ^ast.Unary_Expr, hint: Type, sp: Source_Span) -> ^Expr {
+    if n.op.kind == .And && ptr_active(c) { return ptr_address(c, n.expr, sp) }
     #partial switch n.op.kind {
     case .And:
         diag(c, .E_ADDRESS_OF, sp, "taking an address (&) is not supported")
@@ -757,6 +797,25 @@ lower_binary :: proc(c: ^Ctx, n: ^ast.Binary_Expr, hint: Type, sp: Source_Span) 
     case .Add, .Sub, .Mul, .Div, .Rem, .Bit_And, .Bit_Or, .Bit_Xor, .Bit_And_Not, .Shl, .Shr:
     }
     l, r: ^Expr
+    if ptr_active(c) {
+        before := c.fn.pointer.effects
+        reverse := (is_implicit_dep(n.left) || ptr_nil_syntax(n.left)) && !is_implicit_dep(n.right) && !ptr_nil_syntax(n.right)
+        first := n.right if reverse else n.left
+        second := n.left if reverse else n.right
+        a := lower_expr(c, first, h)
+        middle := c.fn.pointer.effects
+        b := lower_expr(c, second, Type{} if op == .Shl || op == .Shr else typed_or(a.type, h))
+        after := c.fn.pointer.effects
+        if is_invalid(a) || is_invalid(b) { return invalid_expr(c, sp) }
+        if before != after && (op == .And || op == .Or ||
+           before != middle && (middle != after || !ptr_total(b)) ||
+           middle != after && !ptr_total(a)) {
+            diag(c, .E_UNSUPPORTED_SYNTAX, sp, "guarded pointer operands need an unambiguous evaluation order")
+            return invalid_expr(c, sp)
+        }
+        if reverse { return build_binary(c, op, b, a, sp, hint) }
+        return build_binary(c, op, a, b, sp, hint)
+    }
     if op == .Shl || op == .Shr {
         l = lower_expr(c, n.left, h)
         r = lower_expr(c, n.right, Type{})
@@ -835,6 +894,9 @@ build_binary :: proc(c: ^Ctx, op: Binary_Op, l_in, r_in: ^Expr, sp: Source_Span,
     l, r := l_in, r_in
     if is_invalid(l) || is_invalid(r) {
         return invalid_expr(c, sp)
+    }
+    if ptr_active(c) && (ptr_pointee(c, l.type).kind != .Invalid || ptr_pointee(c, r.type).kind != .Invalid) {
+        return ptr_compare(c, op, l, r, sp)
     }
     if op == .Shl || op == .Shr {
         return build_shift(c, op, l, r, sp, hint)
@@ -1036,6 +1098,10 @@ lower_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, hint: Type, sp: Source_Span) -> 
         return invalid_expr(c, sp)
     }
     name := intern(c, id.name)
+    if ptr_active(c) && (name == "rawptr" || name == "uintptr") {
+        diag(c, .E_RAW_POINTER, sp, "raw address conversions are unsupported")
+        return invalid_expr(c, sp)
+    }
     if c.subst != nil {
         // `T(x)` where T is bound to an integer type
         if item, found := subst_find(c.subst, name); found && item.bound && item.arg.is_type {
@@ -1154,6 +1220,10 @@ record_callee :: proc(c: ^Ctx, name: string, sp: Source_Span) {
 }
 
 lower_pure_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, sp: Source_Span, unpack: bool) -> ^Expr {
+    if entry.ptr_helper {
+        diag(c, .E_BORROW_ESCAPE, sp, "a shared pointer helper requires a shared pointer root")
+        return invalid_expr(c, sp)
+    }
     if entry.failed || entry.proc_index < 0 {
         return invalid_expr(c, sp)
     }
@@ -1355,6 +1425,8 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     }
     fn.collection_owners.allocator = context.temp_allocator
     fn.pi = e.proc_index
+    fn.pointer.active = e.ptr_shared
+    fn.pointer.releases.allocator = context.temp_allocator
     fn.mode = pd.mode
     fn.state_name = pd.state_name
     c.fn = fn
@@ -1407,7 +1479,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
     lower_stmts(c, stmts, &out)
     collection_scope_exit(c, 1)
     finish_scope(c, &out)
-    pd.body = out[:]
+    pd.body = ptr_finish_root(c, out) if fn.pointer.active && !c.m.refused else out[:]
     // after another error in the body a statement may be missing; do not pile on
     if pd.has_result && len(c.m.diags) == errors_before && c.suppressed == suppressed_before && !stmts_always_return(pd.body) {
         diag_node(c, .E_MISSING_RETURN, e.vd.names[0], "procedure '%s' does not return a value on every path", pd.name)
@@ -1519,6 +1591,18 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
         return
     }
     sp := node_span(c, s)
+    if ptr_active(c) {
+        #partial switch _ in s.derived_stmt {
+        case ^ast.For_Stmt, ^ast.Range_Stmt, ^ast.Switch_Stmt, ^ast.Type_Switch_Stmt:
+            diag(c, .E_UNSUPPORTED_SYNTAX, sp, "shared pointer bodies require straight-line statements and if arms")
+            return
+        case ^ast.Return_Stmt, ^ast.Defer_Stmt:
+            if c.fn.pointer.depth != 0 {
+                diag(c, .E_UNSUPPORTED_SYNTAX, sp, "shared helpers allow one terminal return and no defer")
+                return
+            }
+        }
+    }
     switch n in s.derived_stmt {
     case ^ast.Empty_Stmt:
     case ^ast.Value_Decl:
@@ -1532,6 +1616,7 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Return_Stmt:
         lower_return(c, n, out, sp)
     case ^ast.Expr_Stmt:
+        if ptr_active(c) && (ptr_release(c, n.expr, out, sp) || ptr_call_expr(c, n.expr, out, true) != nil) { return }
         if _, handled := collection_mutation(c, n.expr, out, false); handled {
             return
         }
@@ -1640,7 +1725,7 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "declare one local per statement")
         return
     }
-    if lower_borrow_decl(c, n, out, sp) {
+    if !ptr_active(c) && lower_borrow_decl(c, n, out, sp) {
         return
     }
     id, is_id := n.names[0].derived_expr.(^ast.Ident)
@@ -1649,7 +1734,7 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         return
     }
     name := intern(c, id.name)
-    if lower_mem_decl(c, n, name, out, sp) {
+    if !ptr_active(c) && lower_mem_decl(c, n, name, out, sp) {
         return
     }
     decl_t := Type{}
@@ -1714,7 +1799,9 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         return
     }
     init: ^Expr
-    if c.advanced {
+    if ptr_active(c) {
+        init = ptr_operand(c, n.values[0], decl_t, out, true)
+    } else if c.advanced {
         if place, matched, ok := mem_access(c, n.values[0], out); matched {
             init = place_read(c, place, sp) if ok else invalid_expr(c, sp)
         }
@@ -1912,13 +1999,14 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
 
 lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
     if len(n.lhs) != 1 || len(n.rhs) != 1 {
-        if c.advanced {
+        if c.advanced && !ptr_active(c) {
             lower_tuple_assign(c, n, out, sp)
             return
         }
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "tuple assignment is not supported")
         return
     }
+    if ptr_active(c) && ptr_write(c, n, out, sp) { return }
     if collection_index_assign(c, n, out, sp) {
         return
     }
@@ -1930,6 +2018,12 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         return
     }
     if id, is_id := n.lhs[0].derived_expr.(^ast.Ident); is_id && id.name == "_" {
+        if ptr_active(c) && n.op.kind == .Eq {
+            if ptr_call_expr(c, n.rhs[0], out, true) != nil { return }
+            v := ptr_operand(c, n.rhs[0], {}, out, false)
+            if !is_invalid(v) && !is_untyped(v) { _ = hidden_value(c, out, sp, v) }
+            return
+        }
         if ce, entry, isup := update_call_of(c, n.rhs[0]); c.advanced && isup && n.op.kind == .Eq {
             if !c.m.procs[entry.proc_index].has_result {
                 diag(c, .E_TYPE_MISMATCH, sp, "'%s' has no result to discard", c.m.procs[entry.proc_index].name)
@@ -1969,7 +2063,13 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         }
         prelude: [dynamic]^Stmt
         rhs: ^Expr
-        if c.advanced {
+        if ptr_active(c) {
+            if !place_fields_only(place) {
+                diag(c, .E_UNSUPPORTED_SYNTAX, sp, "indexed writes cannot be mixed with shared pointers")
+                return
+            }
+            rhs = ptr_operand(c, n.rhs[0], place.type, &prelude, true)
+        } else if c.advanced {
             if src_place, matched, mem_ok := mem_access(c, n.rhs[0], &prelude); matched {
                 rhs = place_read(c, src_place, node_span(c, n.rhs[0])) if mem_ok else invalid_expr(c, node_span(c, n.rhs[0]))
             }
@@ -2012,7 +2112,7 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
     if op == .Shl || op == .Shr {
         rhs_hint = Type{}
     }
-    r := lower_expr(c, n.rhs[0], rhs_hint)
+    r := ptr_operand(c, n.rhs[0], rhs_hint, out, false) if ptr_active(c) && place_fields_only(place) else lower_expr(c, n.rhs[0], rhs_hint)
     // Odin evaluates the operand first and loads the element afterwards: a call in it may write the element (through
     // a slice), so the operand is bound before the element is read
     if !is_invalid(r) && !place_fields_only(place) {
@@ -2103,7 +2203,9 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         return
     }
     ret_val: ^Expr
-    if c.advanced {
+    if ptr_active(c) {
+        ret_val = ptr_operand(c, n.results[0], pd.result, out, true)
+    } else if c.advanced {
         if place, matched, ok := mem_access(c, n.results[0], out); matched {
             ret_val = place_read(c, place, node_span(c, n.results[0])) if ok else invalid_expr(c, node_span(c, n.results[0]))
         }

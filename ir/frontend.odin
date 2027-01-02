@@ -67,6 +67,10 @@ Entry :: struct {
     using_params: [dynamic]int,
     defaults:   [dynamic]^Expr, // lifetime: signature lowering keeps the expressions in the module arena
     thread:     bool,
+    ptr_shared: bool,
+    ptr_helper: bool,
+    // lifetime: the frontend scratch arena owns the expanded signature.
+    ptr_signature: ^Proc_Decl,
     checked:    Maybe(bool), // proc attribute: true raven_checked, false raven_wrap
     // stage 12
     gparams:    []Gparam, // Generic_Struct / Generic_Proc: compile-time parameters in declaration order
@@ -94,6 +98,7 @@ Fn :: struct {
     cleanup:    [dynamic]Cleanup_Scope,
     owners: [8]Mem_Owner,
     owner_count: int,
+    pointer: Ptr_Frame,
 }
 
 STATE_SLOT :: -1
@@ -129,6 +134,7 @@ Ctx :: struct {
     collections: [dynamic]Collection_Layout,
     collection_sequence: int,
     collection_slice_capacity: int,
+    ptr_layouts: [dynamic]Ptr_Layout,
     refused:     Expr, // the Invalid expression handed out when an expression cannot be allocated
 }
 
@@ -270,6 +276,7 @@ load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator
     c.advanced = opts.fragment == .Advanced
     c.target = {ODIN_OS_STRING, ODIN_ARCH_STRING}
     c.collections.allocator = ast_alloc
+    c.ptr_layouts.allocator = ast_alloc
     c.by_name = make(map[string]^Entry, ast_alloc)
     c.entries.allocator = ast_alloc
     c.interned = make(map[string]string, ast_alloc)
@@ -560,9 +567,9 @@ lower_entries :: proc(c: ^Ctx) {
     if c.advanced {
         // Procedure and struct instances are appended while other bodies are being lowered; code holds pointers
         // into these arrays, so their storage must never move (instantiate_* fails closed at the capacity).
-        if len(c.entries) > max(int) - MAX_MONO_INSTANCES - COLLECTION_EXTRA_LAYOUTS ||
+        if len(c.entries) > (max(int) - MAX_MONO_INSTANCES - COLLECTION_EXTRA_LAYOUTS - 9) / 2 ||
            reserve(&c.m.procs, len(c.entries) + MAX_MONO_INSTANCES) != nil ||
-           reserve(&c.m.structs, len(c.entries) + MAX_MONO_INSTANCES + COLLECTION_EXTRA_LAYOUTS) != nil {
+           reserve(&c.m.structs, 2 * len(c.entries) + MAX_MONO_INSTANCES + COLLECTION_EXTRA_LAYOUTS + 9) != nil {
             c.m.rejected = true
             return // without the reserved storage the held pointers would move
         }
@@ -575,6 +582,9 @@ lower_entries :: proc(c: ^Ctx) {
             resolve_entry(c, e)
         }
     }
+    if c.advanced {
+        ptr_classify(c)
+    }
     // procedure signatures, then bodies
     for e in c.entries {
         if e.kind == .Proc && !m.refused {
@@ -586,7 +596,7 @@ lower_entries :: proc(c: ^Ctx) {
         return
     }
     for e in c.entries {
-        if e.kind == .Proc && !e.failed && !m.refused {
+        if e.kind == .Proc && !e.ptr_helper && !e.failed && !m.refused {
             lower_proc_body(c, e)
         }
     }
@@ -599,6 +609,7 @@ lower_entries :: proc(c: ^Ctx) {
         if m.refused {
             return
         }
+        ptr_validate_layouts(c)
         check_uninstantiated(c)
         check_recursion_advanced(c)
         if module_ok(m) {
@@ -960,6 +971,13 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
         }
         return resolve_named_type(c, entry, x, name, where_)
     case ^ast.Pointer_Type:
+        if c.advanced && !c.m.linked && c.subst == nil && n.tag == nil &&
+           (where_ == .Field || ((where_ == .Local || where_ == .Decl) && c.fn != nil && c.fn.pointer.active)) {
+            elem, valid := ptr_type_syntax(c, n.elem)
+            if !valid { return {}, false }
+            handle := ptr_handle_type(c, elem, node_span(c, x))
+            return handle, handle.kind != .Invalid
+        }
         switch where_ {
         case .Field:  diag_node(c, .E_POINTER_FIELD, x, "pointer-typed struct fields are not supported")
         case .Result:
@@ -1635,6 +1653,17 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
                     ok = false
                     continue
                 }
+                if is_ptr && e.ptr_helper {
+                    pointer := f.type.derived_expr.(^ast.Pointer_Type)
+                    elem, valid := ptr_type_syntax(c, pointer.elem)
+                    if !valid || pointer.tag != nil {
+                        ok = false
+                        continue
+                    }
+                    handle := ptr_handle_type(c, elem, node_span(c, pointer))
+                    ok &= ptr_add_helper_param(c, &pd, pname, handle, nm)
+                    continue
+                }
                 if is_ptr && c.advanced {
                     pointer := ast.unparen_expr(f.type).derived_expr.(^ast.Pointer_Type)
                     elem_t, eok := resolve_pointee(c, pointer.elem)
@@ -1650,6 +1679,11 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
                     }
                     if dup || (state_found && pname == pd.state_name) {
                         diag_node(c, .E_DUPLICATE_DECL, nm, "duplicate parameter '%s'", pname)
+                        ok = false
+                        continue
+                    }
+                    if ptr_contains(c, elem_t) || (e.ptr_shared && (len(pd.locals) != 0 || state_found || elem_t.kind != .Struct)) {
+                        diag_node(c, .E_BORROW_ESCAPE, f.type, "shared pointer storage cannot cross a root signature")
                         ok = false
                         continue
                     }
@@ -1710,6 +1744,11 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
                     ok = false
                     continue
                 }
+                if c.advanced && (ptr_contains(c, pt_) || (e.ptr_helper && (pt_.kind != .Bool && pt_.kind != .Int || by_ptr))) {
+                    diag_node(c, .E_BORROW_ESCAPE, f.type, "the parameter type cannot cross this pointer boundary")
+                    ok = false
+                    continue
+                }
                 idx := len(pd.locals)
                 if using_param {
                     if pt_.kind != .Struct || pname == "_" {
@@ -1739,6 +1778,10 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
     }
     if ok && pt.results != nil && c.advanced {
         ok = resolve_results(c, &pd, pt.results)
+        if ok && pd.has_result && (ptr_contains(c, pd.result) || (e.ptr_helper && pd.result.kind != .Bool && pd.result.kind != .Int)) {
+            diag_node(c, .E_BORROW_ESCAPE, pt.results, "the result type cannot cross this pointer boundary")
+            ok = false
+        }
     } else if ok && pt.results != nil {
         rl := pt.results.list
         if len(rl) != 1 || len(rl[0].names) != 0 {
@@ -1747,6 +1790,9 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
         } else {
             rt, rok := resolve_type(c, rl[0].type, .Result)
             if !rok {
+                ok = false
+            } else if c.advanced && (ptr_contains(c, rt) || (e.ptr_helper && rt.kind != .Bool && rt.kind != .Int)) {
+                diag_node(c, .E_BORROW_ESCAPE, rl[0].type, "the result type cannot cross this pointer boundary")
                 ok = false
             } else {
                 pd.has_result = true
@@ -1757,6 +1803,17 @@ resolve_signature :: proc(c: ^Ctx, e: ^Entry) {
 
     pd.valid = ok
     e.failed = !ok
+    if e.ptr_helper {
+        e.proc_index = -1
+        signature, err := new(Proc_Decl, context.temp_allocator)
+        if err != nil {
+            c.m.refused = true
+            return
+        }
+        signature^ = pd
+        e.ptr_signature = signature
+        return
+    }
     e.proc_index = len(c.m.procs)
     if _, err := append(&c.m.procs, pd); err != nil {
         // no procedure to lower or call: fail the entry instead of naming a missing one

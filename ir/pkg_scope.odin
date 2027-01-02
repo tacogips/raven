@@ -30,7 +30,8 @@ restore_package_scope :: proc(c: ^Ctx, prior: Package_Scope) {
 
 @(private)
 graph_reserved :: proc(c: ^Ctx, name: string) -> bool {
-    return is_reserved_name(name) || (c.m.linked && strings.has_prefix(name, "RvnDep"))
+    return is_reserved_name(name) || (c.m.linked && strings.has_prefix(name, "RvnDep")) ||
+           (c.advanced && strings.has_prefix(name, PTR_PREFIX))
 }
 
 @(private)

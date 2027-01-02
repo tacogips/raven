@@ -457,6 +457,10 @@ emit_update_call :: proc(c: ^Ctx, ce: ^ast.Call_Expr, entry: ^Entry, prep: Call_
     pd := &c.m.procs[entry.proc_index]
     record_callee(c, pd.name, sp)
     if prep.use_borrow {
+        if ptr_active(c) {
+            diag(c, .E_BORROW_ESCAPE, sp, "shared pointer bodies cannot use exclusive writeback calls")
+            return false
+        }
         return push_stmt(c, out, sp, Borrow_Call{pd.name, prep.bargs, prep.has_state, prep.state, prep.state_span, dest})
     }
     return push_stmt(c, out, sp, Update_Call{pd.name, prep.args, dest})

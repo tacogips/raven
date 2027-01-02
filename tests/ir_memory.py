@@ -52,9 +52,7 @@ SUCCESS = {
     "empty": "R:0",
 }
 REFUSALS = {
-    "copy": ("E_BORROW_ESCAPE", "p := new(u32); q := p; free(q)"),
-    "rebind": ("E_BORROW_ESCAPE", "p := new(u32); p = nil"),
-    "raw_pointer": ("E_UNKNOWN_CALL", "p := new(u32); q := rawptr(p); _ = q"),
+    "raw_pointer": ("E_RAW_POINTER", "p := new(u32); q := rawptr(p); _ = q"),
     "arithmetic": ("Cannot convert untyped value", "p := new(u32); q := p + 1; _ = q"),
     "reslice": ("E_BORROW_ESCAPE", "p := make([]u32, 1); q := p[:]; _ = q"),
     "allocator": ("E_HEAP_ALLOC", "p := new(u32, context.allocator); free(p)"),
@@ -68,11 +66,7 @@ REFUSALS = {
 }
 
 TOP_LEVEL_REFUSALS = {
-    "owned_argument": ("E_TYPE_MISMATCH", "read :: proc(p: ^u32) -> u32 { return p^ }\n"
-                       "f :: proc() -> u32 { p := new(u32); defer free(p); return read(p) }"),
     "escaped_return": ("E_BORROW_ESCAPE", "f :: proc() -> ^u32 { p := new(u32); return p }"),
-    "owned_field": ("E_POINTER_FIELD", "Box :: struct { pointer: ^u32 }\n"
-                    "f :: proc() { p := new(u32); b := Box{p}; free(p) }"),
     "capture": ("Undeclared name: p", "f :: proc() { p := new(u32); c := proc() -> u32 { return p^ }; free(p) }"),
     "foreign_allocator": ("E_FOREIGN", 'foreign import libc "system:c"\n'
                           "foreign libc { alloc :: proc(n: u32) -> rawptr --- }"),
@@ -145,6 +139,22 @@ def refusal_checks(directory):
         _, result = run(directory, name, [IR, "check", ADV, source], codes=(1,))
         expected = f"[{diagnostic}]" if diagnostic.startswith("E_") else diagnostic
         require(expected in result, f"{name}: expected {diagnostic}, got {result}")
+    accepted = {
+        "copy": "f :: proc() { p := new(u32); q := p; free(q) }",
+        "rebind": "f :: proc() { p := new(u32); p = nil }",
+        "owned_argument": "read :: proc(p: ^u32) -> u32 { return p^ }\n"
+                          "f :: proc() -> u32 { p := new(u32); defer free(p); return read(p) }",
+        "owned_field": "Box :: struct { pointer: ^u32 }\n"
+                       "f :: proc() { p := new(u32); b := Box{p}; free(b.pointer) }",
+    }
+    for name, declarations in accepted.items():
+        source = cases / f"{name}.odin"
+        source.write_text(f"package shared\n{declarations}\n")
+        run(directory, name, [IR, "check", ADV, source])
+    output = cases / "rebind_vectors.qnt"
+    run(directory, "rebind-leak", [IR, "quint-vectors", ADV, cases / "rebind.odin",
+                                  "--count", "1", "--seed", "17", "-o", output])
+    require('.fault == "Memory_Leak"' in output.read_text(), "rebind lost a live allocation")
     for name, diagnostic in (("effects_alloc", "E_HEAP_ALLOC"), ("effects_defer_using_context", "E_DEFER")):
         source = ROOT / "tests/ir_corpus/invalid" / f"{name}.odin"
         _, result = run(directory, name, [IR, "check", "--fragment=core", source], codes=(1,))

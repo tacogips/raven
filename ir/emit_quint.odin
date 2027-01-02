@@ -67,6 +67,7 @@ Q :: struct {
     // current procedure
     p:        ^Proc_Decl,
     frame:    string,
+    frame_type: string,
     may_done: bool, // the incoming frame may already be done
     exits:    bool, // the statement being translated may set done
     pnames:   map[int]string, // parameter local id -> Quint name
@@ -293,6 +294,34 @@ w :: proc(q: ^Q, format: string, args: ..any) {
     }
     fmt.sbprintf(&q.b, format, ..args)
     strings.write_byte(&q.b, '\n')
+}
+
+// Shared pointer procedures introduce many guarded temporary bindings.
+// Annotate each statement frame with its closed record type so Quint need
+// not infer a new open record row through the whole transaction prefix.
+@(private = "file")
+frame_binding :: proc(q: ^Q, name: string) -> string {
+    if q.frame_type == "" { return name }
+    return fmt.aprintf("%s: %s", name, q.frame_type)
+}
+
+@(private = "file")
+frame_fields :: proc(q: ^Q) -> string {
+    p := q.p // lifetime: module owns the procedure throughout emission
+    fields: [dynamic]string
+    if p.kind == .State_Update {
+        append(&fields, fmt.aprintf("st: %s", q.qtype[p.state_type]))
+    }
+    append(&fields, "done: bool", "fault: str" if q.adv else "fault: bool")
+    if p.has_result {
+        append(&fields, fmt.aprintf("ret: %s", qtype_of(q, p.result)))
+    }
+    for local in p.locals {
+        if local.id >= p.param_count || local.id in q.frame_params {
+            append(&fields, fmt.aprintf("l%d_%s: %s", local.id, local.name, qtype_of(q, local.type)))
+        }
+    }
+    return strings.join(fields[:], ", ")
 }
 
 @(private = "file")
@@ -1141,7 +1170,7 @@ stmt :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
     out := ""
     if guard {
         out = fresh(q, "f")
-        w(q, "val %s = if (%s) %s else {{", out, stopped(q, fin), fin)
+        w(q, "val %s = if (%s) %s else {{", frame_binding(q, out), stopped(q, fin), fin)
         q.indent += 1
     }
     q.may_done = false
@@ -1195,9 +1224,9 @@ assign_to :: proc(q: ^Q, target: Place, rp: Rplace, r: Ev, span: Source_Span) ->
     nf := fmt.aprintf("{{ ...%s, %s: %s }}", cur, rp.field, upd)
     if f != "" {
         q.exits = true
-        w(q, "val %s = %s", out, fault_ite(q, f, cur, nf))
+        w(q, "val %s = %s", frame_binding(q, out), fault_ite(q, f, cur, nf))
     } else {
-        w(q, "val %s = %s", out, nf)
+        w(q, "val %s = %s", frame_binding(q, out), nf)
     }
     return out
 }
@@ -1214,9 +1243,9 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         field := fmt.aprintf("l%d_%s", n.local, q.p.locals[n.local].name)
         if r.f != "" {
             q.exits = true
-            w(q, "val %s = %s", out, fault_ite(q, r.f, cur, fmt.aprintf("{{ ...%s, %s: %s }}", cur, field, r.v)))
+            w(q, "val %s = %s", frame_binding(q, out), fault_ite(q, r.f, cur, fmt.aprintf("{{ ...%s, %s: %s }}", cur, field, r.v)))
         } else {
-            w(q, "val %s = {{ ...%s, %s: %s }}", out, cur, field, r.v)
+            w(q, "val %s = {{ ...%s, %s: %s }}", frame_binding(q, out), cur, field, r.v)
         }
         return out
     case Assign:
@@ -1243,7 +1272,7 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
             }
             head = fmt.aprintf("if (%s) %s else ", fany(q, cf), fault_frame_of(q, cur, cf))
         }
-        w(q, "val %s = %sif (%s) {{", out, head, c.v)
+        w(q, "val %s = %sif (%s) {{", frame_binding(q, out), head, c.v)
         q.indent += 1
         before := q.exits
         q.exits = false
@@ -1338,15 +1367,15 @@ stmt_body :: proc(q: ^Q, s: ^Stmt, fin: string) -> string {
         out := fresh(q, "f")
         q.exits = true
         if n.value == nil {
-            w(q, "val %s = {{ ...%s, done: true }}", out, q.frame)
+            w(q, "val %s = {{ ...%s, done: true }}", frame_binding(q, out), q.frame)
             return out
         }
         r := expr(q, n.value)
         cur := q.frame
         if r.f != "" {
-            w(q, "val %s = %s", out, fault_ite(q, r.f, cur, fmt.aprintf("{{ ...%s, ret: %s, done: true }}", cur, r.v)))
+            w(q, "val %s = %s", frame_binding(q, out), fault_ite(q, r.f, cur, fmt.aprintf("{{ ...%s, ret: %s, done: true }}", cur, r.v)))
         } else {
-            w(q, "val %s = {{ ...%s, ret: %s, done: true }}", out, cur, r.v)
+            w(q, "val %s = {{ ...%s, ret: %s, done: true }}", frame_binding(q, out), cur, r.v)
         }
         return out
     case Update_Call:
@@ -1639,12 +1668,73 @@ scan_proc :: proc(q: ^Q, p: ^Proc_Decl) -> (params: map[int]bool, has_loop: bool
     return params, sc.has_loop
 }
 
+// Bound the nesting of the generated Quint let expressions. The Rust
+// evaluator decodes each definition separately. Typed boundaries keep a
+// large pointer transaction within its JSON recursion limit. A step returns
+// the complete frame, including any first fault or early return.
+@(private = "file")
+pointer_steps :: proc(q: ^Q, start: string, helpers: ^strings.Builder) -> string {
+    if q.frame_type == "" || len(q.p.body) <= 8 {
+        return stmts(q, q.p.body, start)
+    }
+    input := "rvn_frame_input"
+    for {
+        collision := false
+        for _, name in q.pnames { collision ||= input == name }
+        if !collision { break }
+        input = strings.concatenate({"rvn_", input})
+    }
+    parameters, values: [dynamic]string
+    append(&parameters, fmt.aprintf("%s: %s", input, q.frame_type))
+    for i in 0 ..< q.p.param_count {
+        if i not_in q.frame_params {
+            name := q.pnames[i]
+            append(&parameters, fmt.aprintf("%s: %s", name, qtype_of(q, q.p.locals[i].type)))
+            append(&values, name)
+        }
+    }
+    call_args := ""
+    if len(values) != 0 { call_args = strings.concatenate({", ", strings.join(values[:], ", ")}) }
+    current := start
+    for begin := 0; begin < len(q.p.body); begin += 8 {
+        name := fmt.aprintf("rvn_step_%s_%d", q.qproc[q.p.name], begin / 8)
+        for (name in q.taken) { name = strings.concatenate({"rvn_", name}) }
+        claim(q, name, "shared pointer transaction step", q.p.span)
+        body := q.b
+        q.b = helpers^
+        q.indent = 1
+        w(q, "pure def %s(%s): %s = {{", name, strings.join(parameters[:], ", "), q.frame_type)
+        q.indent = 2
+        last := stmts(q, q.p.body[begin:min(begin + 8, len(q.p.body))], input)
+        w(q, "%s", last)
+        q.indent = 1
+        w(q, "}}")
+        helpers^ = q.b
+        q.b = body
+        q.indent = 2
+        next := fresh(q, "f")
+        w(q, "val %s = %s(%s%s)", frame_binding(q, next), name, current, call_args)
+        current = next
+    }
+    return current
+}
+
 // Emit one definition of procedure p. depth < 0: an ordinary procedure; depth >= 0: the definition of a
 // recursive procedure at that call depth inside its strongly connected component (see emit_rec_unit);
 // wrapper: the entry `p(args)` of a recursive procedure, `p__d0(args)`.
 @(private = "file")
 emit_proc :: proc(q: ^Q, p: ^Proc_Decl, depth: int, wrapper := false) {
     q.p = p
+    q.frame_type = ""
+    for local in p.locals {
+        if q.m.fragment == .Advanced && local.type.kind == .Struct && strings.has_prefix(local.type.name, PTR_PREFIX) {
+            name := fmt.aprintf("RvnFrame_%s", q.qproc[p.name])
+            for (name in q.taken) { name = strings.concatenate({"Rvn", name}) }
+            claim(q, name, "shared pointer transaction frame", p.span)
+            q.frame_type = name
+            break
+        }
+    }
     q.tmp = 0
     q.pnames = make(map[int]string)
     q.may_done = false
@@ -1657,7 +1747,7 @@ emit_proc :: proc(q: ^Q, p: ^Proc_Decl, depth: int, wrapper := false) {
     has_loop := false
     q.frame_params, has_loop = scan_proc(q, p)
     q.uses_flow = q.adv && has_loop
-    b: strings.Builder
+    b, helpers: strings.Builder
     old := q.b
     q.b = b
     q.indent = 2
@@ -1726,7 +1816,7 @@ emit_proc :: proc(q: ^Q, p: ^Proc_Decl, depth: int, wrapper := false) {
         for loc in p.locals[p.param_count:] {
             append(&fields, fmt.aprintf("l%d_%s: %s", loc.id, loc.name, zero_expr(q, loc.type, p.span)))
         }
-        w(q, "val f0 = {{ %s }}", strings.join(fields[:], ", "))
+        w(q, "val %s = {{ %s }}", frame_binding(q, "f0"), strings.join(fields[:], ", "))
         start := "f0"
         run_body := true
         if p.decreases != nil {
@@ -1754,7 +1844,7 @@ emit_proc :: proc(q: ^Q, p: ^Proc_Decl, depth: int, wrapper := false) {
         }
         last = start
         if run_body {
-            last = stmts(q, p.body, start)
+            last = pointer_steps(q, start, &helpers)
         }
         res := make([dynamic]string)
         if p.kind == .State_Update {
@@ -1797,6 +1887,10 @@ emit_proc :: proc(q: ^Q, p: ^Proc_Decl, depth: int, wrapper := false) {
         w(q, "// %s at call depth %d of its component", p.name, depth)
     } else {
         w(q, "// %s:%d:%d", p.span.file, p.span.start_line, p.span.start_col)
+    }
+    if q.frame_type != "" {
+        w(q, "type %s = {{ %s }}", q.frame_type, frame_fields(q))
+        strings.write_string(&q.b, strings.to_string(helpers))
     }
     if p.mode == .Checked {
         w(q, "// overflow mode: checked (arithmetic that leaves the type range sets fault)")
@@ -2293,6 +2387,6 @@ quint_memory_check :: proc(q: ^Q, n: Memory_Check) -> string {
     fault := fseq(q, condition.f, fcond(q, fmt.aprintf("not(%s)", condition.v), n.fault))
     q.exits = true
     out := fresh(q, "f")
-    w(q, "val %s = %s", out, fault_ite(q, fault, q.frame, q.frame))
+    w(q, "val %s = %s", frame_binding(q, out), fault_ite(q, fault, q.frame, q.frame))
     return out
 }

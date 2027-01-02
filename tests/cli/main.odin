@@ -849,7 +849,7 @@ test_ir_wrapper :: proc() {
 	write(fmt.aprintf("%s/pkg dir/p.odin", dir), "package p\n")
 	log := fmt.aprintf("%s/log", dir)
 	base_env := []string{fmt.aprintf("RAVEN_TOOL_ODIN=%s/fake-odin", dir), fmt.aprintf("RAVEN_FAKE_LOG=%s", log)}
-	ATTR :: "-custom-attribute:raven_checked,raven_wrap"
+	ATTR :: "-custom-attribute:raven_checked,raven_wrap,raven_thread"
 
 	r := exec(
 		{tool("raven-ir"), "check", "--fragment=advanced", "pkg dir", "pkg dir/p.odin"},

@@ -36,7 +36,7 @@ pointer_of_pointer_local :: proc(s: ^S) {
 untyped_borrow :: proc(s: ^S) {
     p: ^u32 = &s.a
     p^ += 1
-    r: ^u32
+    r: [^]u32
 }
 
 // expect: E_BORROW_REBIND 11:5

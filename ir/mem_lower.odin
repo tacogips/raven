@@ -75,35 +75,35 @@ mem_container :: proc(e: ^ast.Expr) -> (elem: ^ast.Expr, kind: Mem_Kind) {
     return
 }
 
-@(private = "file")
+@(private)
 mem_u32 :: proc(c: ^Ctx, sp: Source_Span, v: i128) -> ^Expr {
     return new_expr(c, sp, type_int(.U32), Int_Lit{v})
 }
 
-@(private = "file")
+@(private)
 mem_bool :: proc(c: ^Ctx, sp: Source_Span, v: bool) -> ^Expr {
     return new_expr(c, sp, type_bool(), Bool_Lit{v})
 }
 
-@(private = "file")
+@(private)
 mem_ref :: proc(c: ^Ctx, sp: Source_Span, id: int) -> ^Expr {
     local := c.m.procs[c.fn.pi].locals[id]
     return new_expr(c, sp, local.type, Local_Ref{id, local.name})
 }
 
-@(private = "file")
+@(private)
 mem_bin :: proc(c: ^Ctx, sp: Source_Span, op: Binary_Op, a, b: ^Expr) -> ^Expr {
     return new_expr(c, sp, type_bool(), Binary{op = op, left = a, right = b})
 }
 
-@(private = "file")
+@(private)
 mem_check :: proc(c: ^Ctx, out: ^[dynamic]^Stmt, sp: Source_Span, owner: Mem_Owner, condition: ^Expr,
                   fault: Fault_Kind, obligation: Obligation_Kind) -> bool {
     return push_stmt(c, out, sp, Memory_Check{condition, fault, obligation, owner.storage})
 }
 
 // Restrict separately evaluated operands to total expressions with no calls or storage accesses.
-@(private = "file")
+@(private)
 mem_total :: proc(e: ^Expr) -> bool {
     #partial switch n in e.node {
     case Int_Lit, Bool_Lit, Local_Ref, State_Read, Const_Ref, Enum_Lit:
@@ -215,12 +215,17 @@ lower_mem_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, name: string, out: ^[dynamic
     owner.alive = alive.node.(Local_Ref).id
     owner.length = length.node.(Local_Ref).id
     owner.capacity = capacity.node.(Local_Ref).id
+    mem_register_owner(c, owner)
+    return true
+}
+
+@(private)
+mem_register_owner :: proc(c: ^Ctx, owner: Mem_Owner) {
     index := c.fn.owner_count
     c.fn.owners[index] = owner
     c.fn.owner_count += 1
     c.fn.cleanup[len(c.fn.cleanup)-1].owners |= 1 << u32(index)
     c.m.procs[c.fn.pi].has_memory = true
-    return true
 }
 
 @(private)
@@ -364,6 +369,7 @@ lower_mem_call :: proc(c: ^Ctx, e: ^ast.Expr, out: ^[dynamic]^Stmt, sp: Source_S
     switch builtin {
     case "free", "delete":
         if len(call.args) == 1 {
+            if builtin == "free" && ptr_nil_syntax(call.args[0]) { return true }
             owner, found := mem_owner_expr(c, call.args[0])
             if found && ((owner.kind == .Pointer) == (builtin == "free")) {
                 alive := mem_ref(c, sp, owner.alive)
@@ -394,7 +400,7 @@ lower_mem_call :: proc(c: ^Ctx, e: ^ast.Expr, out: ^[dynamic]^Stmt, sp: Source_S
     return false
 }
 
-@(private = "file")
+@(private)
 mem_assign :: proc(c: ^Ctx, out: ^[dynamic]^Stmt, sp: Source_Span, id: int, value: ^Expr) {
     push_stmt(c, out, sp, Assign{Place{root = .Local, local = id, type = value.type}, value})
 }

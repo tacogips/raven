@@ -25,7 +25,7 @@ lower_if :: proc(c: ^Ctx, n: ^ast.If_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span
 @(private = "file")
 lower_if_body :: proc(c: ^Ctx, n: ^ast.If_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
     if c.advanced && lower_if_stateful_cond(c, n, out, sp) do return
-    cond := lower_expr(c, n.cond, type_bool())
+    cond := ptr_operand(c, n.cond, type_bool(), out, false) if ptr_active(c) else lower_expr(c, n.cond, type_bool())
     if !is_invalid(cond) && cond.type.kind != .Bool {
         diag(c, .E_TYPE_MISMATCH, cond.span, "an `if` condition must be bool, found %s", type_string(cond.type))
     }

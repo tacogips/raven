@@ -1279,8 +1279,8 @@ test_borrow_statement_rules_with_exact_positions :: proc(t: ^testing.T) {
         {"package t\nf :: proc(p: ^[]u32) {}\n", {"E_RAW_POINTER 2:15"}},
         {"package t\nf :: proc(p: [^]u32) {}\n", {"E_RAW_POINTER 2:14"}},
         {"package t\nf :: proc(p: rawptr) {}\n", {"E_RAW_POINTER 2:14"}},
-        {"package t\nS :: struct { p: ^u32 }\n", {"E_POINTER_FIELD 2:18"}},
-        {"package t\nf :: proc() {\n    p: ^u32\n}\n", {"E_RAW_POINTER 3:8"}},
+        {"package t\nS :: struct { p: ^u32 }\n", {}},
+        {"package t\nf :: proc() {\n    p: ^u32\n}\n", {}},
         {"package t\nf :: proc(x: u32) {\n    p := &x\n    p^ = 1\n}\n", {}}, // a borrow of a parameter copy is fine
         {"package t\nf :: proc(x: u32, xs: []u32) {\n    p := &xs\n}\n", {"E_RAW_POINTER 3:11"}},
         {"package t\nf :: proc(x: u32) {\n    p := &(x + 1)\n}\n", {"E_UNSUPPORTED_SYNTAX 3:12"}},
