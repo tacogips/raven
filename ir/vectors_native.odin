@@ -31,6 +31,7 @@ Vec_Native :: struct {
     k:           int,
     gate:        Alloc_Gate, // the builders and lists grow through it: a Vec_Native is never copied
     refused:     bool,
+    call_arena:  bool,
     unusable:    bool, // the sink itself could not be built: every generation into it fails
 }
 
@@ -45,13 +46,14 @@ Native_Import :: struct {
 
 Vec_Native_Mark :: struct {
     driver, expected, in_domain, traps, k, dep_imports, dep_paths: int,
+    call_arena: bool,
 }
 
 vec_native_mark :: proc(n: ^Vec_Native) -> Vec_Native_Mark {
     if n == nil {
         return {}
     }
-    return {len(n.driver.buf), len(n.expected.buf), len(n.in_domain), len(n.traps), n.k, len(n.dep_imports), len(n.dep_paths.buf)}
+    return {len(n.driver.buf), len(n.expected.buf), len(n.in_domain), len(n.traps), n.k, len(n.dep_imports), len(n.dep_paths.buf), n.call_arena}
 }
 
 // Forget everything committed after `mark`: a failed generation leaves no vector and no advanced counter.
@@ -66,6 +68,7 @@ vec_native_rollback :: proc(n: ^Vec_Native, mark: Vec_Native_Mark) {
     resize(&n.dep_imports, mark.dep_imports)
     resize(&n.dep_paths.buf, mark.dep_paths)
     n.k = mark.k
+    n.call_arena = mark.call_arena
     n.refused = false
 }
 
@@ -121,6 +124,9 @@ vec_native_texts :: proc(n: ^Vec_Native, allocator := context.allocator) -> (dri
 native_driver :: proc(n: ^Vec_Native, allocator: mem.Allocator) -> strings.Builder {
     sb := strings.builder_make(allocator)
     fmt.sbprintf(&sb, "package main\n\nimport \"core:fmt\"\nimport \"core:os\"\nimport \"core:strconv\"\nimport p \"%s\"\n", n.import_path)
+    if n.call_arena {
+        strings.write_string(&sb, "import \"core:mem\"\n")
+    }
     if len(n.dep_imports) > 0 {
         deps, err := slice.clone(n.dep_imports[:], context.temp_allocator)
         if err != nil {
@@ -151,7 +157,7 @@ native_driver :: proc(n: ^Vec_Native, allocator: mem.Allocator) -> strings.Build
 
 vec_native_traps :: proc(k: Fault_Kind) -> bool {
     #partial switch k {
-    case .Index_OOB, .Slice_OOB, .Div_By_Zero:
+    case .Index_OOB, .Slice_OOB, .Div_By_Zero, .Type_Assertion:
         return true
     }
     return false
@@ -314,6 +320,15 @@ vec_native_body :: proc(m: ^Module, pd: ^Proc_Decl, state: ^Value, args: []Value
         odin_value(&sb, m, pd.locals[j].type, args[j])
         strings.write_string(&sb, "\n")
     }
+    if m.collection_call_arena {
+        strings.write_string(&sb, `        collection_arena: mem.Dynamic_Arena
+        saved_allocator := context.allocator
+        mem.dynamic_arena_init(&collection_arena, saved_allocator, saved_allocator)
+        defer mem.dynamic_arena_destroy(&collection_arena)
+        context.allocator = mem.dynamic_arena_allocator(&collection_arena)
+        defer context.allocator = saved_allocator
+`)
+    }
     strings.write_string(&sb, "        ")
     if pd.has_result {
         strings.write_string(&sb, "r := ")
@@ -371,6 +386,7 @@ native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: string, 
     if (pd.kind == .State_Update) != (state != nil) {
         return false
     }
+    n.call_arena ||= m.collection_call_arena
     k := n.k
     n.k += 1
     if f.kind != .None {
@@ -378,7 +394,11 @@ native_commit :: proc(n: ^Vec_Native, m: ^Module, pd: ^Proc_Decl, body: string, 
         fmt.sbprintf(&n.expected, "%d F:%v %s\n", k, f.kind, mode)
         if mode == "trap" {
             append(&n.traps, k)
-            fmt.sbprintf(&n.driver, "v_%d :: proc() {{ // %s\n%s    fmt.println(\"survived\")\n}}\n\n", k, pd.name, body)
+            consume := ""
+            if m.has_bounded_values && pd.has_result {
+                consume = "    _ = r\n"
+            }
+            fmt.sbprintf(&n.driver, "v_%d :: proc() {{ // %s\n%s%s    fmt.println(\"survived\")\n}}\n\n", k, pd.name, body, consume)
         }
         return true
     }

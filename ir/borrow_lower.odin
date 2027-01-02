@@ -91,7 +91,7 @@ failed_local_ident :: proc(c: ^Ctx, e: ^ast.Expr) -> bool {
         return false
     }
     lid, found := lookup_local(c.fn, intern(c, ident.name))
-    return found && lid != STATE_SLOT && c.m.procs[c.fn.pi].locals[lid].type.kind == .Invalid
+    return found && lid >= 0 && c.m.procs[c.fn.pi].locals[lid].type.kind == .Invalid
 }
 
 // Expression used as the base of a selector or an index: a pointer local stands for its pointee.
@@ -153,6 +153,10 @@ addr_target_place :: proc(c: ^Ctx, operand: ^ast.Expr) -> (p: Place, ok: bool) {
     }
     pl, pok := lower_place(c, x)
     if !pok {
+        return {}, false
+    }
+    if kind := collection_layout(c, pl.type).kind; kind != .None {
+        diag(c, collection_diag(kind), node_span(c, x), "bounded values cannot be borrowed")
         return {}, false
     }
     if pl.type.kind == .Slice {

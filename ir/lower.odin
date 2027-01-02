@@ -260,6 +260,7 @@ push_scope :: proc(c: ^Ctx) -> bool {
 }
 
 pop_scope :: proc(c: ^Ctx) {
+    collection_scope_exit(c, len(c.fn.scopes))
     pop(&c.fn.scopes)
 }
 
@@ -361,8 +362,18 @@ lower_expr :: proc(c: ^Ctx, e: ^ast.Expr, hint: Type) -> ^Expr {
         case .Float, .Imag:
             diag(c, .E_FLOAT, sp, "floating point literals are not supported")
         case .String:
+            if collection_direct(c) {
+                text, _, ok := collection_text(c, x)
+                if ok {
+                    return collection_bytes_literal(c, text, sp)
+                }
+                return invalid_expr(c, sp)
+            }
             diag(c, .E_STRING, sp, "string literals are not supported")
         case:
+            if collection_direct(c) && n.tok.kind == .Rune {
+                return collection_rune(c, n, hint, sp)
+            }
             diag(c, .E_STRING, sp, "rune literals are not supported")
         }
         return invalid_expr(c, sp)
@@ -469,6 +480,10 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
     iname := intern(c, n.name)
     if c.fn != nil {
         if id, found := lookup_local(c.fn, iname); found {
+            if id == COLLECTION_HIDDEN_BINDING {
+                diag(c, .E_UNION, sp, "nil and default union cases have no payload binding")
+                return invalid_expr(c, sp)
+            }
             if id == STATE_SLOT {
                 diag(c, .E_STATE_ALIAS, sp,
                     "the state pointer '%s' may only appear as `%s.field`, `%s^` or as the state argument of a state-update call", iname, iname, iname)
@@ -480,6 +495,11 @@ lower_ident :: proc(c: ^Ctx, n: ^ast.Ident, sp: Source_Span) -> ^Expr {
                 return invalid_expr(c, sp)
             }
             l := c.m.procs[c.fn.pi].locals[id]
+            kind := collection_layout(c, l.type).kind
+            if collection_owner_kind(kind) || kind == .View_Record {
+                diag(c, collection_diag(kind), sp, "bounded storage may only be used by its supported local operations")
+                return invalid_expr(c, sp)
+            }
             return new_expr(c, sp, l.type, Local_Ref{id, iname})
         }
     }
@@ -551,6 +571,13 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
         }
         return invalid_expr(c, sp)
     }
+    if field, kind := collection_field_source(c, n); field != nil {
+        if kind == .View {
+            diag(c, .E_SLICE_FIELD, sp, "slice field may only be indexed, sliced or measured locally")
+            return invalid_expr(c, sp)
+        }
+        return field
+    }
     base: ^Expr
     if base_id, is_id := ast.unparen_expr(n.expr).derived_expr.(^ast.Ident); is_id {
         iname := intern(c, base_id.name)
@@ -573,7 +600,7 @@ lower_selector :: proc(c: ^Ctx, n: ^ast.Selector_Expr, sp: Source_Span) -> ^Expr
     if is_invalid(base) {
         return base
     }
-    if base.type.kind != .Struct {
+    if base.type.kind != .Struct || collection_layout(c, base.type).kind == .Union {
         diag(c, .E_TYPE_MISMATCH, sp, "%s has no fields", type_string(base.type))
         return invalid_expr(c, sp)
     }
@@ -659,6 +686,11 @@ lower_binary :: proc(c: ^Ctx, n: ^ast.Binary_Expr, hint: Type, sp: Source_Span) 
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported binary operator `%s`", n.op.text)
         return invalid_expr(c, sp)
     }
+    if collection_direct(c) && op == .Add {
+        if joined := collection_concat(c, n, sp); joined != nil {
+            return joined
+        }
+    }
     h := hint
     switch op {
     case .Eq, .Ne, .Lt, .Le, .Gt, .Ge:
@@ -677,6 +709,10 @@ lower_binary :: proc(c: ^Ctx, n: ^ast.Binary_Expr, hint: Type, sp: Source_Span) 
     } else {
         l = lower_expr(c, n.left, h)
         r = lower_expr(c, n.right, typed_or(l.type, h))
+    }
+    if !is_invalid(l) && !is_invalid(r) &&
+       (collection_layout(c, l.type).kind == .Bytes || collection_layout(c, r.type).kind == .Bytes) {
+        return collection_byte_compare(c, op, l, r, sp)
     }
     return build_binary(c, op, l, r, sp, hint)
 }
@@ -854,12 +890,28 @@ lower_cast :: proc(c: ^Ctx, target: Type, operand: ^ast.Expr, sp: Source_Span) -
         diag(c, .E_TYPE_MISMATCH, sp, "only conversions to fixed-width integer types are supported")
         return invalid_expr(c, sp)
     }
+    if collection_direct(c) {
+        if ce, ok := ast.unparen_expr(operand).derived_expr.(^ast.Call_Expr); ok && len(ce.args) == 1 && collection_builtin(c, ce, "cap") {
+            if local, layout, owned := collection_local(c, ce.args[0]); owned && layout.kind == .Dynamic {
+                if is_invalid(collection_owner_ref(c, local, layout, sp)) {
+                    return invalid_expr(c, sp)
+                }
+                return collection_int(c, target.int_kind, i128(layout.count), sp)
+            }
+        }
+    }
     if c.advanced {
         if arg, is_len := len_call_arg(c, operand); is_len {
             return lower_len(c, target, arg, sp)
         }
     }
-    v := lower_expr(c, operand, Type{})
+    hint := Type{}
+    if collection_direct(c) {
+        if lit, ok := ast.unparen_expr(operand).derived_expr.(^ast.Basic_Lit); ok && lit.tok.kind == .Rune {
+            hint = target
+        }
+    }
+    v := lower_expr(c, operand, hint)
     if is_invalid(v) {
         return v
     }
@@ -1066,6 +1118,8 @@ lower_builtin :: proc(c: ^Ctx, ce: ^ast.Call_Expr, which: Builtin, arity: int, h
         switch which {
         case .Min:   return make_untyped(c, sp, min(a, b))
         case .Max:   return make_untyped(c, sp, max(a, b))
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+            return invalid_expr(c, sp)
         case .Clamp:
             // Odin folds a constant clamp as `x < lo ? lo : x > hi ? hi : x`
             // (differs from min(max(x, lo), hi) when lo > hi)
@@ -1114,7 +1168,7 @@ lower_comp_lit :: proc(c: ^Ctx, n: ^ast.Comp_Lit, hint: Type, sp: Source_Span) -
     if t.kind == .Array && c.advanced {
         return lower_array_lit(c, n, t, sp)
     }
-    if t.kind != .Struct {
+    if t.kind != .Struct || collection_layout(c, t).kind != .None {
         diag(c, .E_TYPE_MISMATCH, sp, "a composite literal needs a struct type")
         return invalid_expr(c, sp)
     }
@@ -1208,6 +1262,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
         c.m.rejected = true
         return
     }
+    fn.collection_owners.allocator = context.temp_allocator
     fn.pi = e.proc_index
     fn.mode = pd.mode
     fn.state_name = pd.state_name
@@ -1262,6 +1317,7 @@ lower_proc_body :: proc(c: ^Ctx, e: ^Entry) {
         stmts = rest
     }
     lower_stmts(c, stmts, &out)
+    collection_scope_exit(c, 1)
     pd.body = out[:]
     // after another error in the body a statement may be missing; do not pile on
     if pd.has_result && len(c.m.diags) == errors_before && c.suppressed == suppressed_before && !stmts_always_return(pd.body) {
@@ -1404,6 +1460,9 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
     case ^ast.Return_Stmt:
         lower_return(c, n, out, sp)
     case ^ast.Expr_Stmt:
+        if _, handled := collection_mutation(c, n.expr, out, false); handled {
+            return
+        }
         if ce, entry, isup := update_call_of(c, n.expr); isup {
             lower_update_call(c, ce, entry, -1, out)
             return
@@ -1446,6 +1505,10 @@ lower_stmt :: proc(c: ^Ctx, s: ^ast.Stmt, out: ^[dynamic]^Stmt) {
         }
         diag(c, .E_BRANCH, sp, "`%s` is not supported (switch cases do not fall through; loops have no break/continue)", n.tok.text)
     case ^ast.Type_Switch_Stmt:
+        if c.advanced && c.cur_inst == nil && c.subst == nil {
+            lower_collection_switch(c, n, out, sp)
+            return
+        }
         diag(c, .E_UNION, sp, "type switches (unions) are not supported")
     case ^ast.Import_Decl:
         diag(c, .E_IMPORT, sp, "imports are not supported")
@@ -1477,6 +1540,9 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
     if len(n.attributes) > 0 {
         // `@(static)` is hidden state that survives the call; the IR holds an ordinary local
         diag(c, .E_ATTRIBUTE, sp, "attributes on local declarations are not supported (`@(static)` is state that outlives the call)")
+        return
+    }
+    if collection_pair(c, n, out, sp) || collection_make(c, n, out, sp) {
         return
     }
     if len(n.names) != 1 || len(n.values) > 1 {
@@ -1512,7 +1578,11 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         }
     }
     if len(n.values) == 0 {
-        init := zero_value(c, decl_t, sp)
+        if collection_layout(c, decl_t).kind == .View_Record {
+            diag(c, .E_SLICE_FIELD, sp, "slice record requires a full literal")
+            return
+        }
+        init := zero_value(c, decl_t, sp) if collection_layout(c, decl_t).kind != .Union else collection_union_value(c, decl_t, nil, sp)
         if is_invalid(init) {
             declare_local(c, n.names[0], name, Type{})
             return
@@ -1545,7 +1615,7 @@ lower_local_decl :: proc(c: ^Ctx, n: ^ast.Value_Decl, out: ^[dynamic]^Stmt, sp: 
         }
         return
     }
-    init := lower_expr(c, n.values[0], decl_t)
+    init := collection_union_rhs(c, decl_t, n.values[0], out, sp, true)
     if has_type {
         init = coerce(c, init, decl_t)
     } else if is_untyped(init) {
@@ -1616,8 +1686,21 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
             diag(c, .E_STATE_ALIAS, sp, "the state pointer itself cannot be assigned; assign `%s^` or its fields", iname)
             return {}, false
         }
+        if id == COLLECTION_HIDDEN_BINDING {
+            diag(c, .E_UNION, sp, "nil and default union cases have no payload binding")
+            return {}, false
+        }
         l := c.m.procs[c.fn.pi].locals[id]
         if l.type.kind == .Invalid {
+            return {}, false
+        }
+        kind := collection_layout(c, l.type).kind
+        if collection_owner_kind(kind) || kind == .View_Record {
+            diag(c, collection_diag(kind), sp, "bounded storage cannot be assigned, borrowed, or escaped")
+            return {}, false
+        }
+        if protected := c.fn.collection_protected[id]; protected != .None {
+            diag(c, collection_diag(protected), sp, "cannot write or borrow a frozen owner or read-only type switch binding")
             return {}, false
         }
         if c.fn.ptrs[id] && !allow_ptr {
@@ -1652,7 +1735,7 @@ lower_place :: proc(c: ^Ctx, e: ^ast.Expr, allow_ptr := false) -> (p: Place, ok:
             }
             base = b
         }
-        if base.type.kind != .Struct {
+        if base.type.kind != .Struct || collection_layout(c, base.type).kind == .Union {
             diag(c, .E_TYPE_MISMATCH, sp, "%s has no fields", type_string(base.type))
             return {}, false
         }
@@ -1717,6 +1800,9 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "tuple assignment is not supported")
         return
     }
+    if collection_index_assign(c, n, out, sp) {
+        return
+    }
     if _, is_ptr := ptr_local_ident(c, n.lhs[0]); is_ptr {
         diag(c, .E_BORROW_REBIND, sp, "a pointer cannot be reassigned or advanced; assign through it (`p^ = ...`)")
         return
@@ -1759,8 +1845,23 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
             lower_update_call(c, ce, entry, place.local, out)
             return
         }
-        v := coerce(c, lower_expr(c, n.rhs[0], place.type), place.type)
+        prelude: [dynamic]^Stmt
+        v := coerce(c, collection_union_rhs(c, place.type, n.rhs[0], &prelude, sp), place.type)
         if !is_invalid(v) {
+            if len(prelude) != 0 && !place_fields_only(place) {
+                diag(c, .E_UNSUPPORTED_SYNTAX, sp, "an indexed target cannot be combined with a bounded collection prelude")
+                return
+            }
+            if len(prelude) != 0 {
+                if reserve(out, len(out^) + len(prelude)) != nil {
+                    c.m.refused = true
+                    return
+                }
+                if count, err := append(out, ..prelude[:]); err != nil || count != len(prelude) {
+                    c.m.refused = true
+                    return
+                }
+            }
             push_stmt(c, out, sp, Assign{place, v})
         }
         return
@@ -1815,6 +1916,9 @@ lower_assign :: proc(c: ^Ctx, n: ^ast.Assign_Stmt, out: ^[dynamic]^Stmt, sp: Sou
 }
 
 lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
+    if !collection_exit_allowed(c, sp) {
+        return
+    }
     pd := &c.m.procs[c.fn.pi]
     if len(n.results) > 1 {
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "multiple return values are not supported")
@@ -1863,7 +1967,7 @@ lower_return :: proc(c: ^Ctx, n: ^ast.Return_Stmt, out: ^[dynamic]^Stmt, sp: Sou
         push_stmt(c, out, sp, Return_Stmt{ref})
         return
     }
-    v := coerce(c, lower_expr(c, n.results[0], pd.result), pd.result)
+    v := coerce(c, collection_operand(c, n.results[0], pd.result, out), pd.result)
     if !is_invalid(v) {
         push_stmt(c, out, sp, Return_Stmt{v})
     }

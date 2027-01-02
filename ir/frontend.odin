@@ -40,6 +40,7 @@ Entry_Kind :: enum u8 {
     Proc,
     Generic_Struct, // stage 12: `S :: struct($T: typeid, $N: u32) {...}`, only instantiated, never lowered itself
     Generic_Proc, // stage 12: a procedure with `$` parameters
+    Union,
 }
 
 Resolve_State :: enum u8 {
@@ -81,6 +82,8 @@ Fn :: struct {
     // stage 13: locals that stand for a pointer (a `^T` parameter or a scoped borrow `p := &place`): the local
     // holds the pointee; the pointer itself may only be dereferenced (`p^`, `p.f`, `p[i]`) or reborrowed
     ptrs:       map[int]bool,
+    collection_protected: map[int]Collection_Kind,
+    collection_owners: [dynamic]Collection_Owner,
 }
 
 STATE_SLOT :: -1
@@ -107,6 +110,9 @@ Ctx :: struct {
     pending:     [dynamic]^Entry, // proc instances whose body is not lowered yet
     call_cache:  map[Call_Key]Call_Inst,
     suppressed:  int, // calls dropped after an error reported elsewhere (keeps E_MISSING_RETURN from piling on)
+    collections: [dynamic]Collection_Layout,
+    collection_sequence: int,
+    collection_slice_capacity: int,
     refused:     Expr, // the Invalid expression handed out when an expression cannot be allocated
 }
 
@@ -247,6 +253,7 @@ load_inputs :: proc(inputs: []Source_File, opts: Options, backing: mem.Allocator
     c.m = m
     c.advanced = opts.fragment == .Advanced
     c.target = {ODIN_OS_STRING, ODIN_ARCH_STRING}
+    c.collections.allocator = ast_alloc
     c.by_name = make(map[string]^Entry, ast_alloc)
     c.entries.allocator = ast_alloc
     c.interned = make(map[string]string, ast_alloc)
@@ -530,13 +537,14 @@ lower_entries :: proc(c: ^Ctx) {
     if c.advanced {
         // Procedure and struct instances are appended while other bodies are being lowered; code holds pointers
         // into these arrays, so their storage must never move (instantiate_* fails closed at the capacity).
-        if len(c.entries) > max(int) - MAX_MONO_INSTANCES ||
+        if len(c.entries) > max(int) - MAX_MONO_INSTANCES - COLLECTION_EXTRA_LAYOUTS ||
            reserve(&c.m.procs, len(c.entries) + MAX_MONO_INSTANCES) != nil ||
-           reserve(&c.m.structs, len(c.entries) + MAX_MONO_INSTANCES) != nil {
+           reserve(&c.m.structs, len(c.entries) + MAX_MONO_INSTANCES + COLLECTION_EXTRA_LAYOUTS) != nil {
             c.m.rejected = true
             return // without the reserved storage the held pointers would move
         }
         validate_generics(c)
+        collection_slice_cap(c)
     }
     // types and constants first, in source order (dependencies resolve first)
     for e in c.entries {
@@ -704,8 +712,12 @@ collect_value_decl :: proc(c: ^Ctx, vd: ^ast.Value_Decl) {
         entry.kind = .Unknown
         check_attributes(c, vd, entry, false)
     case ^ast.Union_Type:
-        diag_node(c, .E_UNION, value, "unions are not supported")
-        return
+        if !c.advanced {
+            diag_node(c, .E_UNION, value, "unions are not supported")
+            return
+        }
+        entry.kind = .Union
+        check_attributes(c, vd, entry, false)
     case ^ast.Distinct_Type:
         diag_node(c, .E_UNSUPPORTED_TYPE, value, "`distinct` types are not supported")
         return
@@ -863,7 +875,14 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
         case "f16", "f32", "f64", "f16le", "f16be", "f32le", "f32be", "f64le", "f64be":
             diag_node(c, .E_FLOAT, x, "floating point type '%s' is not supported", name)
             return {}, false
-        case "string", "cstring":
+        case "string":
+            if where_ == .Decl && collection_direct(c) && name not_in c.by_name {
+                layout_type := collection_string_type(c, node_span(c, x))
+                return layout_type, layout_type.kind != .Invalid
+            }
+            diag_node(c, .E_STRING, x, "type '%s' is not supported", name)
+            return {}, false
+        case "cstring":
             diag_node(c, .E_STRING, x, "type '%s' is not supported", name)
             return {}, false
         case "any":
@@ -872,7 +891,13 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
         case "rawptr":
             diag_node(c, .E_RAW_POINTER, x, "raw pointers are not supported")
             return {}, false
-        case "rune", "byte", "i128", "u128", "b8", "b16", "b32", "b64", "typeid", "complex32", "complex64", "complex128",
+        case "rune", "byte":
+            if where_ == .Decl && collection_direct(c) && name not_in c.by_name {
+                return type_int(.I32 if name == "rune" else .U8), true
+            }
+            diag_node(c, .E_UNSUPPORTED_TYPE, x, "type '%s' is not supported", name)
+            return {}, false
+        case "i128", "u128", "b8", "b16", "b32", "b64", "typeid", "complex32", "complex64", "complex128",
              "quaternion64", "quaternion128", "quaternion256":
             diag_node(c, .E_UNSUPPORTED_TYPE, x, "type '%s' is not supported", name)
             return {}, false
@@ -882,7 +907,7 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
             diag_node(c, .E_UNKNOWN_TYPE, x, "unknown type '%s'", name)
             return {}, false
         }
-        return resolve_named_type(c, entry, x, name)
+        return resolve_named_type(c, entry, x, name, where_)
     case ^ast.Pointer_Type:
         switch where_ {
         case .Field:  diag_node(c, .E_POINTER_FIELD, x, "pointer-typed struct fields are not supported")
@@ -933,7 +958,7 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
             if entry == nil {
                 return {}, false
             }
-            return resolve_named_type(c, entry, x, n.field.name)
+            return resolve_named_type(c, entry, x, n.field.name, where_)
         }
         diag_node(c, .E_UNKNOWN_TYPE, x, "package-qualified types are not supported")
     case ^ast.Struct_Type, ^ast.Enum_Type:
@@ -955,7 +980,7 @@ resolve_type :: proc(c: ^Ctx, e: ^ast.Expr, where_: Type_Ctx) -> (t: Type, ok: b
 }
 
 @(private = "file")
-resolve_named_type :: proc(c: ^Ctx, entry: ^Entry, x: ^ast.Expr, name: string) -> (Type, bool) {
+resolve_named_type :: proc(c: ^Ctx, entry: ^Entry, x: ^ast.Expr, name: string, where_: Type_Ctx) -> (Type, bool) {
     if entry.kind == .Unknown {
         classify_unknown(c, entry)
     }
@@ -964,11 +989,25 @@ resolve_named_type :: proc(c: ^Ctx, entry: ^Entry, x: ^ast.Expr, name: string) -
         entry.inst_count += 1
         diag_node(c, .E_GENERIC_SPEC, x, "parametric struct '%s' needs its arguments: write %s(...)", name, name)
         return {}, false
+    case .Union:
+        if where_ != .Decl || c.fn == nil || c.subst != nil {
+            diag_node(c, .E_UNION, x, "unions may only be declared as procedure locals")
+            return {}, false
+        }
+        if !resolve_entry(c, entry) {
+            return {}, false
+        }
+        return entry.type, true
     case .Struct:
         if !resolve_entry(c, entry) {
             return {}, false
         }
-        return Type{kind = .Struct, name = entry.name}, true
+        layout_type := Type{kind = .Struct, name = entry.name}
+        if collection_layout(c, layout_type).kind == .View_Record && (where_ != .Decl || !collection_direct(c)) {
+            diag_node(c, .E_SLICE_FIELD, x, "slice snapshot record may only be used as a procedure local")
+            return {}, false
+        }
+        return layout_type, true
     case .Enum:
         if !resolve_entry(c, entry) {
             return {}, false
@@ -1128,6 +1167,7 @@ resolve_entry :: proc(c: ^Ctx, e: ^Entry) -> bool {
     ok := false
     #partial switch e.kind {
     case .Struct: ok = lower_struct(c, e)
+    case .Union:  ok = lower_collection_union(c, e)
     case .Enum:   ok = lower_enum(c, e)
     case .Alias:  ok = lower_alias(c, e)
     case .Const:  ok = lower_const(c, e)
@@ -1180,7 +1220,7 @@ lower_struct :: proc(c: ^Ctx, e: ^Entry) -> bool {
                 ok = false
                 continue
             }
-            ft, tok := resolve_type(c, f.type, .Field)
+            ft, tok := collection_field_type(c, f.type)
             if !tok {
                 ok = false
             }
@@ -1213,6 +1253,12 @@ lower_struct :: proc(c: ^Ctx, e: ^Entry) -> bool {
     // a refused field or declaration fails the entry: nothing may look it up
     if c.m.refused {
         return false
+    }
+    for field in fields {
+        if collection_layout(c, field.type).kind == .View {
+            e.type = collection_register(c, Collection_Layout{kind = .View_Record, type = Type{kind = .Struct, name = e.name}}, fields[:], node_span(c, e.vd))
+            return e.type.kind != .Invalid
+        }
     }
     _, err := append(&c.m.structs, Struct_Decl{name = e.name, span = node_span(c, e.vd), fields = fields[:]})
     return err == nil

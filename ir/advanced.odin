@@ -43,7 +43,22 @@ lower_index_operand :: proc(c: ^Ctx, e: ^ast.Expr) -> ^Expr {
 }
 
 lower_index :: proc(c: ^Ctx, n: ^ast.Index_Expr, sp: Source_Span) -> ^Expr {
-    base := lower_base_expr(c, n.expr)
+    base: ^Expr
+    bounded := false
+    if seq, handled := collection_sequence(c, n.expr); handled {
+        base = seq
+        bounded = true
+        if collection_layout(c, base.type).kind == .Map {
+            diag(c, .E_MAP, sp, "map lookup with a prelude must be a whole statement operand")
+            return invalid_expr(c, sp)
+        }
+    } else {
+        base = lower_base_expr(c, n.expr)
+        if collection_layout(c, base.type).kind == .Bytes {
+            base = collection_live_items(c, base, sp)
+            bounded = true
+        }
+    }
     if is_invalid(base) {
         return base
     }
@@ -51,7 +66,7 @@ lower_index :: proc(c: ^Ctx, n: ^ast.Index_Expr, sp: Source_Span) -> ^Expr {
         diag(c, .E_TYPE_MISMATCH, sp, "%s cannot be indexed", type_string(base.type))
         return invalid_expr(c, sp)
     }
-    idx := lower_index_operand(c, n.index)
+    idx := collection_index_operand(c, n.index) if bounded else lower_index_operand(c, n.index)
     if is_invalid(idx) {
         return invalid_expr(c, sp)
     }
@@ -84,7 +99,19 @@ lower_slice_expr :: proc(c: ^Ctx, n: ^ast.Slice_Expr, sp: Source_Span) -> ^Expr 
         diag(c, .E_UNSUPPORTED_SYNTAX, sp, "unsupported slice operator `%s`", n.interval.text)
         return invalid_expr(c, sp)
     }
+    if collection_direct(c) {
+        if id, named := ast.unparen_expr(n.expr).derived_expr.(^ast.Ident); named {
+            if local, found := lookup_local(c.fn, id.name); found && c.fn.collection_protected[local] == .View {
+                diag(c, .E_SLICE_FIELD, sp, "a frozen snapshot owner cannot lend another view")
+                return invalid_expr(c, sp)
+            }
+        }
+    }
     base := lower_expr(c, n.expr, Type{})
+    if collection_layout(c, base.type).kind == .Bytes {
+        diag(c, .E_STRING, sp, "a string slice needs a whole statement operand")
+        return invalid_expr(c, sp)
+    }
     if is_invalid(base) {
         return base
     }
@@ -134,7 +161,15 @@ len_call_arg :: proc(c: ^Ctx, e: ^ast.Expr) -> (arg: ^ast.Expr, ok: bool) {
 }
 
 lower_len :: proc(c: ^Ctx, target: Type, arg: ^ast.Expr, sp: Source_Span) -> ^Expr {
-    operand := lower_expr(c, arg, Type{})
+    operand, handled := collection_sequence(c, arg)
+    if !handled {
+        operand = lower_expr(c, arg, Type{})
+    }
+    kind := collection_layout(c, operand.type).kind
+    if kind == .Bytes || kind == .Map {
+        // Reuse the checked len conversion on a bounded backing slice.
+        operand = collection_live_items(c, operand, sp)
+    }
     if is_invalid(operand) {
         return operand
     }
@@ -428,6 +463,9 @@ lower_for :: proc(c: ^Ctx, n: ^ast.For_Stmt, out: ^[dynamic]^Stmt, sp: Source_Sp
 // Unlabeled `break` / `continue`. `break` directly inside a switch case would
 // leave the switch in Odin, which the IR does not model: it fails closed.
 lower_branch :: proc(c: ^Ctx, n: ^ast.Branch_Stmt, out: ^[dynamic]^Stmt, sp: Source_Span) {
+    if !collection_exit_allowed(c, sp) {
+        return
+    }
     if n.label != nil {
         diag(c, .E_BRANCH_LABEL, sp, "labeled `%s` is not supported; only unlabeled break/continue of the innermost loop", n.tok.text)
         return

@@ -45,6 +45,8 @@ Fault_Kind :: enum u8 {
     Measure_Not_Decreasing, // an iteration or recursive call did not strictly decrease its measure
     Bound_Exceeded, // spec.bound(K) was used up while the loop (or a recursive call) needed more
     Invariant_Violation, // a spec.invariant was false (only with Eval_Options.check_invariants)
+    Type_Assertion,
+    Capacity_Exceeded,
 }
 
 Fault :: struct {
@@ -429,6 +431,16 @@ eval_expr :: proc(ev: ^Interp, fr: ^Frame, e: ^Expr) -> (v: Value, f: Fault) {
         }
         return exec_proc(ev, callee, nil, args, fr, e.span)
     case Builtin_Call:
+        if kind := collection_guard_fault(n.builtin); kind != .None {
+            checked, fault := eval_expr(ev, fr, n.args[0])
+            if fault.kind != .None {
+                return {}, fault
+            }
+            if checked.i == 0 {
+                return {}, Fault{kind, e.span}
+            }
+            return value_bool(true), {}
+        }
         vals: [3]i128
         for a, i in n.args {
             x: Value
@@ -442,6 +454,8 @@ eval_expr :: proc(ev: ^Interp, fr: ^Frame, e: ^Expr) -> (v: Value, f: Fault) {
         case .Min:   return value_int(min(vals[0], vals[1])), {}
         case .Max:   return value_int(max(vals[0], vals[1])), {}
         case .Clamp: return value_int(min(max(vals[0], vals[1]), vals[2])), {}
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+            return {}, Fault{.Type_Assertion, e.span}
         }
     case Struct_Lit:
         out := Value{kind = .Struct}

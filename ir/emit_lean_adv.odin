@@ -640,6 +640,10 @@ la_expr :: proc(q: ^LA, e: ^Expr) -> Ev {
             q.used["raven_min"] = true
             q.used["raven_max"] = true
             return la_finish(prefix, {fmt.aprintf("(raven_min (raven_max %s %s) %s)", vars[0], vars[1], vars[2]), false})
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+            fault := collection_guard_fault(n.builtin)
+            q.used[fmt.aprintf("fault_%v", fault)] = true
+            return la_finish(prefix, {fmt.aprintf("(if %s then .ok true else .error .%v)", vars[0], fault), true})
         }
     case Struct_Lit:
         // the values are evaluated in source order (eval.odin)
@@ -2246,6 +2250,9 @@ lean_advanced_extraction :: proc(m: ^Module, opts: Lean_Options) -> (text: strin
 la_emit_helpers :: proc(q: ^LA) {
     w(q, "inductive RavenFault where")
     for k in Fault_Kind {
+        if (k == .Type_Assertion || k == .Capacity_Exceeded) && !q.used[fmt.aprintf("fault_%v", k)] {
+            continue
+        }
         if k != .None {
             w(q, "  | %v", k)
         }

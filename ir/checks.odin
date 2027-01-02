@@ -222,6 +222,8 @@ Obligation_Kind :: enum u8 {
     Index_In_Bounds, // 0 <= index < len (read or write)
     Slice_In_Bounds, // 0 <= lo <= hi <= len
     Len_In_Range,    // len fits the target integer type
+    Tag_Matches,
+    Capacity_Available,
 }
 
 Obligation :: struct {
@@ -263,6 +265,13 @@ collect_cb :: proc(e: ^Expr, data: rawptr) {
                 append(c.out, Obligation{c.name, .Shift_In_Range, e.span, e.type})
             }
         case .Bit_And, .Bit_Or, .Bit_Xor, .Bit_And_Not, .Eq, .Ne, .Lt, .Le, .Gt, .Ge, .And, .Or:
+        }
+    case Builtin_Call:
+        #partial switch n.builtin {
+        case .RequireTag: append(c.out, Obligation{c.name, .Tag_Matches, e.span, e.type})
+        case .RequireCapacity: append(c.out, Obligation{c.name, .Capacity_Available, e.span, e.type})
+        case .RequireIndex: append(c.out, Obligation{c.name, .Index_In_Bounds, e.span, e.type})
+        case .RequireSlice: append(c.out, Obligation{c.name, .Slice_In_Bounds, e.span, e.type})
         }
     case Index_Read:
         append(c.out, Obligation{c.name, .Index_In_Bounds, e.span, e.type})
@@ -837,7 +846,12 @@ validate_expr :: proc(v: ^Validator, p: ^Proc_Decl, e: ^Expr) {
         validate_args(v, p, e.span, callee, n.args)
     case Builtin_Call:
         want := n.builtin == .Clamp ? 3 : 2
-        if len(n.args) != want || e.type.kind != .Int {
+        kind := Type_Kind.Int
+        if collection_guard_fault(n.builtin) != .None {
+            want = 1
+            kind = .Bool
+        }
+        if len(n.args) != want || e.type.kind != kind {
             verr(v, e.span, "bad builtin call")
             return
         }

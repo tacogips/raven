@@ -625,6 +625,8 @@ expr :: proc(q: ^Q, e: ^Expr) -> Ev {
             use(q, "min_int")
             use(q, "max_int")
             return {fmt.aprintf("min_int(max_int(%s, %s), %s)", vs[0], vs[1], vs[2]), f}
+        case .RequireTag, .RequireCapacity, .RequireIndex, .RequireSlice:
+            return {"true", fseq(q, f, fcond(q, fmt.aprintf("not(%s)", vs[0]), collection_guard_fault(n.builtin)))}
         }
     case Struct_Lit:
         sb: strings.Builder

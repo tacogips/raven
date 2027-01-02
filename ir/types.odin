@@ -316,6 +316,10 @@ Builtin :: enum u8 {
     Min,
     Max,
     Clamp,
+    RequireTag,
+    RequireCapacity,
+    RequireIndex,
+    RequireSlice,
 }
 
 Expr :: struct {
@@ -661,6 +665,7 @@ Call_Site :: struct {
 }
 
 Proc_Decl :: struct {
+
     name:        string,
     span:        Source_Span,
     kind:        Proc_Kind,
@@ -754,6 +759,10 @@ Module :: struct {
     origins:      map[string]Package_Origin,
     linked:       bool,
     fragment:     Fragment,
+    has_unions:   bool,
+    has_bounded_values: bool,
+    collection_call_arena: bool,
+    union_span:   Source_Span,
     package_name: string,
     files:        [dynamic]File_Info,
     structs:      [dynamic]Struct_Decl, // dependency order

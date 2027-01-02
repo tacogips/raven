@@ -70,6 +70,9 @@ advanced_constructs :: proc(m: ^Module, backend: string, allocator := context.al
     context.allocator, context.temp_allocator = out, temp
     g := Gate_State{backend = backend}
     g.seen = make(map[string]bool)
+    if m.has_unions {
+        gate_diag(&g, .E_UNION, m.union_span, "tagged union")
+    }
     for &s in m.structs {
         for f in s.fields {
             gate_type(&g, f.type, f.span, "field '%s.%s'", s.name, f.name)
@@ -141,6 +144,10 @@ gate_type :: proc(g: ^Gate_State, t: Type, span: Source_Span, format: string, ar
 gate_expr_cb :: proc(e: ^Expr, data: rawptr) {
     g := cast(^Gate_State)data
     #partial switch n in e.node {
+    case Builtin_Call:
+        if collection_guard_fault(n.builtin) != .None {
+            gate_diag(g, .E_UNSUPPORTED_SYNTAX, e.span, "bounded value guard in '%s'", g.proc_name)
+        }
     case Index_Read:
         gate_diag(g, .E_UNSUPPORTED_SYNTAX, e.span, "indexing in '%s'", g.proc_name)
     case Slice_Expr:

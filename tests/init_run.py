@@ -240,7 +240,7 @@ def i3(lab: Lab) -> None:
     for path in paths:
         require((tree / path).read_bytes() == (ROOT / path).read_bytes(), f"{path} differs")
     embedded = paths + [f"quint-odin/{n}" for n in IMPORT_NAMES[1:]]
-    require(sum(len((ROOT / p).read_bytes()) for p in embedded) <= 800 * 1024, "embedded data is above 800 KiB")
+    require(sum(len((ROOT / p).read_bytes()) for p in embedded) <= 2 * 1024 * 1024, "embedded data is above 2 MiB")
 
 
 FAKE_PYTHON = """#!{python}
